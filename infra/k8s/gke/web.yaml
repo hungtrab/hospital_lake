@@ -1,0 +1,311 @@
+# Public website on GKE: the same simulator/API as the VPS (dashboard/hospital/server.py)
+# behind the nginx gateway (infra/deploy/web.Dockerfile), published by a Google
+# HTTP(S) load balancer with a Google-managed certificate.
+# WEB_HOST and WEB_IP_NAME are filled in by scripts/k8s.py from the env file.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hospital-api-state
+  namespace: hospital-lake
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hospital-api
+  namespace: hospital-lake
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate  # one writer of the SQLite schedule/outbox
+  selector:
+    matchLabels:
+      app: hospital-api
+  template:
+    metadata:
+      labels:
+        app: hospital-api
+    spec:
+      securityContext:
+        fsGroup: 10001
+      containers:
+      - name: hospital-api
+        image: hospital-lake/api:live
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 8088
+        env:
+        - name: HOSPITAL_SERVICE_TOKEN
+          valueFrom: {secretKeyRef: {name: hospital-secrets, key: HOSPITAL_SERVICE_TOKEN}}
+        - name: HOSPITAL_ADMIN_TOKEN
+          valueFrom: {secretKeyRef: {name: hospital-secrets, key: HOSPITAL_ADMIN_TOKEN}}
+        - name: CLICKHOUSE_PASSWORD
+          valueFrom: {secretKeyRef: {name: hospital-secrets, key: CLICKHOUSE_GRAFANA_PASSWORD}}
+        - name: CLICKHOUSE_USER
+          value: grafana_reader
+        - name: CLICKHOUSE_URL
+          value: http://clickhouse:8123
+        - name: TRINO_URL
+          value: http://trino:8080
+        - name: KAFKA_BOOTSTRAP_SERVERS
+          value: hospital-kafka-bootstrap:9092
+        - name: KAFKA_TOPICS
+          value: hospital.events
+        - name: HOSPITAL_STATE_DIR
+          value: /state
+        - name: SIM_START_DATE
+          valueFrom: {configMapKeyRef: {name: hospital-web-config, key: SIM_START_DATE}}
+        - name: SIM_PROFILE
+          valueFrom: {configMapKeyRef: {name: hospital-web-config, key: SIM_PROFILE}}
+        - name: SIM_DAILY_VISITS
+          valueFrom: {configMapKeyRef: {name: hospital-web-config, key: SIM_DAILY_VISITS}}
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            memory: 384Mi
+        volumeMounts:
+        - name: state
+          mountPath: /state
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8088
+          periodSeconds: 10
+      volumes:
+      - name: state
+        persistentVolumeClaim:
+          claimName: hospital-api-state
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hospital-api
+  namespace: hospital-lake
+spec:
+  selector:
+    app: hospital-api
+  ports:
+  - name: http
+    port: 8088
+    targetPort: 8088
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: hospital-lake
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app: web
+              topologyKey: kubernetes.io/hostname
+      containers:
+      - name: web
+        image: hospital-lake/web:gke
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 8080
+        env:
+        - name: HOSPITAL_SERVICE_TOKEN
+          valueFrom: {secretKeyRef: {name: hospital-secrets, key: HOSPITAL_SERVICE_TOKEN}}
+        - name: HOSPITAL_ADMIN_TOKEN
+          valueFrom: {secretKeyRef: {name: hospital-secrets, key: HOSPITAL_ADMIN_TOKEN}}
+        resources:
+          requests:
+            cpu: 20m
+            memory: 32Mi
+          limits:
+            memory: 128Mi
+        volumeMounts:
+        - name: auth
+          mountPath: /etc/nginx/auth
+          readOnly: true
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8080
+          periodSeconds: 5
+      volumes:
+      - name: auth
+        secret:
+          secretName: web-auth
+---
+apiVersion: cloud.google.com/v1
+kind: BackendConfig
+metadata:
+  name: web
+  namespace: hospital-lake
+spec:
+  timeoutSec: 60
+  healthCheck:
+    type: HTTP
+    requestPath: /healthz
+    port: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: hospital-lake
+  annotations:
+    cloud.google.com/neg: '{"ingress": true}'
+    cloud.google.com/backend-config: '{"default": "web"}'
+spec:
+  type: ClusterIP
+  selector:
+    app: web
+  ports:
+  - name: http
+    port: 8080
+    targetPort: 8080
+---
+apiVersion: networking.gke.io/v1
+kind: ManagedCertificate
+metadata:
+  name: web
+  namespace: hospital-lake
+spec:
+  domains:
+  - WEB_HOST
+---
+apiVersion: networking.gke.io/v1beta1
+kind: FrontendConfig
+metadata:
+  name: web
+  namespace: hospital-lake
+spec:
+  redirectToHttps:
+    enabled: true
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: web
+  namespace: hospital-lake
+  annotations:
+    kubernetes.io/ingress.class: gce
+    kubernetes.io/ingress.global-static-ip-name: WEB_IP_NAME
+    networking.gke.io/managed-certificates: web
+    networking.gke.io/v1beta1.FrontendConfig: web
+spec:
+  defaultBackend:
+    service:
+      name: web
+      port:
+        number: 8080
+---
+# Hourly historical recomputation (replaces scripts/live_batch_loop.py on the VPS).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: live-daily-gold
+  namespace: hospital-lake
+spec:
+  schedule: '7 * * * *'
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: live-daily-gold
+            image: hospital-lake/spark:completion
+            imagePullPolicy: IfNotPresent
+            command:
+            - /opt/spark/bin/spark-submit
+            - --driver-memory
+            - 1g
+            - --conf
+            - spark.jars.ivy=/opt/ivy
+            - --packages
+            - org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.9.0,org.apache.iceberg:iceberg-aws-bundle:1.9.0,org.apache.hadoop:hadoop-aws:3.3.4
+            - spark/batch/live_daily_gold.py
+            envFrom:
+            - configMapRef:
+                name: hospital-config
+            - secretRef:
+                name: hospital-secrets
+            env:
+            - name: SPARK_MASTER
+              value: local[1]
+            resources:
+              requests:
+                cpu: 250m
+                memory: 1536Mi
+              limits:
+                memory: 2Gi
+---
+# Iceberg snapshot expiry every 6 hours (spark/batch/iceberg_maintenance.py).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: iceberg-maintenance
+  namespace: hospital-lake
+spec:
+  schedule: '37 */6 * * *'
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 2700
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: iceberg-maintenance
+            image: hospital-lake/spark:completion
+            imagePullPolicy: IfNotPresent
+            command:
+            - /opt/spark/bin/spark-submit
+            - --driver-memory
+            - 1g
+            - --conf
+            - spark.jars.ivy=/opt/ivy
+            - --packages
+            - org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.9.0,org.apache.iceberg:iceberg-aws-bundle:1.9.0,org.apache.hadoop:hadoop-aws:3.3.4
+            - spark/batch/iceberg_maintenance.py
+            - --retention-hours
+            - '24'
+            - --retain-last
+            - '5'
+            envFrom:
+            - configMapRef:
+                name: hospital-config
+            - secretRef:
+                name: hospital-secrets
+            env:
+            - name: SPARK_MASTER
+              value: local[1]
+            resources:
+              requests:
+                cpu: 250m
+                memory: 1536Mi
+              limits:
+                memory: 2Gi

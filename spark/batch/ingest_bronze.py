@@ -44,6 +44,29 @@ def source_path(input_dir: Path, entity: str) -> Path:
     return candidates[0].resolve()
 
 
+def remote_source_path(spark, input_uri: str, entity: str) -> str:
+    """source_path for object storage (s3a://...), checked through Hadoop FileSystem."""
+    jvm = spark.sparkContext._jvm
+    conf = spark.sparkContext._jsc.hadoopConfiguration()
+    base = input_uri.rstrip("/")
+    candidates = []
+    for name in (f"{entity}.parquet", entity):
+        path = jvm.org.apache.hadoop.fs.Path(f"{base}/{name}")
+        if path.getFileSystem(conf).exists(path):
+            candidates.append(f"{base}/{name}")
+    if len(candidates) != 1:
+        raise ValueError(f"Expected exactly one input for {entity}: "
+                         f"{base}/{entity}.parquet or {base}/{entity}")
+    return candidates[0]
+
+
+def resolve_source(spark, input_dir, entity: str):
+    text = str(input_dir)
+    if "://" in text:
+        return remote_source_path(spark, text, entity)
+    return source_path(Path(input_dir), entity)
+
+
 def validate_schema(source, target, table: str) -> None:
     """Never silently cast, drop extra fields, or overwrite source metadata."""
     names = [field.name.casefold() for field in source.fields]
@@ -71,7 +94,7 @@ def ingest_bronze(spark, input_dir: Path, batch_id: str, entities=ENTITIES) -> l
         started = monotonic()
         table = f"iceberg.bronze.{entity}_raw"
         try:
-            path = source_path(Path(input_dir), entity)
+            path = resolve_source(spark, input_dir, entity)
             if not spark.catalog.tableExists(table):
                 raise ValueError(f"Missing {table}; run TV2's Bronze table bootstrap first")
             details = spark.sql(f"DESCRIBE TABLE EXTENDED {table}").collect()

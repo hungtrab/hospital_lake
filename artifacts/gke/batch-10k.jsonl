@@ -1,0 +1,1 @@
+{"job": "batch_pipeline", "status": "PASS", "batch_id": "k8s-demo-10000-42", "patients": 10000, "input_rows": 357913, "duration_seconds": 892.095}

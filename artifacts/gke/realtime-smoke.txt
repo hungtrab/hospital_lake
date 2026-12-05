@@ -1,0 +1,16 @@
+PASS ADMISSION increments current patients: 1
+PASS new published batch: 1796471065229420636
+PASS new published batch: 1796471083783377757
+PASS Grafana reads expected current-patient value
+PASS live panel hospital-overview/Current patients: 1 rows
+PASS live panel hospital-overview/ICU occupancy: 1 rows
+PASS live panel realtime-operations/Current patients: 1 rows
+PASS live panel realtime-operations/Admissions last 5m: 1 rows
+PASS live panel realtime-operations/Discharges last 5m: 1 rows
+PASS live panel realtime-operations/Abnormal labs last 15m: 1 rows
+PASS live panel realtime-operations/Current ICU occupancy: 1 rows
+PASS live panel realtime-operations/Department activity: 1 rows
+PASS DISCHARGE returns to baseline: 0
+PASS all sent bytes occur once in Bronze/quarantine: 0
+PASS Silver excludes duplicates/late events and recomputes abnormal labs
+PASS realtime gate; evidence=/tmp/k8s-realtime.json

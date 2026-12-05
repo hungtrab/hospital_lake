@@ -67,13 +67,18 @@ def kafka_end_offsets(compose, topic, timeout=60, *, bootstrap_servers=None):
     return offsets
 
 
-def coverage_sql(catalog, topic, start):
-    """Per-partition rows/distinct/min/max for offsets produced after ``start``."""
+def coverage_sql(catalog, topic, start, end=None):
+    """Per-partition rows/distinct/min/max for offsets produced after ``start``.
+
+    ``end`` (exclusive high watermarks) bounds the window when other producers
+    keep writing to the topic after the measured workload stops.
+    """
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", catalog):
         raise ValueError("catalog must be a simple SQL identifier")
     if not re.fullmatch(r"[A-Za-z0-9._-]+", topic):
         raise ValueError("topic must be a plain Kafka topic name")
-    since = " OR ".join(f"(_kafka_partition = {p} AND _kafka_offset >= {o})"
+    since = " OR ".join(f"(_kafka_partition = {int(p)} AND _kafka_offset >= {int(o)}"
+                        + (f" AND _kafka_offset < {int(end[p])}" if end and p in end else "") + ")"
                         for p, o in sorted(start.items()))
     tables = [f'"{catalog}"."bronze"."stream_events_raw"',
               f'"{catalog}"."bronze"."stream_events_quarantine"']

@@ -1,0 +1,195 @@
+{
+  "rate": 50,
+  "nodes_before": {
+    "gke-hospital-lake-gke-default-pool-a98efbd3-6dx9": true,
+    "gke-hospital-lake-gke-default-pool-a98efbd3-9b3x": true,
+    "gke-hospital-lake-gke-default-pool-a98efbd3-brvb": true,
+    "gke-hospital-lake-gke-default-pool-a98efbd3-v8vl": true
+  },
+  "start": {
+    "0": 8,
+    "1": 8,
+    "2": 0
+  },
+  "victim": "gke-hospital-lake-gke-default-pool-a98efbd3-brvb",
+  "victim_roles": {
+    "broker": true,
+    "minio": true,
+    "executor": true,
+    "driver": false,
+    "generator": false,
+    "pods": [
+      "grafana-7584c7fb4b-bhfm6",
+      "hospital-combined-1",
+      "hospitalrealtime-a8a5b9a24602e121-exec-2",
+      "minio-2"
+    ]
+  },
+  "delete_seconds": 112.1,
+  "recovered_seconds": 301.8,
+  "timeline": [
+    {
+      "t": 112.1,
+      "victim_ready": false,
+      "ready_nodes": 3,
+      "kafka_offset_delta": 6116,
+      "serving_batch": 18,
+      "minio_write_quorum": true,
+      "minio_ready": 3,
+      "brokers_ready": 2,
+      "executors_ready": 1
+    },
+    {
+      "t": 133.5,
+      "victim_ready": false,
+      "ready_nodes": 3,
+      "kafka_offset_delta": 1069,
+      "serving_batch": 20,
+      "minio_write_quorum": true,
+      "minio_ready": 3,
+      "brokers_ready": 2,
+      "executors_ready": 1
+    },
+    {
+      "t": 155.7,
+      "victim_ready": false,
+      "ready_nodes": 3,
+      "kafka_offset_delta": 1620,
+      "serving_batch": 21,
+      "minio_write_quorum": true,
+      "minio_ready": 3,
+      "brokers_ready": 2,
+      "executors_ready": 1
+    },
+    {
+      "t": 187.5,
+      "victim_ready": false,
+      "ready_nodes": 3,
+      "kafka_offset_delta": 1279,
+      "serving_batch": 22,
+      "minio_write_quorum": true,
+      "minio_ready": 3,
+      "brokers_ready": 2,
+      "executors_ready": 1
+    },
+    {
+      "t": 212.9,
+      "victim_ready": true,
+      "ready_nodes": 4,
+      "kafka_offset_delta": 1060,
+      "serving_batch": 22,
+      "minio_write_quorum": true,
+      "minio_ready": 3,
+      "brokers_ready": 2,
+      "executors_ready": 1
+    },
+    {
+      "t": 234.0,
+      "victim_ready": true,
+      "ready_nodes": 4,
+      "kafka_offset_delta": 1293,
+      "serving_batch": 23,
+      "minio_write_quorum": true,
+      "minio_ready": 3,
+      "brokers_ready": 2,
+      "executors_ready": 1
+    },
+    {
+      "t": 260.2,
+      "victim_ready": true,
+      "ready_nodes": 4,
+      "kafka_offset_delta": 1014,
+      "serving_batch": 24,
+      "minio_write_quorum": true,
+      "minio_ready": 3,
+      "brokers_ready": 2,
+      "executors_ready": 1
+    },
+    {
+      "t": 280.5,
+      "victim_ready": true,
+      "ready_nodes": 5,
+      "kafka_offset_delta": 1086,
+      "serving_batch": 25,
+      "minio_write_quorum": true,
+      "minio_ready": 4,
+      "brokers_ready": 2,
+      "executors_ready": 2
+    },
+    {
+      "t": 301.8,
+      "victim_ready": true,
+      "ready_nodes": 5,
+      "kafka_offset_delta": 1055,
+      "serving_batch": 25,
+      "minio_write_quorum": true,
+      "minio_ready": 4,
+      "brokers_ready": 3,
+      "executors_ready": 2
+    }
+  ],
+  "outage_samples": 8,
+  "writes_during_outage": 14537,
+  "minio_quorum_lost_samples": 0,
+  "serving_batches_during_outage": 9,
+  "end": {
+    "0": 5797,
+    "1": 5608,
+    "2": 5408
+  },
+  "coverage_errors": [
+    "partition 0: 6134/5789 offsets (range 8..6141, expected 8..5796)",
+    "partition 1: 5955/5600 offsets (range 8..5962, expected 8..5607)",
+    "partition 2: 5746/5408 offsets (range 0..5745, expected 0..5407)"
+  ],
+  "census_silver": [
+    "418",
+    "45"
+  ],
+  "census_clickhouse": [
+    "418",
+    "45"
+  ],
+  "nodes_after": {
+    "gke-hospital-lake-gke-default-pool-a98efbd3-6dx9": true,
+    "gke-hospital-lake-gke-default-pool-a98efbd3-9b3x": true,
+    "gke-hospital-lake-gke-default-pool-a98efbd3-brvb": true,
+    "gke-hospital-lake-gke-default-pool-a98efbd3-v8vl": true
+  },
+  "checks": {
+    "kafka_accepted_writes_during_outage": true,
+    "minio_kept_write_quorum": true,
+    "stream_progressed_during_outage": true,
+    "node_and_pods_recovered": true,
+    "every_event_once_in_bronze": false,
+    "silver_matches_clickhouse": true
+  },
+  "status": "FAIL",
+  "recheck": {
+    "window": "[start, end)",
+    "coverage": {
+      "0": [
+        5789,
+        5789,
+        8,
+        5796
+      ],
+      "1": [
+        5600,
+        5600,
+        8,
+        5607
+      ],
+      "2": [
+        5408,
+        5408,
+        0,
+        5407
+      ]
+    },
+    "errors": [],
+    "note": "first check counted offsets written after end by the website simulator on the same topic",
+    "status": "PASS",
+    "added_by": "manual re-run of coverage_sql(start, end) after the script ended; status/checks above are the script output, unchanged"
+  }
+}

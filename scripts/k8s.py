@@ -1,4 +1,7 @@
-"""Reproducible single-node kind demo; never changes the user's kubeconfig/context."""
+"""Reproducible kind demo, or the distributed GKE deployment with HOSPITAL_K8S_TARGET=gke.
+
+Never changes the user's kubeconfig/context: credentials live under results/.
+"""
 from __future__ import annotations
 import argparse
 import json
@@ -12,27 +15,66 @@ from pathlib import Path
 
 import yaml
 from scripts.grafana_smoke import env_file
+from scripts import gke
 from scripts.k8s_tools import BIN, ROOT
 
 CLUSTER = os.environ.get('HOSPITAL_KIND_CLUSTER', 'hospital-lake-lab')
 if not re.fullmatch(r'hospital-lake-[a-z0-9-]{1,32}', CLUSTER):
     raise ValueError('expected a hospital-lake-* demo cluster name')
 NAMESPACE = 'hospital-lake'
-STATE = ROOT/'results'/('k8s' if CLUSTER == 'hospital-lake-lab' else CLUSTER)
+TARGET = os.environ.get('HOSPITAL_K8S_TARGET', 'kind')
+if TARGET not in ('kind', 'gke'):
+    raise ValueError('HOSPITAL_K8S_TARGET must be kind or gke')
+if TARGET == 'gke':
+    STATE = ROOT/'results'/'gke'
+else:
+    STATE = ROOT/'results'/('k8s' if CLUSTER == 'hospital-lake-lab' else CLUSTER)
 KUBECONFIG = STATE/'kubeconfig'
+GKE = None  # scripts.gke.GkeConfig, set by main() for the gke target
 IMAGES = ['hospital-lake/minio:RELEASE.2025-04-22T22-12-26Z', 'hospital-lake/iceberg-rest:1.9.0',
           'hospital-lake/spark:completion', 'trinodb/trino:483', 'clickhouse/clickhouse-server:25.8.18.1',
           'grafana/grafana:12.2.0', 'prom/prometheus:v3.13.5']
 
 
+def context():
+    return GKE.context if TARGET == 'gke' else 'kind-'+CLUSTER
+
+
 def run(command, *, body=None, capture=False):
-    return subprocess.run([str(x) for x in command], input=body, text=True, check=True,
+    env = gke.environment(GKE) if TARGET == 'gke' else None
+    return subprocess.run([str(x) for x in command], input=body, text=True, check=True, env=env,
                           stdout=subprocess.PIPE if capture else None).stdout
 
 
 def kubectl(*args, body=None, capture=False):
-    return run([BIN/'kubectl', '--kubeconfig', KUBECONFIG, '--context', 'kind-'+CLUSTER,
+    return run([BIN/'kubectl', '--kubeconfig', KUBECONFIG, '--context', context(),
                 '-n', NAMESPACE, *args], body=body, capture=capture)
+
+
+def image(name):
+    return gke.image_ref(GKE, name) if TARGET == 'gke' else name
+
+
+def render(documents, path=None):
+    """Target-specific manifest changes; kind applies the files unchanged."""
+    if TARGET != 'gke':
+        return documents
+    if path is not None and path.parent.name == 'kafka' and path.name == 'platform.yaml':
+        documents = gke.distributed_kafka(documents)
+    if path is not None and path.parent.name == 'spark' and path.name == 'storage.yaml':
+        # Spark pods use MinIO (S3A) on GKE; a node-local claim would only sit Pending.
+        documents = [doc for doc in documents if doc['kind'] != 'PersistentVolumeClaim']
+    if path is not None and path.parent.name == 'grafana' and path.name == 'platform.yaml':
+        documents = gke.grafana_subpath(documents, GKE.web_host)
+    return gke.render_images(GKE, documents)
+
+
+def apply_file(path):
+    text = path.read_text()
+    if TARGET == 'gke' and path.name == 'web.yaml':
+        text = gke.web_manifest(GKE, text)
+    documents = [doc for doc in yaml.safe_load_all(text) if doc]
+    apply(render(documents, path))
 
 
 def apply(objects):
@@ -53,9 +95,17 @@ def configure(settings):
         REALTIME_ICU_BEDS=settings['REALTIME_ICU_BEDS'], STREAM_MAX_OFFSETS=settings['STREAM_MAX_OFFSETS'],
         STREAM_TRIGGER=settings['STREAM_TRIGGER'], GOLD_AS_OF=settings['GOLD_AS_OF'],
         GOLD_BED_CAPACITIES=settings['GOLD_BED_CAPACITIES'])
+    if TARGET == 'gke':
+        # No volume is shared by pods on different machines: use MinIO through S3A.
+        config.update(REALTIME_CHECKPOINT_LOCATION=gke.CHECKPOINT_URI, BATCH_LANDING_URI=gke.LANDING_URI)
     configmap('hospital-config', config)
     keys=['MINIO_ACCESS_KEY','MINIO_SECRET_KEY','CLICKHOUSE_PASSWORD','CLICKHOUSE_ADMIN_PASSWORD',
           'CLICKHOUSE_GRAFANA_PASSWORD','GRAFANA_ADMIN_USER','GRAFANA_ADMIN_PASSWORD']
+    if TARGET == 'gke':
+        keys += ['HOSPITAL_SERVICE_TOKEN','HOSPITAL_ADMIN_TOKEN']
+        apply([dict(apiVersion='v1',kind='Secret',metadata=dict(name='web-auth',namespace=NAMESPACE),type='Opaque',
+                    stringData={'htpasswd':gke.htpasswd(settings['HOSPITAL_WEB_USER'],settings['HOSPITAL_WEB_PASSWORD'])})])
+        configmap('hospital-web-config', {key:settings[key] for key in ('SIM_START_DATE','SIM_PROFILE','SIM_DAILY_VISITS')})
     apply([dict(apiVersion='v1',kind='Secret',metadata=dict(name='hospital-secrets',namespace=NAMESPACE),
                 type='Opaque',stringData={key:settings[key] for key in keys})])
     configmap('minio-bootstrap', {'bootstrap.sh':(ROOT/'infra/docker/minio/bootstrap.sh').read_text()})
@@ -74,11 +124,11 @@ def configure(settings):
     configmap('prometheus-config', {'prometheus.yml':(ROOT/'infra/k8s/prometheus/prometheus.yml').read_text()})
 
 
-def bootstrap_job(name, image, files):
+def bootstrap_job(name, image_name, files):
     kubectl('delete','job',name,'--ignore-not-found=true','--wait=true')
     volume=dict(name='bootstrap',configMap=dict(name=name))
     mounts=[dict(name='bootstrap',mountPath='/'+key,subPath=key) for key in files]
-    container=dict(name='bootstrap',image=image,command=['/bin/sh','/bootstrap.sh'],volumeMounts=mounts,
+    container=dict(name='bootstrap',image=image(image_name),command=['/bin/sh','/bootstrap.sh'],volumeMounts=mounts,
                    envFrom=[{'configMapRef':{'name':'hospital-config'}},{'secretRef':{'name':'hospital-secrets'}}])
     job=dict(apiVersion='batch/v1',kind='Job',metadata=dict(name=name,namespace=NAMESPACE),
              spec=dict(backoffLimit=2,template=dict(spec=dict(restartPolicy='Never',containers=[container],volumes=[volume]))))
@@ -114,7 +164,7 @@ def create_cluster():
 
 
 def operators():
-    helm=[BIN/'helm','--kubeconfig',KUBECONFIG,'--kube-context','kind-'+CLUSTER]
+    helm=[BIN/'helm','--kubeconfig',KUBECONFIG,'--kube-context',context()]
     for name,repo,chart,version,values in [
         ('strimzi','https://strimzi.io/charts/','strimzi-kafka-operator','0.48.0','strimzi-values.yaml'),
         ('spark-operator','https://kubeflow.github.io/spark-operator','spark-operator','2.4.0','spark-operator-values.yaml')]:
@@ -124,30 +174,41 @@ def operators():
 
 
 def deploy(settings):
-    docker_root=run(['docker','info','--format','{{.DockerRootDir}}'],capture=True).strip()
-    if shutil.disk_usage(docker_root).free < 10*1024**3:
-        raise RuntimeError('Kubernetes image import needs at least 10 GiB free in Docker storage; free space before deploying')
-    create_cluster()
-    for image in IMAGES:
-        if subprocess.run(['docker','image','inspect',image],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode:
-            run(['docker','pull',image])
-    run([BIN/'kind','load','docker-image','--name',CLUSTER,*IMAGES])
+    if TARGET == 'gke':
+        gke.ensure_cluster(GKE, KUBECONFIG)
+        kubectl('apply','-f',ROOT/'infra/k8s/namespace.yaml')
+        gke.push_images(GKE, IMAGES+gke.WEB_IMAGES, STATE)
+    else:
+        docker_root=run(['docker','info','--format','{{.DockerRootDir}}'],capture=True).strip()
+        if shutil.disk_usage(docker_root).free < 10*1024**3:
+            raise RuntimeError('Kubernetes image import needs at least 10 GiB free in Docker storage; free space before deploying')
+        create_cluster()
+        for name in IMAGES:
+            if subprocess.run(['docker','image','inspect',name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode:
+                run(['docker','pull',name])
+        run([BIN/'kind','load','docker-image','--name',CLUSTER,*IMAGES])
     configure(settings)
     operators()
-    kubectl('apply','-f',ROOT/'infra/k8s/minio/platform.yaml')
-    kubectl('rollout','status','statefulset/minio','--timeout=300s')
+    minio = 'infra/k8s/gke/minio-distributed.yaml' if TARGET == 'gke' else 'infra/k8s/minio/platform.yaml'
+    apply_file(ROOT/minio)
+    kubectl('rollout','status','statefulset/minio','--timeout=600s')
     bootstrap_job('minio-bootstrap',IMAGES[0],['bootstrap.sh'])
     kubectl('apply','-f',ROOT/'infra/k8s/prometheus/rbac.yaml')
     for component in ['iceberg','trino','clickhouse','grafana','prometheus','kafka']:
-        kubectl('apply','-f',ROOT/f'infra/k8s/{component}/platform.yaml')
-    kubectl('apply','-f',ROOT/'infra/k8s/spark/storage.yaml')
-    kubectl('apply','-f',ROOT/'infra/k8s/kafka/producer.yaml')
+        apply_file(ROOT/f'infra/k8s/{component}/platform.yaml')
+    apply_file(ROOT/'infra/k8s/spark/storage.yaml')
+    apply_file(ROOT/'infra/k8s/kafka/producer.yaml')
     for kind,name in [('statefulset','iceberg-rest'),('statefulset','clickhouse'),('deployment','trino'),
                       ('deployment','grafana'),('deployment','prometheus')]:
         kubectl('rollout','status',kind+'/'+name,'--timeout=600s')
     bootstrap_job('clickhouse-bootstrap',IMAGES[4],['bootstrap.sh','schema.sql'])
     kubectl('wait','kafka/hospital','--for=condition=Ready','--timeout=600s')
     kubectl('wait','kafkatopic/hospital.events','kafkatopic/hospital.dlq','--for=condition=Ready','--timeout=300s')
+    if TARGET == 'gke':
+        apply_file(ROOT/'infra/k8s/gke/web.yaml')
+        for name in ('hospital-api','web'):
+            kubectl('rollout','status','deployment/'+name,'--timeout=600s')
+        print(f'Website: https://{GKE.web_host}/ (certificate provisioning can take 15-60 minutes)', flush=True)
 
 
 def spec_matches(actual, desired):
@@ -185,12 +246,15 @@ def wait_application(name, desired, timeout=1200, *, previous_submission=None, e
 def smoke():
     name='hospital-realtime-smoke'
     kubectl('delete','job',name,'--ignore-not-found=true','--wait=true')
-    container=dict(name='smoke',image=IMAGES[2],imagePullPolicy='IfNotPresent',
-        command=['python3','-m','scripts.realtime_smoke','--timeout','300','--output','/state/results/k8s-realtime.json'],
-        envFrom=[{'configMapRef':{'name':'hospital-config'}},{'secretRef':{'name':'hospital-secrets'}}],
-        volumeMounts=[dict(name='state',mountPath='/state')])
-    spec=dict(restartPolicy='Never',securityContext={'fsGroup':185},containers=[container],
-              volumes=[dict(name='state',persistentVolumeClaim={'claimName':'spark-state'})])
+    output='/tmp/k8s-realtime.json' if TARGET == 'gke' else '/state/results/k8s-realtime.json'
+    container=dict(name='smoke',image=image(IMAGES[2]),
+        imagePullPolicy='Always' if TARGET == 'gke' else 'IfNotPresent',
+        command=['python3','-m','scripts.realtime_smoke','--timeout','300','--output',output],
+        envFrom=[{'configMapRef':{'name':'hospital-config'}},{'secretRef':{'name':'hospital-secrets'}}])
+    spec=dict(restartPolicy='Never',securityContext={'fsGroup':185},containers=[container])
+    if TARGET != 'gke':  # the report lands on the shared single-node volume
+        container['volumeMounts']=[dict(name='state',mountPath='/state')]
+        spec['volumes']=[dict(name='state',persistentVolumeClaim={'claimName':'spark-state'})]
     apply([dict(apiVersion='batch/v1',kind='Job',metadata=dict(name=name,namespace=NAMESPACE),
                 spec=dict(backoffLimit=0,template=dict(spec=spec)))])
     try:
@@ -201,33 +265,52 @@ def smoke():
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['create','deploy','status','batch','stream','smoke','produce','stop-producer','stop','forward'])
+    parser.add_argument('action',choices=['create','deploy','status','batch','stream','smoke','produce','stop-producer',
+                                          'stop','resume','delete','forward'])
+    parser.add_argument('--yes',action='store_true',help='confirm delete (GKE: removes the cluster; see docs/gke.md for leftovers)')
     parser.add_argument('--env-file',type=Path,default=ROOT/'.env')
     parser.add_argument('--patients',type=int,default=1000)
     parser.add_argument('--executors',type=int,default=2)
     parser.add_argument('--rate',type=int,default=100)
+    parser.add_argument('--batch-id',help='batch action: Bronze batch id (default k8s-demo-<patients>-42)')
+    parser.add_argument('--timeout',type=int,help='seconds to wait for batch COMPLETED (3600) or stream RUNNING (1200)')
     parser.add_argument('--service',default='grafana')
     parser.add_argument('--port',type=int,default=3000)
     parser.add_argument('--local-port',type=int,help='host port for forward; defaults to --port')
     args=parser.parse_args()
     if args.patients < 1 or args.executors < 1 or args.rate < 1:
         parser.error('patients, executors and rate must be positive')
+    if args.batch_id is not None and not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', args.batch_id):
+        parser.error('batch-id must contain only letters, digits, underscores or hyphens')
     if not all((BIN/name).is_file() for name in ['kind','kubectl','helm']):
         parser.error('run python -m scripts.k8s_tools first')
-    settings={**env_file(ROOT/'.env.example'),**env_file(args.env_file)}
-    if args.action=='create':create_cluster()
+    settings={**env_file(ROOT/'.env.example'),**env_file(args.env_file),
+              **{k:v for k,v in os.environ.items() if k.startswith('GKE_') or k=='GCLOUD'}}
+    global GKE
+    if TARGET=='gke':
+        GKE=gke.GkeConfig.from_settings(settings)
+    elif args.action in ('resume','delete'):
+        parser.error(f'{args.action} is only for HOSPITAL_K8S_TARGET=gke')
+    if args.action=='create':
+        if TARGET=='gke':gke.ensure_cluster(GKE,KUBECONFIG)
+        else:create_cluster()
     elif args.action=='deploy':deploy(settings)
     elif args.action=='status':kubectl('get','pods,svc,pvc,sparkapplications')
     elif args.action in ('batch','stream'):
         name='hospital-'+args.action
         obj=yaml.safe_load((ROOT/f'infra/k8s/spark/{name}.yaml').read_text())
         image_id = run(['docker','image','inspect','--format','{{.Id}}',obj['spec']['image']],capture=True).strip()
+        if TARGET=='gke':
+            obj['spec']=gke.spark_application(obj['spec'])
+            obj['spec']['image']=image(obj['spec']['image'])
         for role in ('driver','executor'):
             obj['spec'][role]['labels']['hospital-image-revision'] = image_id.split(':')[-1][:32]
         obj['spec']['executor']['instances']=args.executors
         previous_submission=None
         if args.action=='batch':
-            obj['spec']['arguments']=['--patients',str(args.patients),'--seed','42','--batch-id',f'k8s-demo-{args.patients}-42']
+            obj['spec']['arguments']=['--patients',str(args.patients),'--seed','42','--batch-id',args.batch_id or f'k8s-demo-{args.patients}-42']
+            if TARGET=='gke':  # driver-local scratch; executors read the MinIO landing copy
+                obj['spec']['arguments']+=['--input-root','/tmp/generated']
             kubectl('delete','sparkapplication',name,'--ignore-not-found=true','--wait=true')
         else:
             current=kubectl('get','sparkapplication',name,'--ignore-not-found=true','-o','json',capture=True)
@@ -239,6 +322,7 @@ def main():
         # resubmission; checkpoints/state are deliberately preserved.
         apply([obj])
         wait_application(name,'COMPLETED' if args.action=='batch' else 'RUNNING',
+                         timeout=args.timeout or (3600 if args.action=='batch' else 1200),
                          previous_submission=previous_submission,
                          expected_executors=args.executors if args.action=='stream' else None)
     elif args.action=='smoke':smoke()
@@ -246,7 +330,13 @@ def main():
         kubectl('patch','deployment','stream-generator','--type=strategic','-p',json.dumps({'spec':{'replicas':1,
             'template':{'spec':{'containers':[{'name':'stream-generator','args':['--rate',str(args.rate),'--duration','3600']}]}}}}))
     elif args.action=='stop-producer':kubectl('scale','deployment/stream-generator','--replicas=0')
-    elif args.action=='stop':run(['docker','stop',CLUSTER+'-control-plane'])
+    elif args.action=='stop':
+        if TARGET=='gke':gke.pause(GKE)
+        else:run(['docker','stop',CLUSTER+'-control-plane'])
+    elif args.action=='resume':gke.resume(GKE)
+    elif args.action=='delete':
+        if not args.yes:parser.error('delete removes the GKE cluster and its persistent disks; pass --yes')
+        gke.delete(GKE)
     elif args.action=='forward':kubectl('port-forward','service/'+args.service,f'{args.local_port or args.port}:{args.port}')
 
 

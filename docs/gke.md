@@ -1,0 +1,151 @@
+# Distributed deployment on Google Kubernetes Engine
+
+kind (`make k8s-up`, [kubernetes.md](kubernetes.md)) stays the development
+target: every "node" is a container on one host. `make gke-up` runs the same
+manifests on several real virtual machines, so replication and machine loss
+can actually be demonstrated. All data is synthetic.
+
+## What runs where
+
+| Layer | kind | GKE (`HOSPITAL_K8S_TARGET=gke`) |
+|---|---|---|
+| Nodes | 1 host | 4 × `e2-standard-2` VMs, autoscaling 4–6 (`asia-southeast1-a`) |
+| MinIO | 1 pod, 1 volume | 4 pods on 4 nodes, one 20 GiB PD each, one erasure set (`infra/k8s/gke/minio-distributed.yaml`) |
+| Kafka (Strimzi, KRaft) | 1 broker, RF 1 | 3 broker/controller pods on 3 nodes, RF 3, `min.insync.replicas=2` |
+| Spark (Spark Operator) | driver/executors share a node-local volume | no shared volume: streaming checkpoints at `s3a://warehouse/_checkpoints/realtime`, batch landing at `s3a://warehouse/_landing` (MinIO through Hadoop S3A) |
+| Website | Cloudflare Worker on the VPS | nginx gateway (2 replicas) + `hospital-api`, Google HTTPS load balancer, Google-managed certificate |
+| Hourly Gold job | `live-batch` loop container | Kubernetes CronJob `live-daily-gold` |
+| Images | `kind load` | pushed to Artifact Registry; project images use `imagePullPolicy: Always` |
+
+`scripts/gke.py` holds everything GKE-specific (cluster lifecycle, image push,
+manifest rendering); `scripts/k8s.py` calls it only for the `gke` target, so
+kind manifests are applied unchanged. Two waits became more lenient for both
+targets: the default batch wait is now 3,600 s (`--timeout`) and the MinIO
+rollout wait 600 s.
+
+Still single-replica on GKE: ClickHouse, the Iceberg REST catalog (SQLite),
+Trino coordinator, Grafana, Prometheus and the simulator API. Their volumes are
+zonal persistent disks, so after a node loss they are rescheduled and reattach
+their disk, but they are unavailable meanwhile.
+
+## Deploy
+
+```bash
+# once: Google Cloud SDK with kubectl + gke-gcloud-auth-plugin, `gcloud auth login`
+gcloud projects create <project-id> && gcloud billing projects link <project-id> --billing-account <id>
+gcloud services enable compute.googleapis.com container.googleapis.com artifactregistry.googleapis.com --project <project-id>
+gcloud artifacts repositories create hospital-lake --repository-format=docker --location=asia-southeast1 --project <project-id>
+gcloud compute addresses create hospital-lake-web --global --project <project-id>   # note the IP
+
+# private env file (mode 600, gitignored): GKE_PROJECT, GKE_WEB_HOST=<ip-with-dashes>.sslip.io,
+# random MINIO_*/CLICKHOUSE_*/GRAFANA_ADMIN_PASSWORD/HOSPITAL_* values, SIM_START_DATE
+make gke-up                      # builds the 5 project images, pushes them, deploys (GKE_ENV=results/gke/gke.env)
+make gke-stream                  # Structured Streaming, 2 executors
+make gke-smoke                   # end-to-end realtime gate
+make gke-batch K8S_PATIENTS=10000 K8S_EXECUTORS=4
+make gke-node-failure            # deletes one VM under load (see below)
+make gke-pause / make gke-resume # 0 nodes keeps disks, stops compute billing
+make gke-delete CONFIRM=1        # removes the cluster and its node VMs (see below)
+```
+
+`gke-delete` removes the cluster. Resources created around it may outlive it
+and keep costing money: persistent disks of volume claims, the load balancer
+the Ingress created, the reserved static IP and the Artifact Registry images.
+Deleting the `hospital-lake` namespace before the cluster releases the disks
+and the load balancer; remove the IP (`gcloud compute addresses delete`) and
+images, or the whole project, by hand.
+
+The kubeconfig and the Artifact Registry login are written under
+`results/gke/`; `~/.kube` and `~/.docker` are not touched.
+
+Trial projects have 12 vCPUs in total and 250 GB of SSD quota, hence
+`e2-standard-2` nodes with standard boot disks.
+
+## Website
+
+`https://<GKE_WEB_HOST>/` asks for the `HOSPITAL_WEB_USER` login and serves the
+same pages as the VPS. The gateway (`infra/deploy/nginx/`) applies the rules of
+`dashboard/hospital/worker.mjs`: an allow-list of API paths, backend tokens
+added server-side, POST only from the site's own origin, 1 KiB request bodies,
+the same security headers. `https://<GKE_WEB_HOST>/grafana/` is Grafana with its
+own admin login. nginx checks the allow-list and Origin before the login, so an
+anonymous request to a control path gets 404/403 instead of 401; none reaches
+the API (`tests/integration/test_web_gateway.py`).
+
+The simulator starts paused; **Bật mô phỏng** on the site (or a POST to
+`/api/simulation`) enables it. It replays the `bach-mai-v1` profile in real
+time from `SIM_START_DATE`.
+
+## Measured on 2026-12-05 (evidence in `artifacts/gke/`)
+
+| Run | Result |
+|---|---|
+| `make gke-smoke` (realtime gate, distributed stack) | PASS: live panels, discharge back to baseline, every sent event once in Bronze/quarantine, Silver drops duplicates/late events (`realtime-smoke.txt`) |
+| `make gke-batch K8S_PATIENTS=10000 K8S_EXECUTORS=4` | PASS, 357,913 input rows, 892 s end to end. This includes waiting for the autoscaler to add a fifth node for the pending executors and single-threaded data generation on the driver; it is not a throughput benchmark (`batch-10k.jsonl`) |
+| `make gke-node-failure` at 50 events/s | Script result **FAIL** (5/6): its unbounded coverage query also counted later website-simulator events. Re-check of the experiment's `[start, end)` window: **PASS**, every event once (`node-failure.json`, field `recheck`) |
+
+Node failure, in detail: the victim VM ran a Kafka broker, a MinIO drive, a
+Spark executor and Grafana. `gcloud compute instances delete` took 112 s.
+In the 8 degraded samples between 112 s and 280 s after the delete (the VM
+was gone until ≈ 210 s, then its MinIO drive, broker and executor restarted;
+meanwhile 3/4 drives, 2/3 brokers and 1 executor served):
+
+- Kafka kept accepting writes (acks=all, min ISR 2): 8,421 offsets in the
+  samples after the outage was first observed (14,537 including the first
+  sample, which also covers the 112 s `gcloud` delete call);
+- MinIO never lost write quorum;
+- the stream committed 9 more serving micro-batches.
+
+The managed instance group recreated the VM; 302 s after the delete every
+MinIO drive, broker and executor was Ready again. All 16,797 events written
+during the experiment are in Bronze exactly once, and the Silver census
+(418 current patients, 45 in ICU) equals ClickHouse.
+
+The script's own verdict for that run is FAIL: its coverage query had no
+upper bound and also counted offsets written after the experiment by the
+website simulator, which shares `hospital.events`. The query now bounds the
+window to `[start, end)` (`coverage_sql(..., end)`). Re-running it by hand on
+that run's window passes; the JSON keeps the script output unchanged and the
+re-check in a separate `recheck` field. A fresh `make gke-node-failure` would
+use the bounded query directly.
+
+This shows the replicated layers survive the loss of one machine. It does not
+show high availability for the single-replica services listed above, and one
+run at 50 events/s is not a throughput limit.
+
+### Iceberg maintenance on GKE
+
+The `iceberg-maintenance` CronJob (every 6 h) ran once by hand: 23 tables,
+0 failures, 282 s. Nothing was expired yet because every snapshot was younger
+than 24 h, but the measurement shows the growth it targets:
+`silver.realtime_encounters` held 0.7 MB across 128 snapshots for 0.1 MB of
+live data. With `fs.s3.impl` mapped to S3A, a
+`--remove-orphans --dry-run` pass listed MinIO for two streaming tables
+without error and found no orphan files; orphan removal stays off by default.
+
+### Batch grid (`make gke-benchmark`, `batch-benchmark.json`)
+
+Each cell starts from empty batch tables (`--reset-batch-tables`; realtime and
+live tables are untouched), generates `K8S_PATIENTS` patients on the driver,
+uploads them to the MinIO landing zone and runs Bronze → Silver → Gold with
+the given executors (1 core each, 500m CPU request, on shared `e2-standard-2`
+nodes). One run per cell, so run-to-run variance is unknown.
+
+| Patients | Executors | Input rows | Total s | Generate | Landing | Bronze | Silver | Gold | Spark rows/s | Nodes before → after |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 10,000 | 2 | 357,913 | 890 | 7 | 38 | 188 | 621 | 36 | 424 | 4 → 4 |
+| 10,000 | 4 | 357,913 | 794 | 7 | 50 | 233 | 465 | 39 | 486 | 4 → 5 |
+| 30,000 | 2 | 1,067,029 | 947 | 20 | 36 | 177 | 669 | 45 | 1,197 | 5 → 4 |
+| 30,000 | 4 | 1,067,029 | 859 | 21 | 53 | 215 | 529 | 41 | 1,359 | 4 → 5 |
+
+Spark rows/s = input rows / (Bronze + Silver + Gold seconds).
+
+- Silver dominates every cell. Going from 2 to 4 executors cut Silver by
+  21–25 %, but Bronze got slower, so the total fell by about 10 %. In both
+  4-executor cells the autoscaler added a fifth node while executors waited
+  for room, which is part of that time.
+- Three times the data took only about 7 % longer (890 → 947 s with 2
+  executors). Per-table Iceberg commits and job scheduling are a large fixed
+  cost at this size, so these numbers are not a linear scaling curve, and
+  larger sizes (100k+ patients) were not run.
+- Data generation on the driver is single-threaded but small (7–21 s).

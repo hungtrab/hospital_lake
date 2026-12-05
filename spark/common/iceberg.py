@@ -44,6 +44,18 @@ def create_spark_session(app_name, config=None, *, extra_packages=(), include_ic
         f"{prefix}.s3.access-key-id": config.minio_access_key,
         f"{prefix}.s3.secret-access-key": config.minio_secret_key,
         f"{prefix}.client.region": config.minio_region,
+        # Hadoop S3A (image jar hadoop-aws) for non-table paths shared by every
+        # node: streaming checkpoints and the batch landing zone on GKE.
+        "spark.hadoop.fs.s3a.endpoint": config.minio_endpoint,
+        "spark.hadoop.fs.s3a.endpoint.region": config.minio_region,
+        "spark.hadoop.fs.s3a.path.style.access": "true",
+        "spark.hadoop.fs.s3a.connection.ssl.enabled": str(config.minio_endpoint.startswith("https")).lower(),
+        "spark.hadoop.fs.s3a.aws.credentials.provider": "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider",
+        "spark.hadoop.fs.s3a.access.key": config.minio_access_key,
+        "spark.hadoop.fs.s3a.secret.key": config.minio_secret_key,
+        # Iceberg table paths are s3://; Hadoop-side listing (remove_orphan_files)
+        # needs that scheme to resolve to S3A as well. S3FileIO is unaffected.
+        "spark.hadoop.fs.s3.impl": "org.apache.hadoop.fs.s3a.S3AFileSystem",
     }
     if not include_iceberg:
         settings = {key: value for key, value in settings.items()
