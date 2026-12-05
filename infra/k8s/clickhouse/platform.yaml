@@ -75,6 +75,9 @@ spec:
         - name: clickhouse-metrics
           mountPath: /etc/clickhouse-server/config.d/prometheus.xml
           subPath: prometheus.xml
+        - name: clickhouse-metrics
+          mountPath: /etc/clickhouse-server/config.d/system-logs.xml
+          subPath: system-logs.xml
         readinessProbe:
           httpGet:
             path: /ping

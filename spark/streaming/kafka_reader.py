@@ -59,12 +59,19 @@ def read_kafka_events(
     limit = int(os.environ.get("STREAM_MAX_OFFSETS", "20000"))
     if limit <= 0:
         raise ValueError("STREAM_MAX_OFFSETS must be positive")
+    # Default true: a checkpoint pointing at offsets Kafka retention already
+    # deleted stops the query instead of silently skipping them. Set false only
+    # for a deliberate one-off restart after the gap has been accounted for.
+    fail_on_data_loss = os.environ.get("KAFKA_FAIL_ON_DATA_LOSS", "true").strip().lower()
+    if fail_on_data_loss not in ("true", "false"):
+        raise ValueError("KAFKA_FAIL_ON_DATA_LOSS must be true or false")
     return (
         spark.readStream.format("kafka")
         .option("kafka.bootstrap.servers", bootstrap_servers.strip())
         .option("subscribe", _normalize_topics(topics))
         .option("startingOffsets", starting_offsets)
         .option("maxOffsetsPerTrigger", limit)
+        .option("failOnDataLoss", fail_on_data_loss)
         .load()
     )
 

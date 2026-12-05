@@ -223,6 +223,7 @@ services:
       - '127.0.0.1:${CLICKHOUSE_PORT:-8123}:8123'
     volumes:
       - clickhouse-data:/var/lib/clickhouse
+      - ./infra/docker/clickhouse/system-logs.xml:/etc/clickhouse-server/config.d/system-logs.xml:ro
     networks: [hospital-lake]
     mem_limit: 2g
     restart: unless-stopped

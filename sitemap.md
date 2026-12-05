@@ -259,6 +259,7 @@ is ignored under `results/data-quality/_manager`. Tests:
 | `realtime_smoke.py` | Known-event Kafka → Spark → Iceberg/ClickHouse → Grafana assertions, optional local restart | 5 |
 | `realtime_benchmark.py`, `analyze_benchmark.py` | Workload, bounded restart, coverage/latency/resource evidence and independent evidence validation | 7–8 |
 | `realtime_maintenance.py`, `compact.py` | Published aggregate retention and measured Iceberg compaction | 8 |
+| `iceberg_metadata_cleanup.py` | Unreferenced Iceberg metadata removal over the S3 API (`make iceberg-metadata-cleanup`) | 9 |
 | `k8s_tools.py`, `k8s.py` | Pinned tools, isolated kind deployment, batch/stream/smoke entry points | 6 |
 | `gke.py`, `gke_node_failure.py`, `gke_batch_benchmark.py` | GKE target (cluster, registry push, distributed manifests, website), machine-loss experiment, batch patients × executors grid | 9 |
 | `benchmark.sh` | Planned batch + streaming benchmark orchestration | 8 |

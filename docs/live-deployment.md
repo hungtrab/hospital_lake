@@ -20,6 +20,35 @@ are always kept, and the job checks that the snapshot current before the run
 still reads the same row count. Orphan-file removal is opt-in
 (`--remove-orphans`) because it lists MinIO through Hadoop S3A.
 
+### Disk recovery on 6 December 2026
+
+The VPS disk reached 98 % (5.1 GB free) and `stream`, `clickhouse` and
+`live-batch` had stopped. Measured causes and fixes:
+
+| Where | Size | Cause | Fix |
+|---|---:|---|---|
+| MinIO `*/metadata/` of the 4 streaming tables | ≈ 59 GB | one `metadata.json` per commit (every minute), each embedding the whole snapshot history; ≈ 6,000 files per table | `iceberg_maintenance.py` expired snapshots (6,000 → 5) and enabled `write.metadata.delete-after-commit`; `scripts/iceberg_metadata_cleanup.py --delete` removed 24,008 unreferenced metadata files |
+| ClickHouse `system.trace_log`, `system.text_log` | 13.2 GB + 3.5 GB | diagnostic logs kept forever | truncated; `infra/docker/clickhouse/system-logs.xml` disables `trace_log` and sets 3–7 day TTLs |
+
+Afterwards 81 GB were free and every table returned the same row and snapshot
+counts as before. MinIO only released the space after a container restart.
+
+`iceberg_metadata_cleanup.py` keeps every file referenced by the metadata log,
+the retained snapshots' manifest lists and all manifests, deletes only files
+older than 72 h whose names match Iceberg metadata, and compares row and
+snapshot counts before and after. It deletes with a signed S3 `DeleteObjects`
+call because a nearly full MinIO rejects the marker PUT that pyarrow's
+`delete_file` issues. Run `make iceberg-metadata-cleanup` (dry run) and add
+`CLEANUP_ARGS=--delete` to remove.
+
+The stream had been down for 11 days, longer than Kafka's 24 h retention, so
+its checkpoint pointed at 4 offsets Kafka had deleted (the last events sent on
+24 November). Restart procedure used: start the stream once with
+`KAFKA_FAIL_ON_DATA_LOSS=false` (it resumes at the earliest available offset),
+republish the 4 events from the producer outbox with their original event IDs
+(the outbox stores each event's Kafka partition and offset), confirm them in
+Bronze and Silver, then recreate the stream with the default `true`.
+
 ## Manual admission demo
 
 Open **Nhập tay**, enter a synthetic code such as `DEMO-22`, optionally enter age and condition group, select **Cấp cứu**, then choose **Nhập viện**. **Xem trên bản đồ** locates the assigned bed after Spark processes the event. Return to **Nhập tay**, select **Tim mạch** as the destination and choose **Chuyển khoa**. **Xuất viện** releases the second bed. **Xem hành trình** retrieves the registration, admission, assignment, transfer, release and discharge from the Silver ledger. Automatic arrivals can be paused throughout this demo.
