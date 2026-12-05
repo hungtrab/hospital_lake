@@ -71,6 +71,10 @@ services:
       ICEBERG_WAREHOUSE: s3://warehouse/
       SPARK_MASTER: local[1]
       LIVE_BATCH_INTERVAL: '3600'
+      LIVE_MAINTENANCE_EVERY: ${LIVE_MAINTENANCE_EVERY:-6}
+      ICEBERG_RETENTION_HOURS: ${ICEBERG_RETENTION_HOURS:-24}
+      ICEBERG_RETAIN_LAST: ${ICEBERG_RETAIN_LAST:-5}
+      ICEBERG_ORPHAN_HOURS: ${ICEBERG_ORPHAN_HOURS:-72}
     volumes:
       - .:/opt/hospital-lake:ro
     networks: [hospital-lake]

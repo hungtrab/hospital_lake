@@ -52,6 +52,15 @@ benchmark:
 	COMPOSE="$(COMPOSE)" $(PYTHON) -m scripts.realtime_benchmark --env-file "$(REALTIME_ENV)" --rate $(BENCH_RATE) --duration $(BENCH_DURATION) --restart-at $(BENCH_RESTART_AT)
 
 .PHONY: compact
+# Expire snapshots older than ICEBERG_RETENTION_HOURS and delete orphan files;
+# `make iceberg-maintain MAINTAIN_ARGS=--dry-run` only measures.
+ICEBERG_RETENTION_HOURS ?= 24
+ICEBERG_ORPHAN_HOURS ?= 72
+MAINTAIN_ARGS ?=
+.PHONY: iceberg-maintain
+iceberg-maintain:
+	$(COMPOSE) run --rm iceberg-maintenance --retention-hours $(ICEBERG_RETENTION_HOURS) --orphan-hours $(ICEBERG_ORPHAN_HOURS) $(MAINTAIN_ARGS)
+
 COMPACT_TABLE ?= iceberg.bronze.stream_events_raw
 compact:
 	COMPOSE="$(COMPOSE)" $(PYTHON) -m scripts.compact --table "$(COMPACT_TABLE)"

@@ -39,7 +39,10 @@ SparkApplication manifests; `infra/helm/` pins operator values.
 is still unverified; currently only operators, MinIO and Iceberg REST have run.
 `spark/batch/run_pipeline.py` reuses the existing batch stages in one application.
 `spark/batch/compact_tables.py` and `scripts/compact.py` rewrite Iceberg data files
-and compare row count/checksum before and after. `scripts/analyze_benchmark.py`
+and compare row count/checksum before and after. `spark/batch/iceberg_maintenance.py`
+(`make iceberg-maintain`) expires snapshots older than 24 h (keeping the last 5)
+on every Bronze/Silver/Gold table and reports retained vs live bytes; the VPS
+`live-batch` loop runs it every 6 successful Gold runs. `scripts/analyze_benchmark.py`
 validates recorded workload evidence without changing the original summary.
 `spark/common/trino.py` provides lightweight HTTP queries for probes.
 `docs/kubernetes.md` records commands, storage/restart limits and unverified gates.
