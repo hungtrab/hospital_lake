@@ -259,3 +259,53 @@ spec:
                 memory: 1536Mi
               limits:
                 memory: 2Gi
+---
+# Iceberg snapshot expiry every 6 hours (spark/batch/iceberg_maintenance.py).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: iceberg-maintenance
+  namespace: hospital-lake
+spec:
+  schedule: '37 */6 * * *'
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 2700
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: iceberg-maintenance
+            image: hospital-lake/spark:completion
+            imagePullPolicy: IfNotPresent
+            command:
+            - /opt/spark/bin/spark-submit
+            - --driver-memory
+            - 1g
+            - --conf
+            - spark.jars.ivy=/opt/ivy
+            - --packages
+            - org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.9.0,org.apache.iceberg:iceberg-aws-bundle:1.9.0,org.apache.hadoop:hadoop-aws:3.3.4
+            - spark/batch/iceberg_maintenance.py
+            - --retention-hours
+            - '24'
+            - --retain-last
+            - '5'
+            envFrom:
+            - configMapRef:
+                name: hospital-config
+            - secretRef:
+                name: hospital-secrets
+            env:
+            - name: SPARK_MASTER
+              value: local[1]
+            resources:
+              requests:
+                cpu: 250m
+                memory: 1536Mi
+              limits:
+                memory: 2Gi

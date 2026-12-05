@@ -51,6 +51,13 @@ gke-resume:
 gke-delete:
 	$(GKE_K8S) delete $(if $(filter 1,$(CONFIRM)),--yes)
 # Deletes one VM under load and checks Kafka/MinIO/stream keep working (docs/gke.md).
+# patients x executors grid with per-phase timings (results/gke/batch-benchmark.json).
+GKE_BENCH_PATIENTS ?= 10000 30000
+GKE_BENCH_EXECUTORS ?= 2 4
+.PHONY: gke-benchmark
+gke-benchmark:
+	HOSPITAL_K8S_TARGET=gke $(PYTHON) -m scripts.gke_batch_benchmark --env-file $(GKE_ENV) --patients $(GKE_BENCH_PATIENTS) --executors $(GKE_BENCH_EXECUTORS) --reset-batch-tables
+
 .PHONY: gke-node-failure
 gke-node-failure:
 	HOSPITAL_K8S_TARGET=gke $(PYTHON) -m scripts.gke_node_failure --env-file $(GKE_ENV) --rate $(K8S_RATE)

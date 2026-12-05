@@ -271,12 +271,16 @@ def main():
     parser.add_argument('--patients',type=int,default=1000)
     parser.add_argument('--executors',type=int,default=2)
     parser.add_argument('--rate',type=int,default=100)
+    parser.add_argument('--batch-id',help='batch action: Bronze batch id (default k8s-demo-<patients>-42)')
+    parser.add_argument('--timeout',type=int,help='seconds to wait for batch COMPLETED (3600) or stream RUNNING (1200)')
     parser.add_argument('--service',default='grafana')
     parser.add_argument('--port',type=int,default=3000)
     parser.add_argument('--local-port',type=int,help='host port for forward; defaults to --port')
     args=parser.parse_args()
     if args.patients < 1 or args.executors < 1 or args.rate < 1:
         parser.error('patients, executors and rate must be positive')
+    if args.batch_id is not None and not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', args.batch_id):
+        parser.error('batch-id must contain only letters, digits, underscores or hyphens')
     if not all((BIN/name).is_file() for name in ['kind','kubectl','helm']):
         parser.error('run python -m scripts.k8s_tools first')
     settings={**env_file(ROOT/'.env.example'),**env_file(args.env_file),
@@ -303,7 +307,7 @@ def main():
         obj['spec']['executor']['instances']=args.executors
         previous_submission=None
         if args.action=='batch':
-            obj['spec']['arguments']=['--patients',str(args.patients),'--seed','42','--batch-id',f'k8s-demo-{args.patients}-42']
+            obj['spec']['arguments']=['--patients',str(args.patients),'--seed','42','--batch-id',args.batch_id or f'k8s-demo-{args.patients}-42']
             if TARGET=='gke':  # driver-local scratch; executors read the MinIO landing copy
                 obj['spec']['arguments']+=['--input-root','/tmp/generated']
             kubectl('delete','sparkapplication',name,'--ignore-not-found=true','--wait=true')
@@ -317,6 +321,7 @@ def main():
         # resubmission; checkpoints/state are deliberately preserved.
         apply([obj])
         wait_application(name,'COMPLETED' if args.action=='batch' else 'RUNNING',
+                         timeout=args.timeout or (3600 if args.action=='batch' else 1200),
                          previous_submission=previous_submission,
                          expected_executors=args.executors if args.action=='stream' else None)
     elif args.action=='smoke':smoke()

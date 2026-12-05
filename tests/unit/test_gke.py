@@ -101,6 +101,11 @@ def test_web_manifest_fills_host_and_keeps_secrets_out():
         for env in deployment['spec']['template']['spec']['containers'][0].get('env', []):
             if 'TOKEN' in env['name'] or 'PASSWORD' in env['name']:
                 assert 'valueFrom' in env and 'value' not in env, env['name']
+    jobs = {c['metadata']['name']: c['spec'] for c in by_kind(documents, 'CronJob')}
+    assert set(jobs) == {'live-daily-gold', 'iceberg-maintenance'}
+    assert all(spec['concurrencyPolicy'] == 'Forbid' for spec in jobs.values())
+    maintenance = jobs['iceberg-maintenance']['jobTemplate']['spec']['template']['spec']['containers'][0]['command']
+    assert 'spark/batch/iceberg_maintenance.py' in maintenance and '--remove-orphans' not in maintenance
     with pytest.raises(ValueError):
         gke.web_manifest(gke.GkeConfig.from_settings({**SETTINGS, 'GKE_WEB_HOST': ''}), text)
 
