@@ -99,8 +99,11 @@ evidence is committed in `artifacts/gke/`:
 - batch size/executor grid {10k, 30k patients} × {2, 4} executors from empty
   batch tables, up to 1,067,029 input rows (`batch-benchmark.json`);
 - loss of a whole VM under 50 events/s with Kafka RF 3 and 4-drive MinIO:
-  writes continued, recovery in 302 s, every event once in Bronze
-  (`node-failure.json`).
+  writes continued and the cluster recovered in 302 s. The script's own
+  verdict was FAIL (5/6) because its coverage query had no upper bound and
+  also counted later website-simulator events; a manual re-check of the
+  experiment's `[start, end)` window found every event once in Bronze
+  (`node-failure.json`, fields `status` and `recheck`).
 
 Still not measured: batch sizes above 30k patients, repeated runs per cell
 (variance), and lag-based automatic Spark scaling. The MinIO compaction
