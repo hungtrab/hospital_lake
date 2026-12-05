@@ -103,6 +103,13 @@ MAINTAIN_ARGS ?=
 iceberg-maintain:
 	$(COMPOSE) run --rm iceberg-maintenance --retention-hours $(ICEBERG_RETENTION_HOURS) --retain-last $(ICEBERG_RETAIN_LAST) --orphan-hours $(ICEBERG_ORPHAN_HOURS) $(MAINTAIN_ARGS)
 
+# Delete unreferenced Iceberg metadata files over the S3 API (no S3A needed).
+# Dry run by default; CLEANUP_ARGS=--delete removes them after the safety checks.
+CLEANUP_ARGS ?=
+.PHONY: iceberg-metadata-cleanup
+iceberg-metadata-cleanup:
+	$(COMPOSE) run --rm --no-deps --entrypoint python3 -e TRINO_URL=http://trino:8080 analytics -m scripts.iceberg_metadata_cleanup $(CLEANUP_ARGS)
+
 COMPACT_TABLE ?= iceberg.bronze.stream_events_raw
 compact:
 	COMPOSE="$(COMPOSE)" $(PYTHON) -m scripts.compact --table "$(COMPACT_TABLE)"

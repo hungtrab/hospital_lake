@@ -8,6 +8,10 @@ services:
     restart: unless-stopped
   grafana:
     restart: unless-stopped
+  clickhouse:
+    volumes:
+      # Bounded diagnostic logs (system.trace_log reached 13 GiB on the VPS).
+      - ./infra/docker/clickhouse/system-logs.xml:/etc/clickhouse-server/config.d/system-logs.xml:ro
   stream:
     image: hospital-lake/spark:completion
     pull_policy: never
@@ -15,6 +19,7 @@ services:
     environment:
       REALTIME_ICU_BEDS: ${REALTIME_ICU_BEDS:-160}
       PYTHONPATH: /opt/hospital-lake
+      KAFKA_FAIL_ON_DATA_LOSS: ${KAFKA_FAIL_ON_DATA_LOSS:-true}
     entrypoint:
       - /opt/spark/bin/spark-submit
       - --driver-memory

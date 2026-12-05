@@ -1,5 +1,6 @@
 """Contract checks for the Iceberg micro-batch sink."""
 
+import os
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -49,3 +50,26 @@ class StreamBronzeSinkTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FailOnDataLossTests(unittest.TestCase):
+    def options(self, value=None):
+        spark = MagicMock()
+        reader = spark.readStream.format.return_value
+        reader.option.return_value = reader
+        env = {} if value is None else {"KAFKA_FAIL_ON_DATA_LOSS": value}
+        with patch.dict("os.environ", env, clear=False):
+            if value is None:
+                os.environ.pop("KAFKA_FAIL_ON_DATA_LOSS", None)
+            read_kafka_events(spark, bootstrap_servers="kafka:9092", topics="hospital.events")
+        return dict(call.args for call in reader.option.call_args_list)
+
+    def test_default_stops_on_expired_offsets(self):
+        self.assertEqual(self.options()["failOnDataLoss"], "true")
+
+    def test_explicit_one_off_skip(self):
+        self.assertEqual(self.options(" False ")["failOnDataLoss"], "false")
+
+    def test_rejects_other_values(self):
+        with self.assertRaises(ValueError):
+            self.options("maybe")

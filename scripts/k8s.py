@@ -111,7 +111,8 @@ def configure(settings):
     configmap('minio-bootstrap', {'bootstrap.sh':(ROOT/'infra/docker/minio/bootstrap.sh').read_text()})
     configmap('clickhouse-bootstrap', {'bootstrap.sh':(ROOT/'infra/docker/clickhouse/bootstrap.sh').read_text(),
                                       'schema.sql':(ROOT/'sql/clickhouse/live_schema.sql').read_text()})
-    configmap('clickhouse-metrics', {'prometheus.xml':(ROOT/'infra/k8s/clickhouse/prometheus.xml').read_text()})
+    configmap('clickhouse-metrics', {'prometheus.xml':(ROOT/'infra/k8s/clickhouse/prometheus.xml').read_text(),
+                                    'system-logs.xml':(ROOT/'infra/docker/clickhouse/system-logs.xml').read_text()})
     configmap('kafka-metrics', {'metrics.yaml':'lowercaseOutputName: true\nrules:\n  - pattern: ".*"\n'})
     trino=ROOT/'infra/docker/trino'
     configmap('trino-config', {'config.properties':(trino/'config.properties').read_text(),
