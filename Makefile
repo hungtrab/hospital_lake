@@ -27,6 +27,34 @@ k8s-image:
 k8s-up: k8s-tools k8s-image
 	$(PYTHON) -m scripts.k8s deploy
 
+# Distributed production deployment on Google Kubernetes Engine (docs/gke.md).
+# GKE_ENV holds the project id, web host and generated secrets; keep it private.
+GKE_ENV ?= results/gke/gke.env
+GKE_K8S = HOSPITAL_K8S_TARGET=gke $(PYTHON) -m scripts.k8s --env-file $(GKE_ENV)
+.PHONY: gke-up gke-status gke-batch gke-stream gke-smoke gke-produce gke-pause gke-resume gke-delete
+gke-up: k8s-tools
+	$(GKE_K8S) deploy
+gke-status:
+	$(GKE_K8S) status
+gke-batch:
+	$(GKE_K8S) batch --patients $(K8S_PATIENTS) --executors $(K8S_EXECUTORS)
+gke-stream:
+	$(GKE_K8S) stream --executors $(K8S_EXECUTORS)
+gke-smoke:
+	$(GKE_K8S) smoke
+gke-produce:
+	$(GKE_K8S) produce --rate $(K8S_RATE)
+gke-pause:
+	$(GKE_K8S) stop
+gke-resume:
+	$(GKE_K8S) resume
+gke-delete:
+	$(GKE_K8S) delete $(if $(filter 1,$(CONFIRM)),--yes)
+# Deletes one VM under load and checks Kafka/MinIO/stream keep working (docs/gke.md).
+.PHONY: gke-node-failure
+gke-node-failure:
+	HOSPITAL_K8S_TARGET=gke $(PYTHON) -m scripts.gke_node_failure --env-file $(GKE_ENV) --rate $(K8S_RATE)
+
 k8s-down:
 	$(PYTHON) -m scripts.k8s stop
 

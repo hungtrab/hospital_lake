@@ -1,0 +1,10 @@
+# Shared /api/* proxy settings; the browser's login header never reaches the API.
+include /etc/nginx/hospital-headers.conf;
+add_header Cache-Control "no-store" always;
+proxy_set_header Authorization "";
+proxy_set_header X-Backend-Token "${HOSPITAL_SERVICE_TOKEN}";
+proxy_set_header X-Admin-Token $hospital_admin_token;
+proxy_set_header Content-Type "application/json";
+proxy_redirect off;
+proxy_read_timeout 30s;
+proxy_pass http://hospital-api:8088;

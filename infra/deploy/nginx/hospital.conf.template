@@ -1,0 +1,80 @@
+# Same contract as dashboard/hospital/worker.mjs (the Cloudflare edge on the VPS):
+# browser login, static site, an allow-list of API paths, backend tokens added
+# here and never sent to the browser, Origin check on control requests.
+# ${HOSPITAL_*} values are filled from the pod environment at start
+# (NGINX_ENVSUBST_FILTER=HOSPITAL_); nginx's own $variables are untouched.
+
+map $request_method $hospital_admin_token {
+    POST    "${HOSPITAL_ADMIN_TOKEN}";
+    default "";
+}
+map $http_x_forwarded_proto $hospital_scheme {
+    https   https;
+    default $scheme;
+}
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 8080;
+    server_tokens off;
+    client_max_body_size 1k;
+    root /usr/share/nginx/html;
+
+    # Load balancer health check: no login, no backend call.
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    # Grafana has its own login (admin password from the Kubernetes Secret).
+    location /grafana/ {
+        client_max_body_size 10m;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Authorization "";
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header X-Forwarded-Proto $hospital_scheme;
+        proxy_pass http://grafana:3000;
+    }
+
+    location / {
+        auth_basic "HospitalLake";
+        auth_basic_user_file /etc/nginx/auth/htpasswd;
+        include /etc/nginx/hospital-headers.conf;
+        add_header Cache-Control "private, no-store" always;
+        limit_except GET { deny all; }
+        try_files $uri $uri/ =404;
+    }
+
+    location ~ ^/api/(status|overview|patients|rooms|history|weekly|timeline)$ {
+        auth_basic "HospitalLake";
+        auth_basic_user_file /etc/nginx/auth/htpasswd;
+        limit_except GET { deny all; }
+        include /etc/nginx/conf.d/snippets/hospital-proxy.conf;
+    }
+
+    location ~ ^/api/(manual|simulation)$ {
+        auth_basic "HospitalLake";
+        auth_basic_user_file /etc/nginx/auth/htpasswd;
+        set $allowed "$request_method:$1";
+        if ($allowed !~ ^(GET:manual|POST:manual|POST:simulation)$) { return 404; }
+        # POST must come from this site's own pages (same check as the Worker).
+        set $expected_origin "$hospital_scheme://$http_host";
+        set $request_origin "same";
+        if ($request_method = POST) { set $request_origin $http_origin; }
+        if ($request_method != POST) { set $expected_origin "same"; }
+        if ($request_origin != $expected_origin) { return 403; }
+        include /etc/nginx/conf.d/snippets/hospital-proxy.conf;
+    }
+
+    location /api/ {
+        auth_basic "HospitalLake";
+        auth_basic_user_file /etc/nginx/auth/htpasswd;
+        return 404;
+    }
+}
