@@ -262,6 +262,7 @@ is ignored under `results/data-quality/_manager`. Tests:
 | `iceberg_metadata_cleanup.py` | Unreferenced Iceberg metadata removal over the S3 API (`make iceberg-metadata-cleanup`) | 9 |
 | `k8s_tools.py`, `k8s.py` | Pinned tools, isolated kind deployment, batch/stream/smoke entry points | 6 |
 | `gke.py`, `gke_node_failure.py`, `gke_batch_benchmark.py` | GKE target (cluster, registry push, distributed manifests, website), machine-loss experiment, batch patients × executors grid | 9 |
+| `docs/report/`, `docs/slides/final/` | Final LaTeX report and HUST Beamer slides (English); TikZ/PGFPlots figures in `docs/report/figures/` drawn from `artifacts/` CSV exports | 9 |
 | `benchmark.sh` | Planned batch + streaming benchmark orchestration | 8 |
 
 Scale/failure-injection scripts (Week 7) also go here.

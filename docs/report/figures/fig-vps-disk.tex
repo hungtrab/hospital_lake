@@ -1,0 +1,15 @@
+% What filled the VPS disk (measured 6 Dec 2026) and what was reclaimed.
+\documentclass[tikz,border=2pt]{standalone}
+\input{preamble.tex}
+\begin{document}
+\begin{tikzpicture}
+\begin{axis}[xbar, bar width=9pt, width=11cm, height=5.4cm, xmin=0, xmax=70,
+  xlabel={Size on disk (GB)}, symbolic y coords={meta,chtrace,chlog,live}, ytick={meta,chtrace,chlog,live}, y dir=reverse,
+  yticklabels={{Orphaned Iceberg metadata (24{,}008 files)}, {ClickHouse \texttt{trace\_log}}, {ClickHouse \texttt{text\_log} + other logs}, {Iceberg data + live metadata (kept)}},
+  nodes near coords, nodes near coords style={font=\scriptsize}, axis x line*=bottom, axis y line*=left, grid=none, xmajorgrids=true,
+  enlarge y limits=0.2]
+\addplot[fill=cbVermillion, draw=none, bar shift=0pt] coordinates {(59.2,meta) (13.2,chtrace) (4.0,chlog)};
+\addplot[fill=cbGreen, draw=none, bar shift=0pt] coordinates {(0.7,live)};
+\end{axis}
+\end{tikzpicture}
+\end{document}

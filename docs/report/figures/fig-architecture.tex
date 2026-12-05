@@ -1,0 +1,43 @@
+% HospitalLake as a Lambda architecture: what runs where, and which path each record takes.
+\documentclass[tikz,border=4pt]{standalone}
+\input{preamble.tex}
+\begin{document}
+\begin{tikzpicture}[font=\small, >=Stealth, node distance=6mm and 9mm,
+  box/.style={draw=black!60, rounded corners=2pt, fill=white, align=center, minimum height=9mm, inner sep=4pt},
+  store/.style={box, fill=cbSky!18}, serve/.style={box, fill=cbGreen!15}, src/.style={box, fill=black!5},
+  flow/.style={->, thick, black!70}, lbl/.style={font=\scriptsize, black!70, align=center}]
+% sources
+\node[src] (gen) {Batch generator\\\scriptsize Parquet, seed};
+\node[src, below=22mm of gen] (sim) {Hospital simulator\\\scriptsize outbox, Poisson arrivals};
+% batch layer
+\node[box, right=of gen] (sb) {Spark batch\\\scriptsize Bronze$\to$Silver$\to$Gold};
+% speed layer
+\node[box, right=of sim] (kafka) {Kafka\\\scriptsize \texttt{hospital.events}};
+\node[box, right=of kafka] (ss) {Structured Streaming\\\scriptsize watermark, dedup, MERGE};
+% lakehouse
+\node[store, minimum width=36mm, anchor=west] (lake) at ([xshift=14mm]ss.east |- sb) {Iceberg on MinIO\\\scriptsize Bronze / Silver / Gold};
+\node[store, minimum width=36mm, anchor=west] (ch) at ([xshift=14mm]ss.east) {ClickHouse\\\scriptsize serving snapshots};
+% serving
+\node[serve, right=of lake] (trino) {Trino\\\scriptsize historical SQL};
+\node[serve, right=of ch] (api) {Website API\\\scriptsize nginx gateway};
+\node[serve, right=12mm of $(trino)!0.5!(api)$] (graf) {Grafana};
+\draw[flow] (gen) -- (sb);
+\draw[flow] (sb) -- (lake);
+\draw[flow] (sim) -- (kafka);
+\draw[flow] (kafka) -- (ss);
+\draw[flow] (ss) -- node[lbl, above, sloped] {Bronze, Silver} (lake);
+\draw[flow] (ss) -- (ch);
+\draw[flow] (lake) -- (trino);
+\draw[flow] (ch) -- (api);
+\draw[flow] (trino) -- (api);
+\draw[flow] (trino) -- (graf);
+\draw[flow] (ch) -- (graf);
+% layer bands
+\begin{scope}[on background layer]
+\node[fit=(gen)(sb), fill=cbOrange!10, rounded corners, inner sep=6pt, label={[lbl]above:Batch layer}] {};
+\node[fit=(sim)(kafka)(ss), fill=cbBlue!8, rounded corners, inner sep=6pt, label={[lbl]below:Speed layer}] {};
+\node[fit=(trino)(api)(graf), fill=cbGreen!6, rounded corners, inner sep=6pt, label={[lbl]above:Serving}] {};
+\end{scope}
+\node[lbl, below=12mm of ss, text width=16cm] (k8s) {Kubernetes (kind for development; GKE for the distributed run): Strimzi for Kafka, Spark Operator for Spark, Prometheus metrics. On GKE: 4-drive MinIO, 3 Kafka brokers (RF 3, min ISR 2), checkpoints on MinIO through S3A.};
+\end{tikzpicture}
+\end{document}
