@@ -11,6 +11,8 @@ const site = path.resolve(__dirname,'../../dashboard/hospital/static');
   try {
     const page = await browser.newPage({viewport:{width:1440,height:950}, httpCredentials:live ?
       {username:'admin',password:process.env.HOSPITAL_WEB_PASSWORD,origin:new URL(base).origin} : undefined});
+    // These checks read the Vietnamese UI; the site defaults to English (i18n.js).
+    await page.addInitScript(() => localStorage.setItem('hospital-lang', 'vi'));
     const errors = [], writes = [];
     page.on('pageerror', e => errors.push(e.message));
     page.on('request', r => { if (r.url().includes('/api/') && r.method() !== 'GET') writes.push(r.method()); });

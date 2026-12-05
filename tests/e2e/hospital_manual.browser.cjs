@@ -10,6 +10,8 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage({httpCredentials:{username:'admin',password:process.env.HOSPITAL_WEB_PASSWORD,origin:new URL(base).origin}});
+    // These checks read the Vietnamese UI; the site defaults to English (i18n.js).
+    await page.addInitScript(() => localStorage.setItem('hospital-lang', 'vi'));
     page.on('dialog', dialog => dialog.accept());
     await page.goto(base+'/manual.html');
     await page.locator('#code').fill(code);

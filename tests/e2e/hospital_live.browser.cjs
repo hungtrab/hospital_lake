@@ -11,6 +11,8 @@ const fs = require('node:fs/promises');
   const browser = await chromium.launch({headless:true});
   try {
     const page = await browser.newPage({httpCredentials:{username:'admin',password:process.env.HOSPITAL_WEB_PASSWORD,origin:new URL(base).origin},viewport:{width:1440,height:1000}});
+    // These checks read the Vietnamese UI; the site defaults to English (i18n.js).
+    await page.addInitScript(() => localStorage.setItem('hospital-lang', 'vi'));
     const errors=[];
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(base);
