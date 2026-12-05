@@ -24,6 +24,15 @@ def maintenance_args(environ):
             '--orphan-hours', environ.get('ICEBERG_ORPHAN_HOURS', '72')]
 
 
+def run_maintenance(command, timeout):
+    """Bounded so a slow first pass over a large warehouse cannot hold up Gold runs."""
+    try:
+        return subprocess.run(command, timeout=timeout).returncode
+    except subprocess.TimeoutExpired:
+        logging.error('job=iceberg_maintenance timeout_seconds=%d', timeout)
+        return None
+
+
 def maintenance_due(successful_runs, every):
     return every > 0 and successful_runs > 0 and successful_runs % every == 0
 
@@ -32,10 +41,13 @@ def main():
     logging.basicConfig(level=logging.INFO)
     interval = int(os.environ.get('LIVE_BATCH_INTERVAL', '3600'))
     every = int(os.environ.get('LIVE_MAINTENANCE_EVERY', '6'))
+    timeout = int(os.environ.get('LIVE_MAINTENANCE_TIMEOUT', '2700'))
     if interval < 60:
         raise ValueError('LIVE_BATCH_INTERVAL must be at least 60 seconds')
     if every < 0:
         raise ValueError('LIVE_MAINTENANCE_EVERY must be 0 (off) or positive')
+    if timeout < 60:
+        raise ValueError('LIVE_MAINTENANCE_TIMEOUT must be at least 60 seconds')
     time.sleep(90)
     successful_runs = 0
     while True:
@@ -44,9 +56,10 @@ def main():
         if result.returncode == 0:
             successful_runs += 1
             if maintenance_due(successful_runs, every):
-                maintenance = subprocess.run(spark_submit('spark/batch/iceberg_maintenance.py',
-                                                          *maintenance_args(os.environ)))
-                logging.info('job=iceberg_maintenance exit_code=%d', maintenance.returncode)
+                code = run_maintenance(spark_submit('spark/batch/iceberg_maintenance.py',
+                                                    *maintenance_args(os.environ)), timeout)
+                if code is not None:
+                    logging.info('job=iceberg_maintenance exit_code=%d', code)
         time.sleep(interval if result.returncode == 0 else 60)
 
 

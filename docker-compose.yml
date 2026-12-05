@@ -385,8 +385,8 @@ services:
       - org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.9.0,org.apache.iceberg:iceberg-aws-bundle:1.9.0
       - spark/batch/compact_tables.py
 
-  # Snapshot expiry + orphan cleanup for every bronze/silver/gold table
-  # (spark/batch/iceberg_maintenance.py). Safe while writers run.
+  # Snapshot expiry for every bronze/silver/gold table (orphan cleanup only with
+  # --remove-orphans). spark/batch/iceberg_maintenance.py; safe while writers run.
   iceberg-maintenance:
     extends:
       service: spark-smoke
