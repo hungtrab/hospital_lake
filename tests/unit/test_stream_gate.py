@@ -166,3 +166,10 @@ class StreamGateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_coverage_window_can_be_bounded_by_end():
+    sql = stream_gate.coverage_sql("iceberg", "hospital.events", {0: 10, 1: 20}, {0: 15, 1: 25})
+    assert "_kafka_partition = 0 AND _kafka_offset >= 10 AND _kafka_offset < 15" in sql
+    assert "_kafka_partition = 1 AND _kafka_offset >= 20 AND _kafka_offset < 25" in sql
+    assert "_kafka_offset <" not in stream_gate.coverage_sql("iceberg", "hospital.events", {0: 10})

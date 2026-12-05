@@ -66,3 +66,36 @@ the API (`tests/integration/test_web_gateway.py`).
 The simulator starts paused; **Bật mô phỏng** on the site (or a POST to
 `/api/simulation`) enables it. It replays the `bach-mai-v1` profile in real
 time from `SIM_START_DATE`.
+
+## Measured on 2026-12-05 (evidence in `artifacts/gke/`)
+
+| Run | Result |
+|---|---|
+| `make gke-smoke` (realtime gate, distributed stack) | PASS: live panels, discharge back to baseline, every sent event once in Bronze/quarantine, Silver drops duplicates/late events (`realtime-smoke.txt`) |
+| `make gke-batch K8S_PATIENTS=10000 K8S_EXECUTORS=4` | PASS, 357,913 input rows, 892 s end to end. This includes waiting for the autoscaler to add a fifth node for the pending executors and single-threaded data generation on the driver; it is not a throughput benchmark (`batch-10k.jsonl`) |
+| `make gke-node-failure` at 50 events/s | PASS, 6/6 checks (`node-failure.json`) |
+
+Node failure, in detail: the victim VM ran a Kafka broker, a MinIO drive, a
+Spark executor and Grafana. `gcloud compute instances delete` took 112 s.
+In the 8 degraded samples between 112 s and 280 s after the delete (the VM
+was gone until ≈ 210 s, then its MinIO drive, broker and executor restarted;
+meanwhile 3/4 drives, 2/3 brokers and 1 executor served):
+
+- Kafka accepted 14,537 writes (acks=all, min ISR 2);
+- MinIO never lost write quorum;
+- the stream committed 9 more serving micro-batches.
+
+The managed instance group recreated the VM; 302 s after the delete every
+MinIO drive, broker and executor was Ready again. All 16,797 events written
+during the experiment are in Bronze exactly once, and the Silver census
+(418 current patients, 45 in ICU) equals ClickHouse.
+
+The first coverage query of that run reported a failure: it counted offsets
+written after the experiment by the website simulator, which shares
+`hospital.events`. The check now bounds the window to `[start, end)`
+(`coverage_sql(..., end)`), and the same run re-checked on that window passes;
+both results are kept in the JSON.
+
+This shows the replicated layers survive the loss of one machine. It does not
+show high availability for the single-replica services listed above, and one
+run at 50 events/s is not a throughput limit.

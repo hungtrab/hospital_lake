@@ -35,7 +35,11 @@ Kubernetes local profile: `infra/k8s/` holds kind, service/PVC, Strimzi and
 SparkApplication manifests; `infra/helm/` pins operator values.
 `infra/docker/spark/Dockerfile` packages the shared batch/stream code.
 `scripts/k8s_tools.py` installs checksum-verified tools in ignored `results/`;
-`scripts/k8s.py` deploys using an isolated kubeconfig. Full Kubernetes integration
+`scripts/k8s.py` deploys using an isolated kubeconfig; with
+`HOSPITAL_K8S_TARGET=gke` it calls `scripts/gke.py` for the distributed Google
+Kubernetes Engine deployment (`infra/k8s/gke/`, `make gke-*`, [docs/gke.md](docs/gke.md)).
+`scripts/gke_node_failure.py` deletes one VM under load and checks recovery;
+committed evidence lives in `artifacts/gke/`. Full Kubernetes integration
 is still unverified; currently only operators, MinIO and Iceberg REST have run.
 `spark/batch/run_pipeline.py` reuses the existing batch stages in one application.
 `spark/batch/compact_tables.py` and `scripts/compact.py` rewrite Iceberg data files
@@ -256,6 +260,7 @@ is ignored under `results/data-quality/_manager`. Tests:
 | `realtime_benchmark.py`, `analyze_benchmark.py` | Workload, bounded restart, coverage/latency/resource evidence and independent evidence validation | 7–8 |
 | `realtime_maintenance.py`, `compact.py` | Published aggregate retention and measured Iceberg compaction | 8 |
 | `k8s_tools.py`, `k8s.py` | Pinned tools, isolated kind deployment, batch/stream/smoke entry points | 6 |
+| `gke.py`, `gke_node_failure.py` | GKE target (cluster, registry push, distributed manifests, website) and machine-loss experiment | 9 |
 | `benchmark.sh` | Planned batch + streaming benchmark orchestration | 8 |
 
 Scale/failure-injection scripts (Week 7) also go here.
@@ -332,6 +337,9 @@ checks probe failure/order behavior, partition input validation and profile isol
 | `spark/batch/live_daily_gold.py` | Hourly historical department totals from the Silver event ledger | P0/P1 |
 | `scripts/live_batch_loop.py`, `scripts/live_gate.py` | Run/retry batch recomputation and execute the live integration gate | VPS demo |
 | `infra/k8s/observability/` | Peer observability manifests, independent of live Compose deployment | P2 |
+| `infra/k8s/gke/` | GKE-only manifests: 4-node MinIO, website (API, nginx gateway, Ingress, certificate), hourly Gold CronJob | P2 |
+| `infra/deploy/nginx/`, `infra/deploy/web.Dockerfile` | Website gateway for Kubernetes, same rules as `dashboard/hospital/worker.mjs` | P2 |
+| `artifacts/gke/` | Committed, secret-free evidence of GKE runs (smoke, batch, node failure) | P2 |
 | `docs/live-deployment.md` | Operations, credentials, rebuild and validation boundaries | VPS demo |
 
 These tasks are now implemented together at the user's request; no teammate handoff is required.

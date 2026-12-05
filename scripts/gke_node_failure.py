@@ -223,7 +223,9 @@ def main():
         if timeline and 'timeline' not in report:
             report['timeline'] = timeline
     end = offsets()
-    sql = coverage_sql('iceberg', 'hospital.events', start)
+    # The website simulator also writes to hospital.events: check exactly the
+    # [start, end) window of the experiment.
+    sql = coverage_sql('iceberg', 'hospital.events', start, end)
     errors = ['not checked']
     for _ in range(96):  # up to 8 minutes for the stream to drain the backlog
         out = trino(sql)

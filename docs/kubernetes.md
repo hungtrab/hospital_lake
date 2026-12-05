@@ -87,3 +87,6 @@ This stops the kind node and keeps its data. `make k8s-up` resumes it. No reset
 or cluster deletion is performed by these commands. Set `HOSPITAL_KIND_CLUSTER=hospital-lake-final` before the commands to select
 a second cluster with its own kubeconfig and storage. Choose an unused cluster
 name when testing installation from scratch.
+
+The distributed deployment on Google Kubernetes Engine (multi-node MinIO and
+Kafka, public website, node-failure experiment) is described in [gke.md](gke.md).
