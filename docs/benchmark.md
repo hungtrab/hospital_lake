@@ -89,12 +89,23 @@ sample prevent treating that ratio as a general speedup. Old snapshot files
 are retained, so these byte counts do not imply reclaimed disk space. Resuming
 the stream naturally creates new files again.
 
-## Remaining performance gates
+## Distributed runs on GKE (5 December 2026)
 
-Actual Kubernetes executor scaling, active-workload pod failure recovery,
-controlled batch size/executor comparisons and a fresh full deployment are
-not yet certified. The MinIO compaction experiment is complete for this local
-table, not for a production-scale dataset.
+Measured on Google Kubernetes Engine and described in [gke.md](gke.md); the
+evidence is committed in `artifacts/gke/`:
+
+- fresh deployment of the full stack on 4 VMs (`make gke-up`), realtime gate
+  `make gke-smoke` PASS;
+- batch size/executor grid {10k, 30k patients} × {2, 4} executors from empty
+  batch tables, up to 1,067,029 input rows (`batch-benchmark.json`);
+- loss of a whole VM under 50 events/s with Kafka RF 3 and 4-drive MinIO:
+  writes continued, recovery in 302 s, every event once in Bronze
+  (`node-failure.json`).
+
+Still not measured: batch sizes above 30k patients, repeated runs per cell
+(variance), and lag-based automatic Spark scaling. The MinIO compaction
+experiment is complete for this local table, not for a production-scale
+dataset.
 
 The local catalog configuration follows Iceberg's
 [JDBC client-pool implementation](https://github.com/apache/iceberg/blob/apache-iceberg-1.9.0/core/src/main/java/org/apache/iceberg/jdbc/JdbcClientPool.java).

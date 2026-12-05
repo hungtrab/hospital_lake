@@ -99,3 +99,40 @@ both results are kept in the JSON.
 This shows the replicated layers survive the loss of one machine. It does not
 show high availability for the single-replica services listed above, and one
 run at 50 events/s is not a throughput limit.
+
+### Iceberg maintenance on GKE
+
+The `iceberg-maintenance` CronJob (every 6 h) ran once by hand: 23 tables,
+0 failures, 282 s. Nothing was expired yet because every snapshot was younger
+than 24 h, but the measurement shows the growth it targets:
+`silver.realtime_encounters` held 0.7 MB across 128 snapshots for 0.1 MB of
+live data. With `fs.s3.impl` mapped to S3A, a
+`--remove-orphans --dry-run` pass listed MinIO for two streaming tables
+without error and found no orphan files; orphan removal stays off by default.
+
+### Batch grid (`make gke-benchmark`, `batch-benchmark.json`)
+
+Each cell starts from empty batch tables (`--reset-batch-tables`; realtime and
+live tables are untouched), generates `K8S_PATIENTS` patients on the driver,
+uploads them to the MinIO landing zone and runs Bronze → Silver → Gold with
+the given executors (1 core each, 500m CPU request, on shared `e2-standard-2`
+nodes). One run per cell, so run-to-run variance is unknown.
+
+| Patients | Executors | Input rows | Total s | Generate | Landing | Bronze | Silver | Gold | Spark rows/s | Nodes before → after |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 10,000 | 2 | 357,913 | 890 | 7 | 38 | 188 | 621 | 36 | 424 | 4 → 4 |
+| 10,000 | 4 | 357,913 | 794 | 7 | 50 | 233 | 465 | 39 | 486 | 4 → 5 |
+| 30,000 | 2 | 1,067,029 | 947 | 20 | 36 | 177 | 669 | 45 | 1,197 | 5 → 4 |
+| 30,000 | 4 | 1,067,029 | 859 | 21 | 53 | 215 | 529 | 41 | 1,359 | 4 → 5 |
+
+Spark rows/s = input rows / (Bronze + Silver + Gold seconds).
+
+- Silver dominates every cell. Going from 2 to 4 executors cut Silver by
+  21–25 %, but Bronze got slower, so the total fell by about 10 %. In both
+  4-executor cells the autoscaler added a fifth node while executors waited
+  for room, which is part of that time.
+- Three times the data took only about 7 % longer (890 → 947 s with 2
+  executors). Per-table Iceberg commits and job scheduling are a large fixed
+  cost at this size, so these numbers are not a linear scaling curve, and
+  larger sizes (100k+ patients) were not run.
+- Data generation on the driver is single-threaded but small (7–21 s).
