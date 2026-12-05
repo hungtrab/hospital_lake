@@ -42,7 +42,7 @@ Evidence: `artifacts/spark/`.
 
 - `make spark-advanced`: PASS, 3,058 admissions over 5 departments, 28 s.
   The largest gap between the UDAF p90 and `percentile_approx` was 0.2 %
-  (ICU p90 308.4 h vs 308.8 h).
+  (SURGERY p90 169.3 h vs 169.7 h; ICU 308.4 h vs 308.8 h, 0.14 %).
 - `make spark-bucketing`: lab_results 12,719 rows, vitals 9,248 rows.
   The plain join plan has **2** shuffle Exchanges on `encounter_id` (one per
   side). The bucketed join has **0**: the scans feed the sort-merge join
@@ -51,4 +51,7 @@ Evidence: `artifacts/spark/`.
   The first run took 1.58 s plain vs 1.11 s bucketed, and later runs about
   0.05 s each, dominated by fixed overhead. The result shows the plan change,
   not a performance gain. A gain would need a much larger table and was not
-  measured.
+  measured. Shuffle bytes were not recorded.
+- The batch generator draws admission times uniformly over the day, so the
+  hourly pivot shows an even spread (each 4-hour block ≈ 1/6 of admissions).
+  It demonstrates the technique, not a real arrival pattern.

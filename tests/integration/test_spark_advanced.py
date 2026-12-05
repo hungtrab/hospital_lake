@@ -73,6 +73,7 @@ def test_advanced_gold_writes_both_tables_and_is_rerunnable(spark):
     second = run(session)
     assert first["admissions"] == second["admissions"] == 1200
     assert first["departments"] == first["percentile_departments"] == 4
+    assert first["tolerance_checked_departments"] == 4  # 300 stays each, above min_rows
     hourly = session.table("iceberg.gold.department_hourly_admissions")
     assert hourly.count() == 4 and hourly.agg({"total": "sum"}).first()[0] == 1200
     los = {r["department"]: r for r in session.table("iceberg.gold.department_los_percentiles").collect()}
@@ -97,3 +98,5 @@ def test_bucketing_experiment_reports_plans_and_cleans_up(spark):
     assert report["bucketed"]["shuffle_exchanges"] == 0        # storage-partitioned join
     assert report["exchange_removed"] and saved["exchange_removed"]
     assert not session.catalog.tableExists("iceberg.experiments.lab_results_bucketed")
+    namespaces = {row[0] for row in session.sql("SHOW NAMESPACES IN iceberg").collect()}
+    assert "experiments" not in namespaces

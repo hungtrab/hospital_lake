@@ -10,7 +10,7 @@ Input: iceberg.silver.encounters. Output (full recompute, safe to rerun):
   percentile of length of stay for discharged encounters computed by a pandas
   grouped-aggregate UDF, next to Spark's percentile_approx as a cross-check.
 
-Consumers: the Historical Analytics Grafana dashboard and
+Consumers: the Advanced Analytics Grafana dashboard and
 sql/trino/analytics_queries.sql.
 """
 import argparse
@@ -95,6 +95,10 @@ def check_pivot(pivoted, admitted_rows):
     return pivot_total
 
 
+def checked_departments(rows, min_rows=100):
+    return sum(row["discharged_encounters"] >= min_rows for row in rows)
+
+
 def check_percentiles(rows, tolerance, min_rows=100):
     """Exact (UDAF) and approximate p90 must agree within a relative tolerance.
 
@@ -136,13 +140,15 @@ def run(spark, tolerance=0.05):
     pivoted = department_hourly_pivot(encounters).cache()
     admissions = check_pivot(pivoted, admitted_rows)
     percentiles = los_percentiles(encounters).cache()
-    gap = check_percentiles(percentiles.collect(), tolerance)
+    collected = percentiles.collect()
+    gap = check_percentiles(collected, tolerance)
     pivoted.withColumn("computed_at", computed_at).writeTo(
         "iceberg.gold.department_hourly_admissions").overwrite(F.lit(True))
     percentiles.withColumn("computed_at", computed_at).writeTo(
         "iceberg.gold.department_los_percentiles").overwrite(F.lit(True))
     return dict(job=JOB, status="PASS", admissions=admissions, departments=pivoted.count(),
-                percentile_departments=percentiles.count(), max_p90_relative_gap=gap,
+                percentile_departments=len(collected), tolerance_checked_departments=checked_departments(collected),
+                max_p90_relative_gap=gap,
                 duration_seconds=round(time.monotonic() - started, 3))
 
 

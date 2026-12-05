@@ -69,16 +69,25 @@ def measure(spark, labs, vitals, repeats):
                 best_seconds=min(timings), result=result), plan
 
 
+def bucketed_name(name):
+    return f"{NAMESPACE}.{name}_bucketed"
+
+
 def create_bucketed(spark, buckets):
     spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {NAMESPACE}")
-    created = {}
     for name, source in SOURCES.items():
-        target = f"{NAMESPACE}.{name}_bucketed"
+        target = bucketed_name(name)
         spark.sql(f"DROP TABLE IF EXISTS {target} PURGE")
         spark.sql(f"CREATE TABLE {target} USING iceberg PARTITIONED BY (bucket({int(buckets)}, encounter_id)) "
                   f"TBLPROPERTIES ('format-version'='2') AS SELECT * FROM {source}")
-        created[name] = target
-    return created
+    return {name: bucketed_name(name) for name in SOURCES}
+
+
+def drop_bucketed(spark):
+    """Remove every copy (even after a partial create) and the empty namespace."""
+    for name in SOURCES:
+        spark.sql(f"DROP TABLE IF EXISTS {bucketed_name(name)} PURGE")
+    spark.sql(f"DROP NAMESPACE IF EXISTS {NAMESPACE}")
 
 
 def run(spark, *, buckets=16, repeats=3, keep=False, output_dir=None):
@@ -86,14 +95,13 @@ def run(spark, *, buckets=16, repeats=3, keep=False, output_dir=None):
         spark.conf.set(key, value)
     report = dict(job="bucketing_experiment", buckets=buckets, settings=SPJ_SETTINGS,
                   rows={name: spark.table(source).count() for name, source in SOURCES.items()})
-    created = create_bucketed(spark, buckets)
     try:
+        created = create_bucketed(spark, buckets)
         plain, plain_plan = measure(spark, SOURCES["lab_results"], SOURCES["vitals"], repeats)
         bucketed, bucketed_plan = measure(spark, created["lab_results"], created["vitals"], repeats)
     finally:
         if not keep:
-            for target in created.values():
-                spark.sql(f"DROP TABLE IF EXISTS {target} PURGE")
+            drop_bucketed(spark)
     if plain["result"] != bucketed["result"]:
         raise RuntimeError(f"bucketed join changed the answer: {plain['result']} vs {bucketed['result']}")
     report.update(plain=plain, bucketed=bucketed, kept_tables=keep,
@@ -114,7 +122,8 @@ def parse_args(argv=None):
     parser.add_argument("--buckets", type=int, default=16)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--keep", action="store_true", help="keep the iceberg.experiments copies")
-    parser.add_argument("--output-dir", default="/tmp/spark-advanced")
+    parser.add_argument("--output-dir", help="also write the report and plans here (make spark-bucketing "
+                                             "saves them on the host instead)")
     args = parser.parse_args(argv)
     if not 2 <= args.buckets <= 256 or not 1 <= args.repeats <= 10:
         parser.error("buckets must be 2..256 and repeats 1..10")
