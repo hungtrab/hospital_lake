@@ -100,3 +100,20 @@ def test_bucketing_experiment_reports_plans_and_cleans_up(spark):
     assert not session.catalog.tableExists("iceberg.experiments.lab_results_bucketed")
     namespaces = {row[0] for row in session.sql("SHOW NAMESPACES IN iceberg").collect()}
     assert "experiments" not in namespaces
+
+
+def test_unrelated_experiment_tables_survive_and_do_not_fail_the_run(spark):
+    from spark.analytics.bucketing_experiment import run
+
+    session, _ = spark
+    session.sql("CREATE NAMESPACE IF NOT EXISTS iceberg.experiments")
+    session.sql("CREATE TABLE iceberg.experiments.unrelated (id INT) USING iceberg")
+    session.sql("INSERT INTO iceberg.experiments.unrelated VALUES (7)")
+    try:
+        report = run(session, buckets=2, repeats=1)
+        assert report["exchange_removed"]
+        assert [r["id"] for r in session.table("iceberg.experiments.unrelated").collect()] == [7]
+        assert not session.catalog.tableExists("iceberg.experiments.vitals_bucketed")
+    finally:
+        session.sql("DROP TABLE IF EXISTS iceberg.experiments.unrelated PURGE")
+        session.sql("DROP NAMESPACE IF EXISTS iceberg.experiments")

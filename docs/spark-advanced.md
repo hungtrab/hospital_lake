@@ -38,7 +38,9 @@ make analytics-query       # Trino reads of the two Gold tables
 
 ## Measured on 2026-12-05 (Compose, Spark 3.5.5, Iceberg 1.9.0, 1,000 patients)
 
-Evidence: `artifacts/spark/`.
+Evidence: `artifacts/spark/` (captured before the follow-up that renamed
+`morning_peak_share_pct` to `h07_h10_share_pct` and added
+`tolerance_checked_departments` to the report).
 
 - `make spark-advanced`: PASS, 3,058 admissions over 5 departments, 28 s.
   The largest gap between the UDAF p90 and `percentile_approx` was 0.2 %

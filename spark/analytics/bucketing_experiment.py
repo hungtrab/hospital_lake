@@ -84,10 +84,16 @@ def create_bucketed(spark, buckets):
 
 
 def drop_bucketed(spark):
-    """Remove every copy (even after a partial create) and the empty namespace."""
+    """Remove every copy (even after a partial create); drop the namespace only if empty.
+
+    Other tables in iceberg.experiments are left alone, and their presence must not
+    turn a successful run (or the original error) into a namespace error.
+    """
     for name in SOURCES:
         spark.sql(f"DROP TABLE IF EXISTS {bucketed_name(name)} PURGE")
-    spark.sql(f"DROP NAMESPACE IF EXISTS {NAMESPACE}")
+    existing = {row[0] for row in spark.sql("SHOW NAMESPACES IN iceberg").collect()}
+    if NAMESPACE.split(".", 1)[1] in existing and not spark.sql(f"SHOW TABLES IN {NAMESPACE}").collect():
+        spark.sql(f"DROP NAMESPACE IF EXISTS {NAMESPACE}")
 
 
 def run(spark, *, buckets=16, repeats=3, keep=False, output_dir=None):
