@@ -213,6 +213,16 @@ gold-docker:
 	$(COMPOSE) run --rm gold
 
 # P3 Spark ML: train the length-of-stay pipeline on Silver, write Gold predictions.
+# spark/analytics/: pivot + pandas UDAF Gold tables, and the bucketing
+# (storage-partitioned join) experiment; reports land in results/spark/.
+.PHONY: spark-advanced spark-bucketing analytics-query
+spark-advanced:
+	COMPOSE="$(COMPOSE)" $(PYTHON) -m scripts.spark_advanced gold
+spark-bucketing:
+	COMPOSE="$(COMPOSE)" $(PYTHON) -m scripts.spark_advanced bucketing
+analytics-query:
+	COMPOSE="$(COMPOSE)" $(PYTHON) -m scripts.run_queries --compose --sql sql/trino/analytics_queries.sql
+
 .PHONY: ml ml-query
 ml:
 	$(COMPOSE) run --rm --build ml

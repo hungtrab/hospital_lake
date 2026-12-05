@@ -94,6 +94,18 @@ def build():
         panel(6, "Patients by department (patient-days)", TRINO,
               "SELECT department, sum(unique_patients) AS patient_days FROM iceberg.gold.department_daily_metrics GROUP BY department ORDER BY patient_days DESC", kind="table", y=16, x=12),
     ], from_time=HISTORY_FROM, to_time=HISTORY_TO)
+    # Written by spark/analytics/advanced_gold.py (make spark-advanced). Kept out of
+    # the three plan dashboards so their smoke check does not depend on that job.
+    hours = ", ".join(f"h{hour:02d}" for hour in range(24))
+    advanced = dashboard("advanced-analytics", "Advanced Analytics", [
+        panel(1, "Admissions by department and local hour of day (Spark pivot)", TRINO,
+              f"SELECT department, {hours}, total FROM iceberg.gold.department_hourly_admissions ORDER BY total DESC",
+              kind="table", width=24),
+        panel(2, "Length of stay percentiles by department (pandas UDAF vs percentile_approx)", TRINO,
+              "SELECT department, discharged_encounters, mean_los_hours, p50_los_hours, p90_los_hours, "
+              "p90_los_hours_approx FROM iceberg.gold.department_los_percentiles ORDER BY p90_los_hours DESC",
+              kind="table", y=8, width=24),
+    ], from_time=HISTORY_FROM, to_time=HISTORY_TO)
     metrics = [
         ('Kafka backlog by query', 'sum by (query) (hospital_kafka_lag)'),
         ('Spark scanned rows/s (includes rereads)', 'hospital_stream_processed_rows_per_second'),
@@ -118,6 +130,7 @@ def build():
         "realtime-operations.json": realtime,
         "historical-analytics.json": historical,
         "pipeline-monitoring.json": monitoring,
+        "advanced-analytics.json": advanced,
     }
 
 

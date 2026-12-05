@@ -1,0 +1,9 @@
+{
+  "admissions": 3058,
+  "departments": 5,
+  "duration_seconds": 28.26,
+  "job": "advanced_gold",
+  "max_p90_relative_gap": 0.001967,
+  "percentile_departments": 5,
+  "status": "PASS"
+}

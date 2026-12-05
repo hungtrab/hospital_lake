@@ -1,0 +1,45 @@
+{
+  "job": "bucketing_experiment",
+  "buckets": 16,
+  "settings": {
+    "spark.sql.autoBroadcastJoinThreshold": "-1",
+    "spark.sql.sources.v2.bucketing.enabled": "true",
+    "spark.sql.sources.v2.bucketing.pushPartValues.enabled": "true",
+    "spark.sql.requireAllClusterKeysForCoPartition": "false",
+    "spark.sql.iceberg.planning.preserve-data-grouping": "true"
+  },
+  "rows": {
+    "lab_results": 12719,
+    "vitals": 9248
+  },
+  "plain": {
+    "shuffle_exchanges": 2,
+    "seconds": [
+      1.579,
+      0.048,
+      0.07
+    ],
+    "best_seconds": 0.048,
+    "result": {
+      "pairs": 38462,
+      "abnormal_pairs": 8648,
+      "mean_heart_rate": 92.7437210753471
+    }
+  },
+  "bucketed": {
+    "shuffle_exchanges": 0,
+    "seconds": [
+      1.108,
+      0.057,
+      0.056
+    ],
+    "best_seconds": 0.056,
+    "result": {
+      "pairs": 38462,
+      "abnormal_pairs": 8648,
+      "mean_heart_rate": 92.7437210753471
+    }
+  },
+  "kept_tables": false,
+  "exchange_removed": true
+}
