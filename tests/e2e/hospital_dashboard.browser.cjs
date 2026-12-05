@@ -34,7 +34,8 @@ const site = path.resolve(__dirname,'../../dashboard/hospital/static');
           weekly:[],manual:{items:[],departments:[],condition_groups:[]},rooms:{rooms:[],as_of:now},
           history:[{date:day,admissions:1,discharges:0}],
           patients:{items:[{encounter_id:'E-TRACK',patient_id:'P-TRACK',event_time:now,last_event:'ADMISSION'}],as_of:now},
-          timeline:[{event_id:'1',event_type:'ADMISSION',department:'ICU',event_time:now}]
+          timeline:[{event_id:'0',event_type:'PATIENT_REGISTERED',department:null,event_time:now},
+                    {event_id:'1',event_type:'ADMISSION',department:'ICU',event_time:now}]
         };
         if (url.pathname === '/api/status') {
           reads++;
@@ -71,6 +72,8 @@ const site = path.resolve(__dirname,'../../dashboard/hospital/static');
     assert.equal(await page.locator('#flow .flow-row').count(),14);
     await page.locator('#recent button').first().click();
     await page.locator('#tracked-events strong').first().waitFor();
+    // A department-less event (registration) must not print a literal null.
+    assert.doesNotMatch(await page.locator('#tracked-events').innerText(), /\bnull\b|undefined/);
     const id = await page.locator('#tracked-id').textContent();
     assert.equal(new URL(page.url()).searchParams.get('visit'),id);
     await page.goto(base+'/dashboard.html');
