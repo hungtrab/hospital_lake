@@ -14,10 +14,10 @@ FROM iceberg.gold.length_of_stay_predictions
 WHERE split = 'test'
 GROUP BY department ORDER BY department;
 
--- 3. Expected stay for encounters that are still admitted.
-SELECT department, count(*) AS admitted_encounters,
+-- 3. Expected stay for encounters that are still admitted. No GROUP BY, so it
+-- returns one row (count 0) even when no encounter is open.
+SELECT count(*) AS admitted_encounters,
        round(avg(predicted_length_of_stay_hours), 1) AS predicted_avg_hours,
        max(model_run_id) AS model_run_id
 FROM iceberg.gold.length_of_stay_predictions
-WHERE split = 'admitted'
-GROUP BY department ORDER BY admitted_encounters DESC;
+WHERE split = 'admitted';
