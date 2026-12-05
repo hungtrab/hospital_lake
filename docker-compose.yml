@@ -346,6 +346,31 @@ services:
       - org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.9.0,org.apache.iceberg:iceberg-aws-bundle:1.9.0
       - spark/batch/silver_to_gold.py
 
+  # P3 Spark ML consumer of Silver (plan.md Optional E). Uses the project image
+  # because pyspark.ml needs numpy, which apache/spark:3.5.5-python3 lacks.
+  ml:
+    extends:
+      service: spark-smoke
+    image: hospital-lake/spark:completion
+    build:
+      context: .
+      dockerfile: infra/docker/spark/Dockerfile
+    user: '185'
+    mem_limit: 2g
+    environment:
+      ML_MODEL_PATH: ${ML_MODEL_PATH:-/tmp/models/length_of_stay}
+      ML_SEED: ${ML_SEED:-42}
+      ML_TEST_FRACTION: ${ML_TEST_FRACTION:-0.2}
+    entrypoint:
+      - /opt/spark/bin/spark-submit
+      - --driver-memory
+      - 1g
+      - --conf
+      - spark.jars.ivy=/opt/ivy
+      - --packages
+      - org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.9.0,org.apache.iceberg:iceberg-aws-bundle:1.9.0
+      - spark/ml/length_of_stay.py
+
   maintenance:
     extends:
       service: spark-smoke

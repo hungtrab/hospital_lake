@@ -201,6 +201,14 @@ query:
 gold-docker:
 	$(COMPOSE) run --rm gold
 
+# P3 Spark ML: train the length-of-stay pipeline on Silver, write Gold predictions.
+.PHONY: ml ml-query
+ml:
+	$(COMPOSE) run --rm --build ml
+
+ml-query:
+	COMPOSE="$(COMPOSE)" $(PYTHON) -m scripts.run_queries --compose --sql sql/trino/ml_queries.sql
+
 # Week 4 integration gate; start `make stream-bronze-docker` first.
 GATE_RATE ?= 1000
 GATE_DURATION ?= 600

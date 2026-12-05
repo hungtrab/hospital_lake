@@ -1,6 +1,7 @@
 FROM apache/spark:3.5.5-python3
 USER root
-RUN pip3 install --no-cache-dir pyarrow==15.0.2 PyYAML==6.0.2 kafka-python==2.2.15
+# numpy is pinned explicitly because pyspark.ml (spark/ml/) imports it.
+RUN pip3 install --no-cache-dir numpy==1.24.4 pyarrow==15.0.2 PyYAML==6.0.2 kafka-python==2.2.15
 # Resolve once when building; runtime driver/executors use the same pinned jars.
 RUN printf 'print("Connectors resolved")\n' > /tmp/resolve.py && \
     SPARK_LOCAL_IP=127.0.0.1 /opt/spark/bin/spark-submit \
