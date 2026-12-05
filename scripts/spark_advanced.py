@@ -8,8 +8,7 @@ from pathlib import Path
 
 JOBS = {
     "gold": (["spark/analytics/advanced_gold.py"], "advanced_gold"),
-    "bucketing": (["spark/analytics/bucketing_experiment.py", "--output-dir", "/tmp/spark-advanced"],
-                  "bucketing_experiment_full"),
+    "bucketing": (["spark/analytics/bucketing_experiment.py"], "bucketing_experiment_full"),
 }
 
 

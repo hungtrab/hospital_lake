@@ -1,7 +1,7 @@
 -- 1. Admission volume per department and the share arriving at night (22:00-06:00 local).
 SELECT department, total,
        round(100.0 * (h22 + h23 + h00 + h01 + h02 + h03 + h04 + h05) / nullif(total, 0), 1) AS night_share_pct,
-       round(100.0 * (h07 + h08 + h09 + h10) / nullif(total, 0), 1) AS morning_peak_share_pct
+       round(100.0 * (h07 + h08 + h09 + h10) / nullif(total, 0), 1) AS h07_h10_share_pct
 FROM iceberg.gold.department_hourly_admissions
 ORDER BY total DESC;
 

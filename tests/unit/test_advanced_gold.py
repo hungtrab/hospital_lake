@@ -22,6 +22,7 @@ class PureHelpers(unittest.TestCase):
             job.check_percentiles([dict(big, p90_los_hours_approx=120.0)], 0.05)
         small = dict(discharged_encounters=4, p90_los_hours=4.7, p90_los_hours_approx=5.0)
         self.assertEqual(job.check_percentiles([small], 0.05), 0.0)   # below min_rows: not enforced
+        self.assertEqual(job.checked_departments([small, dict(big, p90_los_hours_approx=101.0)]), 1)
 
     def test_exchange_counter_reads_formatted_plans(self):
         plan = ("(3) Exchange\nInput [2]: [encounter_id#69, is_abnormal#70]\n"
