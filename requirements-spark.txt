@@ -1,3 +1,5 @@
 -r requirements.txt
 # Java 17+ is required. Iceberg JVM dependencies are configured in iceberg.py.
 pyspark==4.0.2
+# pyspark.ml (spark/ml/length_of_stay.py) imports numpy.
+numpy>=1.21
