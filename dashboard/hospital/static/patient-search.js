@@ -4,26 +4,26 @@ let patientSnapshot = null;
 let requestVersion = 0;
 let typingTimer;
 
-for (const [key, label] of Object.entries(visitStates)) $('patient-status').add(new Option(label, key));
-for (const [key, label] of Object.entries(departments)) $('patient-department').add(new Option(label, key));
+for (const key of visitStates) $('patient-status').add(new Option(stateName(key), key));
+for (const [key, label] of Object.entries(DEPARTMENTS[LANG])) $('patient-department').add(new Option(label, key));
 
 function displayVisits(rows) {
   const body = $('patient-rows');
   body.replaceChildren();
-  if (!rows.length) return empty(body, 'Không có lượt khám phù hợp.', 5);
+  if (!rows.length) return empty(body, t('index.noVisits'), 5);
   for (const visit of rows) {
     const tr = el('tr');
     const id = el('td', visit.patient_id.replace('P-VISIT-', 'BN-'), 'code');
     id.append(el('small', visit.encounter_id, 'sub-id'));
-    tr.append(id, el('td', departments[visit.department] || visit.department || 'Khu khám bệnh'));
+    tr.append(id, el('td', departments[visit.department] || term(visit.department) || t('index.outpatientArea')));
     const state = el('td');
-    state.append(el('span', visitStates[visit.status], 'badge' + (visit.status === 'discharged' ? ' closed' : '')));
+    state.append(el('span', stateName(visit.status), 'badge' + (visit.status === 'discharged' ? ' closed' : '')));
     const actions = el('td');
-    const button = el('button', 'Xem');
+    const button = el('button', t('common.view'));
     button.onclick = () => timeline(visit.encounter_id);
     actions.append(button);
     if (['consulting','inpatient'].includes(visit.status)) {
-      const link = el('a', 'Tìm phòng', 'locate');
+      const link = el('a', t('index.findRoom'), 'locate');
       link.href = '/map.html?' + new URLSearchParams({q:visit.encounter_id});
       actions.append(link);
     }
@@ -43,7 +43,7 @@ async function loadPatients(useSnapshot = false) {
   $('next-patients').disabled = true;
   if (params.has('from') && params.has('to') && params.get('from') > params.get('to')) {
     $('patient-rows').replaceChildren();
-    $('patient-count').textContent = 'Ngày kết thúc phải từ ngày bắt đầu trở đi.';
+    $('patient-count').textContent = t('index.dateOrder');
     return;
   }
   try {
@@ -51,12 +51,12 @@ async function loadPatients(useSnapshot = false) {
     if (requestVersion !== version) return;
     patientSnapshot = result.as_of;
     displayVisits(result.items);
-    $('patient-count').textContent = 'Trang ' + patientPage + ' · ' + result.items.length + ' lượt khám';
+    $('patient-count').textContent = t('index.page', {page: patientPage, n: result.items.length});
     $('previous-patients').disabled = patientPage === 1;
     $('next-patients').disabled = !result.more;
   } catch (err) {
     if (requestVersion !== version) return;
-    empty($('patient-rows'), 'Không tải được kết quả.', 5);
+    empty($('patient-rows'), t('index.loadFailed'), 5);
     $('patient-count').textContent = err.message;
     $('previous-patients').disabled = patientPage === 1;
   }
@@ -67,7 +67,7 @@ function changePatientFilters(delay = 0) {
   requestVersion++;
   patientPage = 1;
   patientSnapshot = null;
-  $('patient-count').textContent = 'Đang tìm…';
+  $('patient-count').textContent = t('index.searching');
   $('patient-rows').replaceChildren();
   $('previous-patients').disabled = $('next-patients').disabled = true;
   typingTimer = setTimeout(loadPatients, delay);

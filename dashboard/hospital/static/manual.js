@@ -20,21 +20,21 @@ function render() {
   for (const row of visits) {
     const tr = el('tr');
     for (const value of [row.patient_id, departments[row.department], row.bed_id || '—',
-                         row.bed_id ? 'Đang nội trú' : 'Đã xuất viện', dateTime(row.updated_at)]) {
+                         t(row.bed_id ? 'manual.inpatient' : 'manual.discharged'), dateTime(row.updated_at)]) {
       tr.append(el('td', value));
     }
-    const cell = el('td'), pick = el('button', row === selected ? 'Đang chọn' : 'Chọn');
+    const cell = el('td'), pick = el('button', t(row === selected ? 'manual.selected' : 'manual.select'));
     pick.disabled = busy || row === selected;
     pick.addEventListener('click', () => { selectedId = row.encounter_id; render(); });
     cell.append(pick); tr.append(cell); $('cases').append(tr);
   }
   if (!visits.length) {
-    const cell = el('td', 'Chưa có lượt nhập tay.'); cell.colSpan = 6;
+    const cell = el('td', t('manual.none')); cell.colSpan = 6;
     const tr = el('tr'); tr.append(cell); $('cases').append(tr);
   }
   wardOptions($('ward'), wards);
   $('selected').textContent = selected ? [selected.patient_id, departments[selected.department],
-    selected.bed_id || 'Đã xuất viện'].join(' · ') : 'Chọn một lượt bên dưới hoặc nhập viện để bắt đầu.';
+    selected.bed_id || t('manual.discharged')].join(' · ') : t('manual.pickHint');
   $('links').hidden = !selected;
   $('change').hidden = !selected?.bed_id;
   $('locate').hidden = !selected?.bed_id;
@@ -51,7 +51,7 @@ async function refresh() {
   visits = data.items;
   wards = data.departments;
   const condition = $('condition').value;
-  $('condition').replaceChildren(new Option('Chưa ghi nhận', ''), ...data.condition_groups.map(g => new Option(g,g)));
+  $('condition').replaceChildren(new Option(t('manual.notRecorded'), ''), ...data.condition_groups.map(g => new Option(term(g),g)));
   $('condition').value = condition;
   render();
 }
@@ -62,7 +62,7 @@ async function submit(body) {
   if (pending?.signature !== signature) pending = {signature, request_id:crypto.randomUUID()};
   try { sessionStorage.setItem(recentKey, JSON.stringify(pending)); } catch {}
   render();
-  notice('Đang ghi nhận…');
+  notice(t('manual.saving'));
   let saved;
   try {
     saved = await api('manual', {method:'POST', body:JSON.stringify({...body, request_id:pending.request_id})});
@@ -72,11 +72,10 @@ async function submit(body) {
     visits = [saved, ...visits.filter(row => row.encounter_id !== selectedId)];
     if (body.action === 'admit') $('intake').reset();
     render();
-    const label = {admit:'Đã nhập viện', transfer:'Đã chuyển khoa', discharge:'Đã xuất viện'};
-    notice(label[body.action] + ' · ' + saved.patient_id + (saved.bed_id ? ' · ' + saved.bed_id : ''));
+    notice(t('manual.done.' + body.action) + ' · ' + saved.patient_id + (saved.bed_id ? ' · ' + saved.bed_id : ''));
   } catch (error) { notice(error.message, true); }
   try { await refresh(); }
-  catch (error) { if (saved) notice('Đã lưu thao tác. Danh sách chưa tải lại được.', true); }
+  catch (error) { if (saved) notice(t('manual.savedNoList'), true); }
   finally { busy = false; render(); }
 }
 $('intake').addEventListener('submit', event => {
@@ -90,7 +89,7 @@ $('code').addEventListener('input', () => { $('code').value = $('code').value.to
 function change(action) {
   const row = visits.find(item => item.encounter_id === selectedId);
   if (!row?.bed_id) return;
-  if (action === 'discharge' && !window.confirm('Xuất viện và trả giường cho ' + row.patient_id + '?')) return;
+  if (action === 'discharge' && !window.confirm(t('manual.confirmDischarge', {id: row.patient_id}))) return;
   const body = {action, encounter_id:row.encounter_id, revision:row.revision};
   if (action === 'transfer') body.department = $('destination').value;
   submit(body);
@@ -102,7 +101,7 @@ async function loadVisits() {
   if (busy) return;
   busy = true;
   render();
-  try { await refresh(); notice(wards.length ? 'Sẵn sàng nhập tay.' : 'Cấu hình hiện tại chưa có giường nội trú.'); }
+  try { await refresh(); notice(t(wards.length ? 'manual.ready' : 'manual.noBeds')); }
   catch (error) { notice(error.message, true); }
   finally { busy = false; render(); }
 }

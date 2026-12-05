@@ -13,11 +13,12 @@ function normalized(value) {
 }
 
 function matchedPatient(room, tokens) {
-  const common = normalized([room.id, room.name, room.wing].join(' '));
+  const common = normalized([room.id, room.name, room.wing, term(room.name), term(room.wing)].join(' '));
   const matches = text => tokens.every(token => text.includes(token));
   if (matches(common)) return {label: ''};
   for (const person of room.patients) {
-    const text = [person.patient, person.encounter, person.bed, person.doctor, person.specialty, person.status].join(' ');
+    const text = [person.patient, person.encounter, person.bed, person.doctor, person.specialty, person.status,
+                  term(person.specialty), term(person.status)].join(' ');
     if (matches(common + ' ' + normalized(text))) return {label:person.patient};
   }
   for (const bed of room.beds || []) {
@@ -67,16 +68,16 @@ function drawMatches() {
   matchPage = Math.min(matchPage, Math.max(0, Math.ceil(matches.length / matchSize) - 1));
   const start = matchPage * matchSize;
   $('map-count').textContent = matches.length
-    ? (start + 1) + '–' + Math.min(start + matchSize, matches.length) + ' / ' + matches.length + ' phòng phù hợp'
-    : 'Không tìm thấy phòng phù hợp.';
+    ? t('map.matches', {from: start + 1, to: Math.min(start + matchSize, matches.length), n: matches.length})
+    : t('map.noMatches');
   $('prev-room').disabled = !matchPage;
   $('next-room').disabled = start + matchSize >= matches.length;
   $('room-results').replaceChildren();
   for (const match of matches.slice(start, start + matchSize)) {
     const r = match.room;
-    const button = el('button', r.id.startsWith('UNMAPPED-') ? r.name : r.id, 'room-result');
+    const button = el('button', r.id.startsWith('UNMAPPED-') ? term(r.name) : r.id, 'room-result');
     button.dataset.result = r.id;
-    button.append(el('small', [r.wing, 'Tầng ' + match.floor, r.patients.length + ' người', match.label].filter(Boolean).join(' · ')));
+    button.append(el('small', [term(r.wing), t('map.floorN', {n: match.floor}), t('map.people', {n: r.patients.length}), term(match.label)].filter(Boolean).join(' · ')));
     button.onclick = () => locate(r);
     $('room-results').append(button);
   }
@@ -100,21 +101,21 @@ function draw() {
   if (!rooms?.length) return;
   $('wings').replaceChildren();
   for (const [name, block] of groups) {
-    const button = el('button', name);
+    const button = el('button', term(name));
     button.append(el('span', String(total(block))));
-    button.setAttribute('aria-label', name + ', ' + total(block) + ' người');
+    button.setAttribute('aria-label', term(name) + ', ' + t('map.people', {n: total(block)}));
     button.setAttribute('aria-pressed', name === wing);
     button.onclick = () => chooseWing(name);
     $('wings').append(button);
   }
-  $('wing-name').textContent = wing;
-  $('wing-summary').textContent = rooms.length + ' phòng hoặc khu vực · ' + total(rooms) + ' người';
+  $('wing-name').textContent = term(wing);
+  $('wing-summary').textContent = t('map.wingSummary', {rooms: rooms.length, people: total(rooms)});
   $('floor').replaceChildren();
   const floors = Math.ceil(rooms.length / roomsPerFloor);
   floor = Math.min(floor, floors - 1);
   for (let n = 0; n < floors; n++) {
     const count = total(rooms.slice(n * roomsPerFloor, (n + 1) * roomsPerFloor));
-    const option = new Option((n + 1) + ' · ' + count + ' người', String(n));
+    const option = new Option(t('map.floorOption', {floor: n + 1, people: count}), String(n));
     option.selected = n === floor;
     $('floor').add(option);
   }
@@ -123,11 +124,11 @@ function draw() {
   selected = chosen.id;
   const banks = [el('div', undefined, 'room-bank'), el('div', undefined, 'room-bank')];
   visible.forEach((room, i) => {
-    const label = room.id.startsWith('UNMAPPED-') ? room.name : room.id.includes('-R') ? room.name : room.id;
+    const label = room.id.startsWith('UNMAPPED-') ? term(room.name) : room.id.includes('-R') ? term(room.name) : room.id;
     const tile = el('button', label, 'room-tile' + (room.patients.length ? ' occupied' : ''));
-    if (room.id.startsWith('OP-')) tile.append(el('span', room.name));
-    tile.append(el('span', room.patients.length + (room.capacity == null ? '' : ' / ' + room.capacity) + ' người'));
-    tile.title = room.name; tile.dataset.room = room.id;
+    if (room.id.startsWith('OP-')) tile.append(el('span', term(room.name)));
+    tile.append(el('span', t('map.people', {n: room.patients.length + (room.capacity == null ? '' : ' / ' + room.capacity)})));
+    tile.title = term(room.name); tile.dataset.room = room.id;
     tile.setAttribute('aria-pressed', selected === room.id);
     tile.onclick = () => {
       selected = room.id;
@@ -137,26 +138,27 @@ function draw() {
     };
     banks[i < Math.ceil(visible.length / 2) ? 0 : 1].append(tile);
   });
-  $('plan').replaceChildren(banks[0], el('div', 'Hành lang · Tầng ' + (floor + 1), 'hall'), banks[1]);
-  $('room-title').textContent = chosen.name;
-  $('room-meta').textContent = (chosen.id.startsWith('UNMAPPED-') ? 'Chưa có mã phòng trên bản đồ' : chosen.id) + ' · ' + chosen.patients.length + ' người';
+  $('plan').replaceChildren(banks[0], el('div', t('map.hall', {n: floor + 1}), 'hall'), banks[1]);
+  $('room-title').textContent = term(chosen.name);
+  $('room-meta').textContent = (chosen.id.startsWith('UNMAPPED-') ? t('map.unmapped') : chosen.id) + ' · ' + t('map.people', {n: chosen.patients.length});
   $('occupants').replaceChildren();
-  if (!chosen.patients.length) $('occupants').append(el('p', 'Phòng đang trống.'));
+  if (!chosen.patients.length) $('occupants').append(el('p', t('map.roomEmpty')));
   if (chosen.beds?.length) {
     const beds = el('div', undefined, 'bed-list');
     for (const id of chosen.beds) {
       const occupied = chosen.patients.some(person => person.bed === id);
-      beds.append(el('span', id + (occupied ? ' · Có người' : ' · Trống'), occupied ? 'bed-used' : ''));
+      beds.append(el('span', t(occupied ? 'map.bedUsed' : 'map.bedFree', {bed: id}), occupied ? 'bed-used' : ''));
     }
     $('occupants').append(beds);
   }
   for (const p of chosen.patients) {
     const card = el('article', undefined, 'occupant');
-    card.append(el('strong', p.patient), el('p', p.status + ' · ' + dateTime(p.since)), el('p', 'Lượt ' + p.encounter));
-    if (p.bed) card.append(el('p', 'Giường ' + p.bed));
-    if (p.specialty) card.append(el('p', p.specialty));
-    if (p.doctor) card.append(el('p', 'Bác sĩ ' + p.doctor));
-    const button = el('button', 'Xem hành trình');
+    card.append(el('strong', p.patient), el('p', term(p.status) + ' · ' + dateTime(p.since)), el('p', t('map.visit', {id: p.encounter})));
+    if (p.bed) card.append(el('p', t('map.bed', {id: p.bed})));
+    if (p.specialty) card.append(el('p', term(p.specialty)));
+    // Simulated names carry the Vietnamese title "BS." (doctor); the English label already says Doctor.
+    if (p.doctor) card.append(el('p', t('map.doctor', {name: LANG === 'vi' ? p.doctor : p.doctor.replace(/^BS\.?\s*/, '')})));
+    const button = el('button', t('map.viewJourney'));
     button.onclick = () => timeline(p.encounter);
     card.append(button); $('occupants').append(card);
   }
@@ -179,17 +181,17 @@ async function refreshMap() {
     const options = [...selector.options].slice(1).map(option => option.value);
     if (options.join('|') !== [...groups.keys()].join('|')) {
       const previous = selector.value;
-      selector.replaceChildren(new Option('Tất cả khu',''));
-      for (const name of groups.keys()) selector.add(new Option(name, name));
+      selector.replaceChildren(new Option(t('map.allWings'),''));
+      for (const name of groups.keys()) selector.add(new Option(term(name), name));
       selector.value = groups.has(previous) ? previous : '';
     }
     if (!groups.has(wing)) {
       const preferred = [...groups].find(([name, rooms]) => !name.startsWith('Chưa') && total(rooms)) || [...groups][0];
       if (preferred) chooseWing(preferred[0]);
     } else draw();
-    $('map-stamp').textContent = 'Cập nhật ' + dateTime(data.as_of) + ' · Tự làm mới mỗi 20 giây';
+    $('map-stamp').textContent = t('map.updated', {time: dateTime(data.as_of)});
   } catch (err) {
-    $('map-stamp').textContent = 'Chưa lấy được dữ liệu mới. ' + (groups.size ? 'Đang hiển thị lần cập nhật trước.' : err.message);
+    $('map-stamp').textContent = t('map.stale') + (groups.size ? t('map.showingLast') : err.message);
   } finally { loading = false; }
 }
 $('map-filters').addEventListener('input', () => { locateOnLoad = false; matchPage = 0; drawMatches(); });

@@ -2,6 +2,12 @@
   "name": "hospital-lake-web",
   "private": true,
   "type": "module",
-  "scripts": {"dev": "wrangler dev", "deploy": "wrangler deploy", "test": "node --test worker.test.mjs"},
-  "devDependencies": {"wrangler": "4.165.0"}
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node --test worker.test.mjs i18n.test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "4.165.0"
+  }
 }

@@ -1,4 +1,4 @@
-const numeric = new Intl.NumberFormat('vi-VN', {maximumFractionDigits:1});
+const numeric = new Intl.NumberFormat(NUMBER_LOCALE, {maximumFractionDigits:1});
 const vnDay = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Ho_Chi_Minh', year:'numeric', month:'2-digit', day:'2-digit'});
 const watchKey = 'hospital-dashboard-visit';
 const validId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,120}$/.test(value);
@@ -30,7 +30,7 @@ function renderFlow() {
     const row = rows.get(key);
     if (row) {
       const pair = el('div', undefined, 'flow-pair');
-      for (const [label, value] of [['Nhập viện',row.admissions], ['Xuất viện',row.discharges]]) {
+      for (const [label, value] of [[t('dash.admit'),row.admissions], [t('dash.discharge'),row.discharges]]) {
         const bar = el('div', undefined, 'flow-track');
         const fill = el('b');
         fill.style.width = (84*value/max)+'%';
@@ -40,22 +40,22 @@ function renderFlow() {
         bar.append(fill, count); pair.append(bar);
       }
       line.append(pair);
-    } else line.append(el('span','Chưa ghi nhận dữ liệu','no-data'));
+    } else line.append(el('span',t('dash.noDay'),'no-data'));
     lines.push(line);
   }
   $('flow').replaceChildren(...lines);
 }
 let chartDay = '';
 let chosenHour = null;
-const ageGroups = {child:'Dưới 18 tuổi',adult:'18–59 tuổi',senior:'Từ 60 tuổi',unknown:'Chưa ghi nhận'};
-const waitGroups = {short:'Dưới 15 phút',medium:'15 đến dưới 30 phút',long:'30 đến dưới 60 phút',hour_plus:'Từ 60 phút',unknown:'Chưa ghi nhận'};
+const ageGroups = {child:t('dash.age.child'),adult:t('dash.age.adult'),senior:t('dash.age.senior'),unknown:t('dash.unknown')};
+const waitGroups = {short:t('dash.wait.short'),medium:t('dash.wait.medium'),long:t('dash.wait.long'),hour_plus:t('dash.wait.hour_plus'),unknown:t('dash.unknown')};
 
 function distribution(target, entries, total, emptyLabel) {
   const rows = entries.map(([label, count]) => {
     const row = el('div', undefined, 'distribution-row');
     const caption = el('div', undefined, 'distribution-caption');
     const percent = 100 * count / total;
-    caption.append(el('span', label), el('strong', number(count)+' lượt · '+number(percent)+'%'));
+    caption.append(el('span', label), el('strong', t('dash.visitsShare', {n: number(count), pct: number(percent)})));
     const track = el('div', undefined, 'distribution-track');
     const bar = el('b');
     bar.style.width = percent+'%';
@@ -71,7 +71,7 @@ function showHours(hours) {
   function inspect(hour) {
     chosenHour = hour;
     const metric = hours[hour];
-    $('hour-detail').textContent = hour+'h–'+(hour+1)+'h · '+number(metric.arrivals)+' lượt đến · '+number(metric.admissions)+' lượt nhập viện';
+    $('hour-detail').textContent = t('dash.hourDetail', {from: hour, to: hour+1, arrivals: number(metric.arrivals), admissions: number(metric.admissions)});
     for (const cell of $('hour-chart').querySelectorAll('button')) {
       cell.setAttribute('aria-pressed',String(Number(cell.value)===hour));
     }
@@ -82,7 +82,7 @@ function showHours(hours) {
     if (!metric) return el('span',undefined,'future-hour');
     const cell = el('button');
     cell.type = 'button'; cell.value = hour;
-    cell.title = hour+'h · '+number(metric.arrivals)+' lượt đến · '+number(metric.admissions)+' lượt nhập viện';
+    cell.title = t('dash.hourCell', {hour, arrivals: number(metric.arrivals), admissions: number(metric.admissions)});
     cell.setAttribute('aria-label',cell.title);
     cell.onclick = () => inspect(hour);
     for (const count of [metric.arrivals,metric.admissions]) {
@@ -99,7 +99,7 @@ function renderVisitCharts(charts) {
   const note = $('charts-note');
   note.classList.toggle('stale', !charts);
   if (!charts) {
-    note.textContent = chartDay ? 'Chưa cập nhật được. '+note.dataset.last : 'Chưa tải được số liệu biểu đồ.';
+    note.textContent = chartDay ? t('dash.chartsStale')+note.dataset.last : t('dash.chartsFailed');
     return;
   }
   const day = vnDay.format(new Date(charts.as_of));
@@ -107,19 +107,19 @@ function renderVisitCharts(charts) {
   chartDay = day;
   showHours(charts.hours);
   for (const [id, labels, counts, empty] of [
-    ['age-chart',ageGroups,charts.ages,'Chưa ghi nhận lượt đăng ký.'],
-    ['wait-chart',waitGroups,charts.waits,'Chưa ghi nhận lượt bắt đầu khám.']
+    ['age-chart',ageGroups,charts.ages,t('dash.noRegistrations')],
+    ['wait-chart',waitGroups,charts.waits,t('dash.noConsultations')]
   ]) {
     const total = Object.values(counts).reduce((a,b) => a+b,0);
     distribution($(id), Object.entries(labels).map(([key,name])=>[name,counts[key] || 0]),total,empty);
   }
-  const conditions = Object.entries(charts.conditions).sort((a,b)=>b[1]-a[1] || a[0].localeCompare(b[0],'vi'));
+  const conditions = Object.entries(charts.conditions).map(([name,count])=>[term(name),count]).sort((a,b)=>b[1]-a[1] || a[0].localeCompare(b[0],LANG));
   const total = conditions.reduce((n,row)=>n+row[1],0);
-  distribution($('condition-chart'),conditions.slice(0,5),total,'Chưa ghi nhận lượt đăng ký.');
+  distribution($('condition-chart'),conditions.slice(0,5),total,t('dash.noRegistrations'));
   $('more-conditions').hidden = conditions.length<=5;
   if (conditions.length>5) distribution($('condition-rest'),conditions.slice(5),total,'');
-  note.dataset.last = 'Sự kiện đã xử lý đến lần truy vấn '+dateTime(charts.as_of)+'.';
-  note.textContent = note.dataset.last + ' Các biểu đồ dùng chung bản số liệu tối đa 90 giây.';
+  note.dataset.last = t('dash.chartsAsOf', {time: dateTime(charts.as_of)});
+  note.textContent = note.dataset.last + t('dash.chartsShared');
 }
 function renderOverview(data) {
   for (const key of ['arrivals','admissions','discharges']) $(key).textContent = number(data.today[key]);
@@ -127,27 +127,27 @@ function renderOverview(data) {
   const state = data.state;
   $('current').textContent = number(state?.current_patients);
   $('processed').textContent = number(state?.processed_events);
-  $('latency').textContent = state?.latency_p95_seconds == null ? '—' : number(state.latency_p95_seconds)+' giây';
+  $('latency').textContent = state?.latency_p95_seconds == null ? '—' : t('dash.seconds', {n: number(state.latency_p95_seconds)});
   $('published').textContent = dateTime(state?.event_time);
-  return 'Số liệu ngày '+data.date.split('-').reverse().join('/')+' · Truy vấn '+dateTime(data.queried_at);
+  return t('dash.dayOf', {date: data.date.split('-').reverse().join('/'), time: dateTime(data.queried_at)});
 }
 function renderStatus(data) {
-  $('enabled').textContent = data.simulation.enabled ? 'Đang bật' : 'Đang tạm dừng';
-  $('sent').textContent = number(data.simulation.sent_events)+' sự kiện';
+  $('enabled').textContent = t(data.simulation.enabled ? 'dash.on' : 'dash.paused');
+  $('sent').textContent = t('dash.eventsCount', {n: number(data.simulation.sent_events)});
   $('sent-at').textContent = dateTime(data.simulation.last_sent_at);
-  return data.producer_error || 'Đọc trạng thái bộ gửi lúc '+checkedAt();
+  return serverText(data.producer_error) || t('dash.statusAt', {time: checkedAt()});
 }
 function renderRecent(data) {
   const rows = data.items.slice(0,6).map(row => {
     const card = el('div',undefined,'recent-row'), info = el('div');
     info.append(el('strong',row.patient_id),el('small',(events[row.last_event] || row.last_event)+' · '+dateTime(row.event_time)));
-    const button = el('button','Theo dõi','secondary');
-    button.type = 'button'; button.setAttribute('aria-label','Theo dõi '+row.encounter_id);
+    const button = el('button',t('dash.follow'),'secondary');
+    button.type = 'button'; button.setAttribute('aria-label',t('dash.followVisit', {id: row.encounter_id}));
     button.onclick = () => selectVisit(row.encounter_id);
     card.append(info,button); return card;
   });
   $('recent').replaceChildren(...rows);
-  return rows.length ? 'Gần nhất theo thời điểm sự kiện · '+dateTime(data.as_of) : 'Chưa có lượt khám.';
+  return rows.length ? t('dash.recentAsOf', {time: dateTime(data.as_of)}) : t('dash.noVisits');
 }
 async function readPanel(path, note, show) {
   try {
@@ -159,7 +159,7 @@ async function readPanel(path, note, show) {
   } catch {
     if (note === 'overview-note') renderVisitCharts(null);
     $(note).classList.add('stale');
-    $(note).textContent = 'Chưa tải được dữ liệu.'+(lastRead.has(note) ? ' Lần đọc thành công gần nhất '+lastRead.get(note) : '');
+    $(note).textContent = t('dash.readFailed')+(lastRead.has(note) ? t('dash.lastOk', {time: lastRead.get(note)}) : '');
   }
 }
 function selectVisit(id) {
@@ -171,7 +171,7 @@ function selectVisit(id) {
   $('track-tools').hidden = !id;
   $('tracked-events').replaceChildren();
   $('tracking-note').classList.remove('stale');
-  $('tracking-note').textContent = id ? 'Đang đọc hành trình…' : 'Nhập mã hoặc chọn một lượt gần đây.';
+  $('tracking-note').textContent = id ? t('dash.readingJourney') : t('dash.enterCode');
   try {
     if (id) localStorage.setItem(watchKey,id); else localStorage.removeItem(watchKey);
   } catch {}
@@ -189,12 +189,11 @@ async function refreshTracking() {
     if (version !== trackingVersion) return;
     renderTimeline($('tracked-events'), rows.slice().reverse());
     $('tracking-note').classList.remove('stale');
-    $('tracking-note').textContent = rows.length ? 'Sự kiện mới nhất ở trên · Đọc lúc '+checkedAt() :
-      'Chưa thấy sự kiện cho mã này. Hệ thống sẽ kiểm tra lại sau 30 giây.';
+    $('tracking-note').textContent = rows.length ? t('dash.newestFirst', {time: checkedAt()}) : t('dash.noEventsYet');
   } catch {
     if (version !== trackingVersion) return;
     $('tracking-note').classList.add('stale');
-    $('tracking-note').textContent = 'Chưa cập nhật được hành trình. Hệ thống sẽ thử lại.';
+    $('tracking-note').textContent = t('dash.journeyFailed');
   } finally {
     if (trackingRequest === version) trackingRequest = null;
   }
@@ -208,13 +207,14 @@ async function refresh() {
       readPanel('overview?charts=1','overview-note',renderOverview),
       readPanel('status','status-note',renderStatus),
       readPanel('history','history-note', data => {
-        historyRows = data; renderFlow(); return 'Ngày hiện tại tính đến lần đọc '+checkedAt();
+        historyRows = data; renderFlow(); return t('dash.todayUntil', {time: checkedAt()});
       }),
       readPanel('patients?page=1','recent-note',renderRecent),
       refreshTracking()
     ]);
   } finally { loading = false; $('refresh').disabled = false; }
 }
+for (const option of $('range').options) option.textContent = t('dash.days', {n: option.value});
 $('range').onchange = renderFlow;
 $('track-form').onsubmit = event => { event.preventDefault(); selectVisit($('visit').value.trim()); };
 $('untrack').onclick = () => selectVisit('');
