@@ -35,12 +35,12 @@ Kubernetes local profile: `infra/k8s/` holds kind, service/PVC, Strimzi and
 SparkApplication manifests; `infra/helm/` pins operator values.
 `infra/docker/spark/Dockerfile` packages the shared batch/stream code.
 `scripts/k8s_tools.py` installs checksum-verified tools in ignored `results/`;
-`scripts/k8s.py` deploys using an isolated kubeconfig; with
+`scripts/k8s.py` deploys using an isolated kubeconfig (kind: single host); with
 `HOSPITAL_K8S_TARGET=gke` it calls `scripts/gke.py` for the distributed Google
 Kubernetes Engine deployment (`infra/k8s/gke/`, `make gke-*`, [docs/gke.md](docs/gke.md)).
 `scripts/gke_node_failure.py` deletes one VM under load and checks recovery;
-committed evidence lives in `artifacts/gke/`. Full Kubernetes integration
-is still unverified; currently only operators, MinIO and Iceberg REST have run.
+committed evidence lives in `artifacts/gke/`. The full core flow (deploy,
+batch, stream, realtime smoke) has run end to end on GKE.
 `spark/batch/run_pipeline.py` reuses the existing batch stages in one application.
 `spark/batch/compact_tables.py` and `scripts/compact.py` rewrite Iceberg data files
 and compare row count/checksum before and after. `spark/batch/iceberg_maintenance.py`
@@ -260,7 +260,7 @@ is ignored under `results/data-quality/_manager`. Tests:
 | `realtime_benchmark.py`, `analyze_benchmark.py` | Workload, bounded restart, coverage/latency/resource evidence and independent evidence validation | 7–8 |
 | `realtime_maintenance.py`, `compact.py` | Published aggregate retention and measured Iceberg compaction | 8 |
 | `k8s_tools.py`, `k8s.py` | Pinned tools, isolated kind deployment, batch/stream/smoke entry points | 6 |
-| `gke.py`, `gke_node_failure.py` | GKE target (cluster, registry push, distributed manifests, website) and machine-loss experiment | 9 |
+| `gke.py`, `gke_node_failure.py`, `gke_batch_benchmark.py` | GKE target (cluster, registry push, distributed manifests, website), machine-loss experiment, batch patients × executors grid | 9 |
 | `benchmark.sh` | Planned batch + streaming benchmark orchestration | 8 |
 
 Scale/failure-injection scripts (Week 7) also go here.

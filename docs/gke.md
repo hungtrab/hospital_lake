@@ -19,7 +19,9 @@ can actually be demonstrated. All data is synthetic.
 
 `scripts/gke.py` holds everything GKE-specific (cluster lifecycle, image push,
 manifest rendering); `scripts/k8s.py` calls it only for the `gke` target, so
-the kind path is unchanged.
+kind manifests are applied unchanged. Two waits became more lenient for both
+targets: the default batch wait is now 3,600 s (`--timeout`) and the MinIO
+rollout wait 600 s.
 
 Still single-replica on GKE: ClickHouse, the Iceberg REST catalog (SQLite),
 Trino coordinator, Grafana, Prometheus and the simulator API. Their volumes are
@@ -37,14 +39,21 @@ gcloud compute addresses create hospital-lake-web --global --project <project-id
 
 # private env file (mode 600, gitignored): GKE_PROJECT, GKE_WEB_HOST=<ip-with-dashes>.sslip.io,
 # random MINIO_*/CLICKHOUSE_*/GRAFANA_ADMIN_PASSWORD/HOSPITAL_* values, SIM_START_DATE
-make gke-up                      # GKE_ENV=results/gke/gke.env by default
+make gke-up                      # builds the 5 project images, pushes them, deploys (GKE_ENV=results/gke/gke.env)
 make gke-stream                  # Structured Streaming, 2 executors
 make gke-smoke                   # end-to-end realtime gate
 make gke-batch K8S_PATIENTS=10000 K8S_EXECUTORS=4
 make gke-node-failure            # deletes one VM under load (see below)
 make gke-pause / make gke-resume # 0 nodes keeps disks, stops compute billing
-make gke-delete CONFIRM=1        # removes the cluster and its disks
+make gke-delete CONFIRM=1        # removes the cluster and its node VMs (see below)
 ```
+
+`gke-delete` removes the cluster. Resources created around it may outlive it
+and keep costing money: persistent disks of volume claims, the load balancer
+the Ingress created, the reserved static IP and the Artifact Registry images.
+Deleting the `hospital-lake` namespace before the cluster releases the disks
+and the load balancer; remove the IP (`gcloud compute addresses delete`) and
+images, or the whole project, by hand.
 
 The kubeconfig and the Artifact Registry login are written under
 `results/gke/`; `~/.kube` and `~/.docker` are not touched.
@@ -73,7 +82,7 @@ time from `SIM_START_DATE`.
 |---|---|
 | `make gke-smoke` (realtime gate, distributed stack) | PASS: live panels, discharge back to baseline, every sent event once in Bronze/quarantine, Silver drops duplicates/late events (`realtime-smoke.txt`) |
 | `make gke-batch K8S_PATIENTS=10000 K8S_EXECUTORS=4` | PASS, 357,913 input rows, 892 s end to end. This includes waiting for the autoscaler to add a fifth node for the pending executors and single-threaded data generation on the driver; it is not a throughput benchmark (`batch-10k.jsonl`) |
-| `make gke-node-failure` at 50 events/s | PASS, 6/6 checks (`node-failure.json`) |
+| `make gke-node-failure` at 50 events/s | Script result **FAIL** (5/6): its unbounded coverage query also counted later website-simulator events. Re-check of the experiment's `[start, end)` window: **PASS**, every event once (`node-failure.json`, field `recheck`) |
 
 Node failure, in detail: the victim VM ran a Kafka broker, a MinIO drive, a
 Spark executor and Grafana. `gcloud compute instances delete` took 112 s.
@@ -81,7 +90,9 @@ In the 8 degraded samples between 112 s and 280 s after the delete (the VM
 was gone until ≈ 210 s, then its MinIO drive, broker and executor restarted;
 meanwhile 3/4 drives, 2/3 brokers and 1 executor served):
 
-- Kafka accepted 14,537 writes (acks=all, min ISR 2);
+- Kafka kept accepting writes (acks=all, min ISR 2): 8,421 offsets in the
+  samples after the outage was first observed (14,537 including the first
+  sample, which also covers the 112 s `gcloud` delete call);
 - MinIO never lost write quorum;
 - the stream committed 9 more serving micro-batches.
 
@@ -90,11 +101,13 @@ MinIO drive, broker and executor was Ready again. All 16,797 events written
 during the experiment are in Bronze exactly once, and the Silver census
 (418 current patients, 45 in ICU) equals ClickHouse.
 
-The first coverage query of that run reported a failure: it counted offsets
-written after the experiment by the website simulator, which shares
-`hospital.events`. The check now bounds the window to `[start, end)`
-(`coverage_sql(..., end)`), and the same run re-checked on that window passes;
-both results are kept in the JSON.
+The script's own verdict for that run is FAIL: its coverage query had no
+upper bound and also counted offsets written after the experiment by the
+website simulator, which shares `hospital.events`. The query now bounds the
+window to `[start, end)` (`coverage_sql(..., end)`). Re-running it by hand on
+that run's window passes; the JSON keeps the script output unchanged and the
+re-check in a separate `recheck` field. A fresh `make gke-node-failure` would
+use the bounded query directly.
 
 This shows the replicated layers survive the loss of one machine. It does not
 show high availability for the single-replica services listed above, and one

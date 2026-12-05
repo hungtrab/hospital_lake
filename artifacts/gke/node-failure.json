@@ -161,11 +161,11 @@
     "minio_kept_write_quorum": true,
     "stream_progressed_during_outage": true,
     "node_and_pods_recovered": true,
-    "every_event_once_in_bronze": true,
+    "every_event_once_in_bronze": false,
     "silver_matches_clickhouse": true
   },
-  "status": "PASS",
-  "coverage_recheck": {
+  "status": "FAIL",
+  "recheck": {
     "window": "[start, end)",
     "coverage": {
       "0": [
@@ -188,6 +188,8 @@
       ]
     },
     "errors": [],
-    "note": "first check counted offsets written after end by the website simulator on the same topic"
+    "note": "first check counted offsets written after end by the website simulator on the same topic",
+    "status": "PASS",
+    "added_by": "manual re-run of coverage_sql(start, end) after the script ended; status/checks above are the script output, unchanged"
   }
 }

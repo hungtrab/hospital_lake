@@ -247,7 +247,8 @@ def smoke():
     name='hospital-realtime-smoke'
     kubectl('delete','job',name,'--ignore-not-found=true','--wait=true')
     output='/tmp/k8s-realtime.json' if TARGET == 'gke' else '/state/results/k8s-realtime.json'
-    container=dict(name='smoke',image=image(IMAGES[2]),imagePullPolicy='IfNotPresent',
+    container=dict(name='smoke',image=image(IMAGES[2]),
+        imagePullPolicy='Always' if TARGET == 'gke' else 'IfNotPresent',
         command=['python3','-m','scripts.realtime_smoke','--timeout','300','--output',output],
         envFrom=[{'configMapRef':{'name':'hospital-config'}},{'secretRef':{'name':'hospital-secrets'}}])
     spec=dict(restartPolicy='Never',securityContext={'fsGroup':185},containers=[container])
@@ -266,7 +267,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action',choices=['create','deploy','status','batch','stream','smoke','produce','stop-producer',
                                           'stop','resume','delete','forward'])
-    parser.add_argument('--yes',action='store_true',help='confirm delete (GKE: removes the cluster and its disks)')
+    parser.add_argument('--yes',action='store_true',help='confirm delete (GKE: removes the cluster; see docs/gke.md for leftovers)')
     parser.add_argument('--env-file',type=Path,default=ROOT/'.env')
     parser.add_argument('--patients',type=int,default=1000)
     parser.add_argument('--executors',type=int,default=2)

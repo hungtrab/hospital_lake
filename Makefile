@@ -32,7 +32,12 @@ k8s-up: k8s-tools k8s-image
 GKE_ENV ?= results/gke/gke.env
 GKE_K8S = HOSPITAL_K8S_TARGET=gke $(PYTHON) -m scripts.k8s --env-file $(GKE_ENV)
 .PHONY: gke-up gke-status gke-batch gke-stream gke-smoke gke-produce gke-pause gke-resume gke-delete
-gke-up: k8s-tools
+# The deploy pushes local images, so build all five first (never push stale ones).
+.PHONY: gke-images
+gke-images: k8s-image
+	docker build -f infra/deploy/api.Dockerfile -t hospital-lake/api:live .
+	docker build -f infra/deploy/web.Dockerfile -t hospital-lake/web:gke .
+gke-up: k8s-tools gke-images
 	$(GKE_K8S) deploy
 gke-status:
 	$(GKE_K8S) status
