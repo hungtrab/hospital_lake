@@ -18,12 +18,18 @@ class MaintenanceArgumentTests(unittest.TestCase):
     def test_rejects_unsafe_values(self):
         for bad in (["--table", "iceberg.silver.x; DROP TABLE y"], ["--table", "other.silver.x"],
                     ["--retention-hours", "0"], ["--retain-last", "0"],
-                    ["--orphan-hours", "12"], ["--retention-hours", "96", "--orphan-hours", "72"]):
+                    ["--remove-orphans", "--orphan-hours", "12"],
+                    ["--remove-orphans", "--retention-hours", "96", "--orphan-hours", "72"]):
             with self.subTest(bad=bad), self.assertRaises(SystemExit):
                 job.parse_args(bad)
 
+    def test_orphan_window_only_matters_when_removing_orphans(self):
+        args = job.parse_args(["--retention-hours", "96"])  # default orphan window 72 h is unused
+        self.assertEqual((args.retention_hours, args.remove_orphans), (96, False))
+
     def test_maintain_validates_before_touching_spark(self):
-        for kwargs in (dict(table="iceberg.gold.x'--"), dict(table="iceberg.gold.ok", orphan_hours=6),
+        for kwargs in (dict(table="iceberg.gold.x'--"),
+                       dict(table="iceberg.gold.ok", orphan_hours=6, remove_orphans=True),
                        dict(table="iceberg.gold.ok", retain_last=0)):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 job.maintain(None, **kwargs)

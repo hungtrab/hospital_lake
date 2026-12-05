@@ -113,3 +113,40 @@ def test_recent_snapshots_inside_retention_are_kept(spark_and_warehouse):
     assert report["after"]["snapshots"] == report["before"]["snapshots"] == 4
     assert report["expired"]["deleted_data_files_count"] == 0
     assert report["orphan_files"] is None  # orphan cleanup is opt-in
+
+
+def test_current_snapshot_follows_rollback_not_newest_commit(spark_and_warehouse):
+    from spark.batch.iceberg_maintenance import current_snapshot
+
+    spark, _ = spark_and_warehouse
+    build_history(spark, commits=2)
+    ids = [r["snapshot_id"] for r in spark.sql(f"SELECT snapshot_id FROM {TABLE}.snapshots "
+                                                 "ORDER BY committed_at").collect()]
+    spark.sql(f"CALL iceberg.system.rollback_to_snapshot('silver.maintenance_fixture', {ids[0]})")
+    assert current_snapshot(spark, TABLE) == (ids[0], 200)
+
+
+def test_second_run_adds_no_metadata_commit(spark_and_warehouse):
+    from spark.batch.iceberg_maintenance import maintain
+
+    spark, _ = spark_and_warehouse
+    build_history(spark, commits=1)
+    first = maintain(spark, TABLE)
+    second = maintain(spark, TABLE)
+    assert second["before"]["metadata_log_entries"] == first["after"]["metadata_log_entries"]
+    assert second["after"]["metadata_log_entries"] == second["before"]["metadata_log_entries"]
+
+
+def test_one_failing_table_does_not_stop_the_others(spark_and_warehouse, capsys):
+    import json
+    from spark.batch.iceberg_maintenance import parse_args, run
+
+    spark, _ = spark_and_warehouse
+    build_history(spark, commits=1)
+    args = parse_args(["--table", "iceberg.silver.does_not_exist", "--table", TABLE])
+    with pytest.raises(SystemExit, match="1 table"):
+        run(spark, args)
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+    assert [r["table"] for r in lines if r["job"] == "iceberg_maintenance"] == [TABLE]
+    summary = lines[-1]
+    assert summary["tables"] == 1 and summary["failures"][0]["table"] == "iceberg.silver.does_not_exist"

@@ -19,3 +19,8 @@ def test_commands_use_pinned_iceberg_jars_and_env_retention():
     assert args == ['--retention-hours', '48', '--retain-last', '5', '--orphan-hours', '96']
     command = loop.spark_submit('spark/batch/iceberg_maintenance.py', *args)
     assert command[-7:] == ['spark/batch/iceberg_maintenance.py', *args]
+
+
+def test_slow_maintenance_is_cut_off_and_reported_as_none():
+    assert loop.run_maintenance(['sleep', '5'], 0.2) is None
+    assert loop.run_maintenance(['true'], 5) == 0

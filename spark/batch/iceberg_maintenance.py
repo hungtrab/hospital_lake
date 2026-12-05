@@ -66,9 +66,12 @@ def measure(spark, table):
 
 
 def current_snapshot(spark, table):
-    """(snapshot_id, row count read at that snapshot) or (None, 0) for an empty table."""
-    row = spark.sql(f"SELECT snapshot_id FROM {table}.snapshots "
-                    f"ORDER BY committed_at DESC LIMIT 1").first()
+    """(snapshot_id, row count read at that snapshot) or (None, 0) for an empty table.
+
+    The main branch ref is the table's current snapshot (correct after a rollback,
+    unlike the newest commit).
+    """
+    row = spark.sql(f"SELECT snapshot_id FROM {table}.refs WHERE name = 'main'").first()
     if row is None:
         return None, 0
     snapshot_id = row["snapshot_id"]
@@ -87,7 +90,7 @@ def maintain(spark, table, *, retention_hours=24, retain_last=5, orphan_hours=72
         raise ValueError(f"{table!r} is not a simple iceberg.bronze/silver/gold identifier")
     if retention_hours < 1 or retain_last < 1:
         raise ValueError("retention_hours and retain_last must be at least 1")
-    if orphan_hours < max(24, retention_hours):
+    if remove_orphans and orphan_hours < max(24, retention_hours):
         raise ValueError("orphan_hours must be at least 24 and not below retention_hours")
     now = now or datetime.now(timezone.utc)
     short_name = table[len("iceberg."):]
@@ -99,8 +102,11 @@ def maintain(spark, table, *, retention_hours=24, retain_last=5, orphan_hours=72
 
     expired = {}
     if not dry_run:
-        settings = ", ".join(f"'{key}'='{value}'" for key, value in METADATA_PROPERTIES.items())
-        spark.sql(f"ALTER TABLE {table} SET TBLPROPERTIES ({settings})")
+        current = {row["key"]: row["value"] for row in spark.sql(f"SHOW TBLPROPERTIES {table}").collect()}
+        missing = {k: v for k, v in METADATA_PROPERTIES.items() if current.get(k) != v}
+        if missing:  # avoid one extra metadata commit per table on every run
+            settings = ", ".join(f"'{key}'='{value}'" for key, value in missing.items())
+            spark.sql(f"ALTER TABLE {table} SET TBLPROPERTIES ({settings})")
         result = spark.sql(
             f"CALL iceberg.system.expire_snapshots(table => '{short_name}', "
             f"older_than => TIMESTAMP '{expire_before}', retain_last => {retain_last})").first()
@@ -145,9 +151,38 @@ def parse_args(argv=None):
             parser.error(f"--table {table!r} must look like iceberg.silver.encounters")
     if args.retention_hours < 1 or args.retain_last < 1:
         parser.error("--retention-hours and --retain-last must be at least 1")
-    if args.orphan_hours < max(24, args.retention_hours):
+    if args.remove_orphans and args.orphan_hours < max(24, args.retention_hours):
         parser.error("--orphan-hours must be at least 24 and not below --retention-hours")
     return args
+
+
+def run(spark, args):
+    """Maintain every selected table; one failing table never stops the others."""
+    started = time.monotonic()
+    failures = []
+    totals = {"tables": 0, "freed_retained_bytes": 0, "expired_data_files": 0, "orphan_files": 0}
+    tables = args.tables or discover_tables(spark)
+    for table in tables:
+        try:
+            report = maintain(spark, table, retention_hours=args.retention_hours,
+                              retain_last=args.retain_last, orphan_hours=args.orphan_hours,
+                              dry_run=args.dry_run, remove_orphans=args.remove_orphans)
+        except Exception as error:  # one bad table must not stop the others; reported below
+            message = str(error).splitlines()[0][:500] if str(error) else type(error).__name__
+            LOG.error("job=%s table=%s error=%s", JOB, table, message)
+            failures.append({"table": table, "error": message})
+            continue
+        print(json.dumps(report, sort_keys=True), flush=True)
+        totals["tables"] += 1
+        totals["freed_retained_bytes"] += report["freed_retained_bytes"]
+        totals["expired_data_files"] += report["expired"].get("deleted_data_files_count", 0)
+        totals["orphan_files"] += report["orphan_files"] or 0
+    summary = dict(job=f"{JOB}_summary", dry_run=args.dry_run, failures=failures,
+                   duration_seconds=round(time.monotonic() - started, 2), **totals)
+    print(json.dumps(summary, sort_keys=True), flush=True)
+    if failures:
+        raise SystemExit(f"{len(failures)} table(s) failed maintenance")
+    return summary
 
 
 def main(argv=None):
@@ -156,33 +191,9 @@ def main(argv=None):
 
     args = parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    started = time.monotonic()
     spark = create_spark_session("hospital-lake-iceberg-maintenance", SparkConfig.from_env())
-    failures = []
-    totals = {"tables": 0, "freed_retained_bytes": 0, "expired_data_files": 0, "orphan_files": 0}
     try:
-        tables = args.tables or discover_tables(spark)
-        for table in tables:
-            try:
-                report = maintain(spark, table, retention_hours=args.retention_hours,
-                                  retain_last=args.retain_last, orphan_hours=args.orphan_hours,
-                                  dry_run=args.dry_run, remove_orphans=args.remove_orphans)
-            except Exception as error:  # one bad table must not stop the others; reported below
-                message = str(error).splitlines()[0][:500] if str(error) else type(error).__name__
-                LOG.error("job=%s table=%s error=%s", JOB, table, message)
-                failures.append({"table": table, "error": message})
-                continue
-            print(json.dumps(report, sort_keys=True), flush=True)
-            totals["tables"] += 1
-            totals["freed_retained_bytes"] += report["freed_retained_bytes"]
-            totals["expired_data_files"] += report["expired"].get("deleted_data_files_count", 0)
-            totals["orphan_files"] += report["orphan_files"] or 0
-        summary = dict(job=f"{JOB}_summary", dry_run=args.dry_run, failures=failures,
-                       duration_seconds=round(time.monotonic() - started, 2), **totals)
-        print(json.dumps(summary, sort_keys=True), flush=True)
-        if failures:
-            raise SystemExit(f"{len(failures)} table(s) failed maintenance")
-        return summary
+        return run(spark, args)
     finally:
         spark.stop()
 
