@@ -1,0 +1,62 @@
+== Physical Plan ==
+AdaptiveSparkPlan (10)
++- HashAggregate (9)
+   +- Exchange (8)
+      +- HashAggregate (7)
+         +- Project (6)
+            +- SortMergeJoin Inner (5)
+               :- Sort (2)
+               :  +- BatchScan iceberg.experiments.lab_results_bucketed (1)
+               +- Sort (4)
+                  +- BatchScan iceberg.experiments.vitals_bucketed (3)
+
+
+(1) BatchScan iceberg.experiments.lab_results_bucketed
+Output [2]: [encounter_id#272, is_abnormal#279]
+iceberg.experiments.lab_results_bucketed (branch=null) [filters=encounter_id IS NOT NULL, groupedBy=encounter_id_bucket]
+
+(2) Sort
+Input [2]: [encounter_id#272, is_abnormal#279]
+Arguments: [encounter_id#272 ASC NULLS FIRST], false, 0
+
+(3) BatchScan iceberg.experiments.vitals_bucketed
+Output [2]: [encounter_id#305, heart_rate#306]
+iceberg.experiments.vitals_bucketed (branch=null) [filters=encounter_id IS NOT NULL, groupedBy=encounter_id_bucket]
+
+(4) Sort
+Input [2]: [encounter_id#305, heart_rate#306]
+Arguments: [encounter_id#305 ASC NULLS FIRST], false, 0
+
+(5) SortMergeJoin
+Left keys [1]: [encounter_id#272]
+Right keys [1]: [encounter_id#305]
+Join type: Inner
+Join condition: None
+
+(6) Project
+Output [2]: [is_abnormal#279, heart_rate#306]
+Input [4]: [encounter_id#272, is_abnormal#279, encounter_id#305, heart_rate#306]
+
+(7) HashAggregate
+Input [2]: [is_abnormal#279, heart_rate#306]
+Keys: []
+Functions [3]: [partial_count(1), partial_sum(cast(is_abnormal#279 as int)), partial_avg(heart_rate#306)]
+Aggregate Attributes [4]: [count#353L, sum#354L, sum#355, count#356L]
+Results [4]: [count#357L, sum#358L, sum#359, count#360L]
+
+(8) Exchange
+Input [4]: [count#357L, sum#358L, sum#359, count#360L]
+Arguments: SinglePartition, ENSURE_REQUIREMENTS, [plan_id=371]
+
+(9) HashAggregate
+Input [4]: [count#357L, sum#358L, sum#359, count#360L]
+Keys: []
+Functions [3]: [count(1), sum(cast(is_abnormal#279 as int)), avg(heart_rate#306)]
+Aggregate Attributes [3]: [count(1)#335L, sum(cast(is_abnormal#279 as int))#337L, avg(heart_rate#306)#339]
+Results [3]: [count(1)#335L AS pairs#336L, sum(cast(is_abnormal#279 as int))#337L AS abnormal_pairs#338L, avg(heart_rate#306)#339 AS mean_heart_rate#340]
+
+(10) AdaptiveSparkPlan
+Output [3]: [pairs#336L, abnormal_pairs#338L, mean_heart_rate#340]
+Arguments: isFinalPlan=false
+
+

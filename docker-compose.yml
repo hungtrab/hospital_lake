@@ -371,6 +371,26 @@ services:
       - org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.9.0,org.apache.iceberg:iceberg-aws-bundle:1.9.0
       - spark/ml/length_of_stay.py
 
+  # spark/analytics/: pivot + pandas UDAF Gold job, bucketing experiment.
+  # The script and its arguments come from `make spark-advanced` / `spark-bucketing`.
+  analytics:
+    extends:
+      service: spark-smoke
+    image: hospital-lake/spark:completion
+    build:
+      context: .
+      dockerfile: infra/docker/spark/Dockerfile
+    user: '185'
+    mem_limit: 2g
+    entrypoint:
+      - /opt/spark/bin/spark-submit
+      - --driver-memory
+      - 1g
+      - --conf
+      - spark.jars.ivy=/opt/ivy
+      - --packages
+      - org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.9.0,org.apache.iceberg:iceberg-aws-bundle:1.9.0
+
   maintenance:
     extends:
       service: spark-smoke

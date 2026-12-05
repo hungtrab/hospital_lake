@@ -1,0 +1,76 @@
+{
+  "uid": "advanced-analytics",
+  "title": "Advanced Analytics",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "tags": [
+    "HospitalLake",
+    "synthetic-data"
+  ],
+  "timezone": "utc",
+  "time": {
+    "from": "2025-01-01T00:00:00Z",
+    "to": "2026-09-01T00:00:00Z"
+  },
+  "refresh": "",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Admissions by department and local hour of day (Spark pivot)",
+      "type": "table",
+      "datasource": {
+        "type": "trino-datasource",
+        "uid": "hospital-trino"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": 1,
+          "rawSQL": "SELECT department, h00, h01, h02, h03, h04, h05, h06, h07, h08, h09, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21, h22, h23, total FROM iceberg.gold.department_hourly_admissions ORDER BY total DESC"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 2,
+      "title": "Length of stay percentiles by department (pandas UDAF vs percentile_approx)",
+      "type": "table",
+      "datasource": {
+        "type": "trino-datasource",
+        "uid": "hospital-trino"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": 1,
+          "rawSQL": "SELECT department, discharged_encounters, mean_los_hours, p50_los_hours, p90_los_hours, p90_los_hours_approx FROM iceberg.gold.department_los_percentiles ORDER BY p90_los_hours DESC"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 8
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {}
+    }
+  ],
+  "templating": {
+    "list": []
+  }
+}

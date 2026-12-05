@@ -1,0 +1,82 @@
+== Physical Plan ==
+AdaptiveSparkPlan (14)
++- HashAggregate (13)
+   +- Exchange (12)
+      +- HashAggregate (11)
+         +- Project (10)
+            +- SortMergeJoin Inner (9)
+               :- Sort (4)
+               :  +- Exchange (3)
+               :     +- Filter (2)
+               :        +- BatchScan iceberg.silver.lab_results (1)
+               +- Sort (8)
+                  +- Exchange (7)
+                     +- Filter (6)
+                        +- BatchScan iceberg.silver.vitals (5)
+
+
+(1) BatchScan iceberg.silver.lab_results
+Output [2]: [encounter_id#174, is_abnormal#181]
+iceberg.silver.lab_results (branch=null) [filters=encounter_id IS NOT NULL, groupedBy=]
+
+(2) Filter
+Input [2]: [encounter_id#174, is_abnormal#181]
+Condition : isnotnull(encounter_id#174)
+
+(3) Exchange
+Input [2]: [encounter_id#174, is_abnormal#181]
+Arguments: hashpartitioning(encounter_id#174, 200), ENSURE_REQUIREMENTS, [plan_id=169]
+
+(4) Sort
+Input [2]: [encounter_id#174, is_abnormal#181]
+Arguments: [encounter_id#174 ASC NULLS FIRST], false, 0
+
+(5) BatchScan iceberg.silver.vitals
+Output [2]: [encounter_id#207, heart_rate#208]
+iceberg.silver.vitals (branch=null) [filters=encounter_id IS NOT NULL, groupedBy=]
+
+(6) Filter
+Input [2]: [encounter_id#207, heart_rate#208]
+Condition : isnotnull(encounter_id#207)
+
+(7) Exchange
+Input [2]: [encounter_id#207, heart_rate#208]
+Arguments: hashpartitioning(encounter_id#207, 200), ENSURE_REQUIREMENTS, [plan_id=170]
+
+(8) Sort
+Input [2]: [encounter_id#207, heart_rate#208]
+Arguments: [encounter_id#207 ASC NULLS FIRST], false, 0
+
+(9) SortMergeJoin
+Left keys [1]: [encounter_id#174]
+Right keys [1]: [encounter_id#207]
+Join type: Inner
+Join condition: None
+
+(10) Project
+Output [2]: [is_abnormal#181, heart_rate#208]
+Input [4]: [encounter_id#174, is_abnormal#181, encounter_id#207, heart_rate#208]
+
+(11) HashAggregate
+Input [2]: [is_abnormal#181, heart_rate#208]
+Keys: []
+Functions [3]: [partial_count(1), partial_sum(cast(is_abnormal#181 as int)), partial_avg(heart_rate#208)]
+Aggregate Attributes [4]: [count#253L, sum#254L, sum#255, count#256L]
+Results [4]: [count#257L, sum#258L, sum#259, count#260L]
+
+(12) Exchange
+Input [4]: [count#257L, sum#258L, sum#259, count#260L]
+Arguments: SinglePartition, ENSURE_REQUIREMENTS, [plan_id=177]
+
+(13) HashAggregate
+Input [4]: [count#257L, sum#258L, sum#259, count#260L]
+Keys: []
+Functions [3]: [count(1), sum(cast(is_abnormal#181 as int)), avg(heart_rate#208)]
+Aggregate Attributes [3]: [count(1)#237L, sum(cast(is_abnormal#181 as int))#239L, avg(heart_rate#208)#241]
+Results [3]: [count(1)#237L AS pairs#238L, sum(cast(is_abnormal#181 as int))#239L AS abnormal_pairs#240L, avg(heart_rate#208)#241 AS mean_heart_rate#242]
+
+(14) AdaptiveSparkPlan
+Output [3]: [pairs#238L, abnormal_pairs#240L, mean_heart_rate#242]
+Arguments: isFinalPlan=false
+
+

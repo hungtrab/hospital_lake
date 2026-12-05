@@ -1,0 +1,21 @@
+COMPOSE="docker compose -p hospital-analytics" /home/hungchan/Work/20261/bigdata/.venv/bin/python -m scripts.run_queries --compose --sql sql/trino/analytics_queries.sql
+
+== 1. Admission volume per department and the share arriving at night (22:00-06:00 local). (5 rows, 1.3s)
+department        | total | night_share_pct     | morning_peak_share_pct
+------------------+-------+---------------------+-----------------------
+EMERGENCY         | 944   | 32.2000000000000000 | 16.9000000000000000   
+INTERNAL_MEDICINE | 635   | 36.5000000000000000 | 15.0000000000000000   
+CARDIOLOGY        | 613   | 34.9000000000000000 | 15.5000000000000000   
+SURGERY           | 609   | 30.7000000000000000 | 16.9000000000000000   
+ICU               | 257   | 31.9000000000000000 | 13.6000000000000000   
+
+== 2. Length-of-stay percentiles per department, exact UDAF next to percentile_approx. (5 rows, 1.2s)
+department        | discharged_encounters | mean_hours | p50_hours | p90_hours | p90_approx_hours | p90_gap_pct
+------------------+-----------------------+------------+-----------+-----------+------------------+------------
+ICU               | 249                   | 187.3      | 190.0     | 308.4     | 308.8            | 0.14       
+CARDIOLOGY        | 611                   | 47.4       | 2.4       | 178.2     | 178.2            | 0.0        
+INTERNAL_MEDICINE | 631                   | 44.1       | 2.3       | 172.9     | 172.9            | 0.0        
+SURGERY           | 605                   | 44.3       | 2.3       | 169.3     | 169.7            | 0.2        
+EMERGENCY         | 944                   | 6.9        | 6.9       | 10.9      | 10.9             | 0.0        
+
+2/2 queries returned rows

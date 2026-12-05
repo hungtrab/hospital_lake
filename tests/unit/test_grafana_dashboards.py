@@ -17,7 +17,8 @@ SQL_WORDS = {"select", "from", "where", "group", "by", "order", "desc", "limit",
 
 
 def gold_columns():
-    ddl = (ROOT / "sql" / "iceberg" / "create_gold_tables.sql").read_text(encoding="utf-8")
+    ddl = "\n".join((ROOT / "sql" / "iceberg" / name).read_text(encoding="utf-8")
+                    for name in ("create_gold_tables.sql", "create_analytics_tables.sql"))
     tables = re.findall(r"iceberg\.gold\.(\w+) \((.*?)\) USING", ddl, re.S)
     return {name: {line.split()[0].strip("`").lower() for line in body.split(",")} for name, body in tables}
 
