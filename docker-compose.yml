@@ -385,6 +385,22 @@ services:
       - org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.9.0,org.apache.iceberg:iceberg-aws-bundle:1.9.0
       - spark/batch/compact_tables.py
 
+  # Snapshot expiry + orphan cleanup for every bronze/silver/gold table
+  # (spark/batch/iceberg_maintenance.py). Safe while writers run.
+  iceberg-maintenance:
+    extends:
+      service: spark-smoke
+    mem_limit: 2g
+    entrypoint:
+      - /opt/spark/bin/spark-submit
+      - --driver-memory
+      - 1g
+      - --conf
+      - spark.jars.ivy=/tmp/ivy
+      - --packages
+      - org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.9.0,org.apache.iceberg:iceberg-aws-bundle:1.9.0
+      - spark/batch/iceberg_maintenance.py
+
   bronze-smoke:
     extends:
       service: bronze-bootstrap

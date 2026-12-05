@@ -10,6 +10,15 @@ API queries ClickHouse and Trino; it never computes hospital totals from the
 producer's SQLite database. SQLite holds schedules, manual operator commands, current manual bed assignments and the durable producer outbox.
 The hourly Spark job recomputes `gold.live_department_daily_metrics` from Silver;
 the weekly report uses that historical table and excludes today's partial day.
+Every Iceberg commit keeps the files it replaced for time travel, and the
+streaming `MERGE` commits every micro-batch, so without expiry the warehouse
+only grows (the VPS warehouse went from 12 to 58 GB). The same `live-batch`
+loop therefore runs `spark/batch/iceberg_maintenance.py` after every 6th
+successful Gold run (`LIVE_MAINTENANCE_EVERY`): snapshots older than
+`ICEBERG_RETENTION_HOURS` (24) are expired, the last `ICEBERG_RETAIN_LAST` (5)
+are always kept, and the job checks that the snapshot current before the run
+still reads the same row count. Orphan-file removal is opt-in
+(`--remove-orphans`) because it lists MinIO through Hadoop S3A.
 
 ## Manual admission demo
 
