@@ -55,6 +55,7 @@ server {
         auth_basic "HospitalLake";
         auth_basic_user_file /etc/nginx/auth/htpasswd;
         limit_except GET { deny all; }
+        proxy_read_timeout 30s;
         include /etc/nginx/conf.d/snippets/hospital-proxy.conf;
     }
 
@@ -69,6 +70,7 @@ server {
         if ($request_method = POST) { set $request_origin $http_origin; }
         if ($request_method != POST) { set $expected_origin "same"; }
         if ($request_origin != $expected_origin) { return 403; }
+        proxy_read_timeout 30s;
         include /etc/nginx/conf.d/snippets/hospital-proxy.conf;
     }
 
@@ -79,6 +81,7 @@ server {
         client_max_body_size 4k;
         set $expected_origin "$hospital_scheme://$http_host";
         if ($http_origin != $expected_origin) { return 403; }
+        proxy_read_timeout 150s;  # the example batch writes six Iceberg tables
         include /etc/nginx/conf.d/snippets/hospital-proxy.conf;
     }
 

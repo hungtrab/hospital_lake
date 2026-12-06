@@ -77,9 +77,11 @@ class Application:
             now=time.monotonic()
             if key in self.cache and now-self.cache[key][0]<ttl:
                 return self.cache[key][1]
-            result=loader()
+        # Load outside the lock so one slow source (Trino, Prometheus) does not block the others.
+        result=loader()
+        with self.cache_lock:
             self.cache[key]=(time.monotonic(),result)
-            return result
+        return result
 
     def overview(self):
         def load():

@@ -13,8 +13,10 @@ Kafka and Bronze are append-only, so a flush never deletes history.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import base64
 import json
 import os
+import random
 import re
 import time
 import urllib.parse
@@ -49,7 +51,10 @@ def check_read_only(sql: str) -> str:
         raise ValueError("Only one statement is allowed.")
     if not READ_ONLY.match(text):
         raise ValueError("Only SELECT, WITH, SHOW, DESCRIBE or EXPLAIN are allowed.")
-    if re.search(r"\b(insert|update|delete|merge|drop|alter|create|truncate|grant|revoke|call|set|reset|optimize|kill|attach|detach|rename)\b",
+    # Trino has no read-only session flag, so statements that write anything (including
+    # ANALYZE statistics and WITH SESSION overrides) are refused by keyword.
+    if re.search(r"\b(insert|update|delete|merge|drop|alter|create|truncate|grant|revoke|deny|call|set|reset|optimize|kill|"
+                 r"attach|detach|rename|analyze|refresh|comment|execute|prepare|deallocate|use|start|commit|rollback|session)\b",
                  re.sub(r"'(?:[^']|'')*'", "''", text), re.I):
         raise ValueError("The console is read-only.")
     return text
@@ -61,37 +66,76 @@ def trino_table(url: str, sql: str, timeout: float = 25) -> dict:
     deadline = time.monotonic() + timeout
     request = urllib.request.Request(base + "/v1/statement", data=sql.encode(), headers={
         "X-Trino-User": "hospital-demo-console", "Content-Type": "text/plain; charset=utf-8"})
-    columns, rows = None, []
+    headers = {"X-Trino-User": "hospital-demo-console", "X-Trino-Session": f"query_max_execution_time={int(timeout)}s"}
+    request.add_header("X-Trino-Session", headers["X-Trino-Session"])
+    columns, rows, current = None, [], None
+
+    def cancel():
+        if current:
+            try:
+                urllib.request.urlopen(urllib.request.Request(current, method="DELETE", headers=headers), timeout=5)
+            except OSError:
+                pass
+
     while True:
         if time.monotonic() > deadline:
+            cancel()
             raise TimeoutError("The query took longer than 25 seconds.")
-        with urllib.request.urlopen(request, timeout=min(30, max(deadline - time.monotonic(), 1))) as response:
-            result = json.load(response)
+        try:
+            with urllib.request.urlopen(request, timeout=min(30, max(deadline - time.monotonic(), 1))) as response:
+                result = json.load(response)
+        except TimeoutError:
+            cancel()
+            raise
         if result.get("error"):
             raise ValueError("Trino: " + result["error"].get("message", "query failed")[:400])
         columns = columns or [c["name"] for c in result.get("columns", [])] or None
         rows.extend(result.get("data", []))
         nxt = result.get("nextUri")
         if not nxt or len(rows) >= MAX_ROWS:
-            if nxt:  # cancel the rest
-                try:
-                    urllib.request.urlopen(urllib.request.Request(nxt, method="DELETE",
-                                           headers={"X-Trino-User": "hospital-demo-console"}), timeout=5)
-                except OSError:
-                    pass
+            if nxt:  # stop the rest
+                current = nxt
+                cancel()
             return dict(columns=columns or [], rows=rows[:MAX_ROWS], truncated=len(rows) > MAX_ROWS or bool(nxt))
         if urllib.parse.urlsplit(nxt).netloc != urllib.parse.urlsplit(base).netloc:
             raise ValueError("unexpected Trino continuation host")
-        request = urllib.request.Request(nxt, headers={"X-Trino-User": "hospital-demo-console"})
+        current = nxt
+        request = urllib.request.Request(nxt, headers=headers)
+
+
+CLICKHOUSE_BLOCKED = re.compile(
+    r"\b(settings|format|into)\b|\b(url|file|s3|s3cluster|gcs|azureblobstorage|hdfs|remote|remotesecure|cluster|"
+    r"clusterallreplicas|mysql|postgresql|mongodb|redis|sqlite|jdbc|odbc|executable|input|dictionary|"
+    r"deltalake|iceberg|hudi|view|merge)\s*\(", re.I)
 
 
 def clickhouse_table(clickhouse, sql: str) -> dict:
-    # readonly=1 makes ClickHouse itself refuse writes and setting changes.
-    if sql.lower().lstrip().startswith(("select", "with")) and not re.search(r"\blimit\b", sql, re.I):
-        sql = f"{sql} LIMIT {MAX_ROWS + 1}"
-    data = json.loads(clickhouse.execute(f"{sql} SETTINGS readonly=1, max_execution_time=20 FORMAT JSONCompact"))
-    rows = data.get("data", [])
-    return dict(columns=[c["name"] for c in data.get("meta", [])], rows=rows[:MAX_ROWS], truncated=len(rows) > MAX_ROWS)
+    """Run sql as the API's ClickHouse user (a readonly=1 account) and read at most
+    MAX_ROWS + 1 rows from the streamed response, so a large result never reaches memory.
+    The query may not carry SETTINGS/FORMAT (it could lift the time limit) or call
+    external table functions."""
+    if CLICKHOUSE_BLOCKED.search(re.sub(r"'(?:[^'\\]|\\.|'')*'", "''", sql)):
+        raise ValueError("SETTINGS, FORMAT and external table functions are not allowed in the console.")
+    auth = base64.b64encode(f"{clickhouse.user}:{clickhouse.password}".encode()).decode()
+    # The newline keeps a trailing "--" comment in sql from swallowing the FORMAT clause.
+    url = clickhouse.url + "/?" + urllib.parse.urlencode(
+        {"query": f"{sql}\nFORMAT JSONCompactEachRowWithNamesAndTypes", "max_execution_time": 20})
+    lines = []
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, data=b"", headers={"Authorization": "Basic " + auth}),
+                                    timeout=25) as response:
+            for line in response:
+                lines.append(json.loads(line))
+                if len(lines) >= MAX_ROWS + 3:  # names + types + MAX_ROWS + 1
+                    break
+    except urllib.error.HTTPError as exc:
+        raise ValueError("ClickHouse: " + exc.read().decode("utf-8", "replace")[:400]) from None
+    if len(lines) < 2:
+        return dict(columns=[], rows=[], truncated=False)
+    rows = lines[2:]
+    if rows and isinstance(rows[-1], dict) and "exception" in rows[-1]:
+        raise ValueError("ClickHouse: " + str(rows[-1]["exception"])[:400])
+    return dict(columns=lines[0], rows=rows[:MAX_ROWS], truncated=len(rows) > MAX_ROWS)
 
 
 def run_sql(app, body: dict) -> dict:
@@ -164,16 +208,18 @@ def _literal(value) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
 
-def example_batch(patients: int = 15, now=None) -> tuple[str, dict]:
-    """Generate a small dirty batch with IDs that cannot collide with other batches."""
+def example_batch(patients: int = 15, now=None, seed_slot=None) -> tuple[str, dict]:
+    """Generate a small dirty batch. Patient numbers start at 90,000,000 and encounter/lab
+    IDs carry a 7-digit prefix, so they never meet the regular batches; a random slot keeps
+    two demo batches apart (1 in 450,000 chance of reuse)."""
     from generators.batch_generator.generate import DEFAULT_CONFIG, GeneratorConfig, generate_tables
 
     now = now or time.time()
-    slot = int(now) % 450_000
+    slot = random.SystemRandom().randrange(450_000) if seed_slot is None else seed_slot
     cfg = GeneratorConfig.from_yaml(DEFAULT_CONFIG, patients=patients, seed=slot, patient_offset=90_000_000 + slot * 20,
                                     id_prefix="9" + f"{slot:06d}")
     tables, _ = generate_tables(cfg)
-    return f"web-demo-{int(now)}", {name: table.to_pylist() for name, table in tables.items()}
+    return f"web-demo-{int(now)}-{slot:06d}", {name: table.to_pylist() for name, table in tables.items()}
 
 
 def load_batch(app) -> dict:

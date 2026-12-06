@@ -41,7 +41,7 @@
 <div id="preview"></div></section>
 
 <section class="panel" data-panel="stream" hidden><h2 data-i18n="demo.streamTitle">Live event stream</h2>
-<p class="muted small" data-i18n="demo.streamLead">Start sends hospital events to Kafka continuously. Flush pauses the generator and discharges every open demo stay, so the live census drains through the pipeline; Kafka and Bronze keep their history (append-only). Start again for a new stream.</p>
+<p class="muted small" data-i18n="demo.streamLead">Start sends hospital events to Kafka continuously. Flush pauses the generator and discharges every stay opened on the Demo or Manual entry pages; patients created by the generator leave at their scheduled discharge. Kafka and Bronze keep their history (append-only). Start again for a new stream.</p>
 <div class="filter-bar"><button type="button" id="stream-start" data-i18n="demo.streamStart">Start stream</button><button type="button" id="stream-pause" class="secondary" data-i18n="demo.streamPause">Pause</button><button type="button" id="stream-flush" class="secondary" data-i18n="demo.streamFlush">Flush</button></div>
 <dl id="stream-status" class="facts"></dl></section>
 

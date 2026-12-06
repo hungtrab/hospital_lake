@@ -75,20 +75,20 @@ Even when paused, the persistent disks and the static IP are still billed
 
 ## 5. The demo, step by step
 
-All six parts are on the website's **Demo** page (`/demo.html`):
+Start with the infrastructure: `kubectl get pods -n hospital-lake -o wide` shows pods spread over the VMs.
+Then the six tabs of the website's **Demo** page (`/demo.html`):
 
-1. **Infrastructure**: `kubectl get pods -n hospital-lake -o wide` shows pods spread over the VMs.
-2. **Patient flow**: *Fill example* → *Admit* → *Transfer to ICU* → *Discharge*. Each click is one Kafka event; the journey on the right is read back from Silver after the stream commits (about a minute).
-3. **Batch import**: *Import example batch* writes 15 synthetic patients (with deliberate defects) into Bronze under a new batch ID and shows the Silver quality checks on it.
-4. **Stored data**: sizes, files and rows of every Iceberg table on MinIO and every ClickHouse table; *View* shows 20 rows.
-5. **Live stream**: *Start stream* / *Pause* / *Flush* (pause the generator and discharge open demo stays so the live census drains; history in Kafka and Bronze is kept).
-6. **SQL**: read-only queries on Trino (lakehouse) or ClickHouse (serving); writes are rejected.
-7. **Prometheus**: Kafka backlog, rows/s, micro-batch duration, duplicates, late events, stream up. Full dashboards: Grafana (`/grafana/`).
+1. **Patient flow**: *Fill example* → *Admit* → *Transfer to ICU* → *Discharge*. Each click is one Kafka event; the journey on the right is read back from Silver after the stream commits (one to three minutes on GKE).
+2. **Batch import**: *Import example batch* writes 15 synthetic patients (with deliberate defects) into Bronze under a new batch ID and shows the Silver quality checks on it.
+3. **Stored data**: sizes, files and rows of every Iceberg table on MinIO and every ClickHouse table; *View* shows 20 rows.
+4. **Live stream**: *Start stream* / *Pause* / *Flush* (pause the generator and discharge every stay opened on the Demo/Manual pages; generator patients leave at their scheduled discharge; history in Kafka and Bronze is kept).
+5. **SQL**: read-only queries on Trino (lakehouse) or ClickHouse (serving); writes are rejected.
+6. **Prometheus**: Kafka backlog, rows/s, micro-batch duration, duplicates, late events, stream up. Full dashboards: Grafana (`/grafana/`).
 
 Large batch (outside the website):
 
 ```bash
-python -m scripts.k8s gke batch --patients 1000000 --shard-patients 50000 --executors 5 --stop-after bronze
+HOSPITAL_K8S_TARGET=gke python -m scripts.k8s --env-file results/gke/gke.env batch --patients 1000000 --shard-patients 50000 --executors 5 --stop-after bronze
 ```
 
 ## 6. When something goes wrong

@@ -57,7 +57,7 @@ export default {
       }
       if(url.pathname==='/api/timeline')target.searchParams.set('encounter_id',url.searchParams.get('encounter_id')||'');
       if(url.pathname==='/api/demo/preview')target.searchParams.set('table',url.searchParams.get('table')||'');
-      const result=await env.HOSPITAL_API.fetch(target.href,{method:request.method,headers,body,redirect:'manual',signal:AbortSignal.timeout(30000)});
+      const result=await env.HOSPITAL_API.fetch(target.href,{method:request.method,headers,body,redirect:'manual',signal:AbortSignal.timeout(url.pathname==='/api/demo/batch'?150000:30000)});
       if(result.status>=300&&result.status<400)return json({error:'Unexpected backend redirect'},502);
       return new Response(result.body,{status:result.status,headers:{...SECURITY,'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}});
     }catch(error){

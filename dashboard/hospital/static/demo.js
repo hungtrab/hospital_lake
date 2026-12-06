@@ -1,6 +1,6 @@
 // Demo page: six sections backed by /api/demo/* and the existing manual/simulation APIs.
 const say = text => { const box = $('demo-message'); box.hidden = !text; box.textContent = text || ''; };
-const post = (path, body) => api(path, {method: 'POST', body: JSON.stringify(body)});
+const post = (path, body, timeout) => api(path, {method: 'POST', body: JSON.stringify(body), timeout});
 const bytes = n => n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : (n / 1e3).toFixed(0) + ' kB';
 const count = n => Number(n).toLocaleString(NUMBER_LOCALE);
 const loaded = {};
@@ -74,7 +74,7 @@ $('step-discharge').onclick = () => step({action: 'discharge', encounter_id: sta
 $('batch-run').onclick = async () => {
   const button = $('batch-run'); button.disabled = true; say(t('demo.batchRunning'));
   try {
-    const r = await post('demo/batch', {});
+    const r = await post('demo/batch', {}, 160000);
     const box = $('batch-result'); box.replaceChildren();
     box.append(el('p', t('demo.batchDone', {id: r.batch_id, n: count(r.total_rows), s: r.seconds}), 'kpi-line'));
     const rows = el('ul'); for (const [k, v] of Object.entries(r.rows)) rows.append(el('li', `bronze.${k}_raw: ${count(v)}`));
