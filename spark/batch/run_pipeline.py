@@ -49,7 +49,7 @@ def main():
                              '(needs --landing-uri); 0 keeps single-process generation on the driver')
     parser.add_argument('--first-shard', type=int, default=0,
                         help='distributed generation: start at this shard number so a follow-up batch '
-                             'adds new patient IDs (the previous batch's shard count: its patients / shard size, rounded up)')
+                             'adds new patient IDs (the shard count of the previous batch: its patients / shard size, rounded up)')
     parser.add_argument('--start-at', choices=('generate', 'silver'), default='generate',
                         help='silver: skip generation and Bronze; rebuild Silver/Gold from all Bronze batches')
     parser.add_argument('--stop-after', choices=('bronze', 'gold'), default='gold',
@@ -112,7 +112,7 @@ def main():
         print(json.dumps(dict(job='batch_pipeline', status='PASS', batch_id=args.batch_id, start_at=args.start_at,
             patients=args.patients, input_rows=input_rows, executors=executors,
             duration_seconds=round(time.monotonic()-start, 3), **phases,
-            spark_rows_per_second=round(input_rows/spark_seconds, 1) if spark_seconds else None)))
+            spark_rows_per_second=round(input_rows/spark_seconds, 1) if spark_seconds and input_rows else None)))
     finally:
         spark.stop()
 

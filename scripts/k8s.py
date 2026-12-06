@@ -289,6 +289,8 @@ def main():
     args=parser.parse_args()
     if args.patients < 1 or args.executors < 1 or args.rate < 1:
         parser.error('patients, executors and rate must be positive')
+    if args.start_at=='silver' and args.stop_after=='bronze':
+        parser.error('--start-at silver with --stop-after bronze leaves nothing to run')
     if args.batch_id is not None and not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', args.batch_id):
         parser.error('batch-id must contain only letters, digits, underscores or hyphens')
     if not all((BIN/name).is_file() for name in ['kind','kubectl','helm']):
