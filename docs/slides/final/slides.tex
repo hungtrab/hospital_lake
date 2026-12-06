@@ -96,7 +96,7 @@
       \textbf{Event feed (streaming)}
       \begin{itemize}
         \item A hospital system sends an event when something happens: admission, transfer, lab result, discharge
-        \item We replay MIMIC-IV as that feed: real order and spacing, 1 hour per second
+        \item We replay MIMIC-IV as that feed: each admission in real order and spacing, 1 hour per second
         \item Staff can also admit, transfer and discharge on the website
       \end{itemize}
     \end{column}
@@ -133,7 +133,7 @@
     \item[Gold] Tables that answer questions: hourly hospital metrics, daily department metrics, lab metrics, ICU occupancy. Recomputed from Silver.
   \end{description}
   \vspace{0.5em}
-  \textbf{On real data:} 1{,}144 rows quarantined with a reason --- 710 prescriptions ending before they start, 417 with a zero dose, 6 lab results without a value. All other rows reached Silver.
+  \textbf{On real data:} 1{,}144 rows quarantined with a reason --- 1{,}138 prescriptions (721 ending before they start, 428 with a zero dose, 11 both) and 6 lab results without a value. All other rows reached Silver.
 \end{frame}
 
 \begin{frame}{What Gold shows on the real data}

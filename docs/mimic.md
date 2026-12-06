@@ -31,7 +31,7 @@ python -m generators.mimic_demo.replay --bootstrap-servers localhost:9092 \
 |---|---|---|
 | patients | `patients` | `birth_year = anchor_year - anchor_age`; first admission time as `created_at` |
 | encounters | `admissions` | `EMER` admission types → `emergency`, others `inpatient`; department = first ward after the emergency department |
-| bed_events | `transfers` | admit / transfer / discharge → assigned / transferred / released; care unit → department |
+| bed_events | `transfers` | admit / transfer / discharge → assigned / transferred / released; care unit → department; `bed_id` identifies the care unit (MIMIC has no bed numbers), so 135 moves inside one unit have equal from/to IDs |
 | lab_results | `labevents` | glucose, haemoglobin, WBC, sodium, potassium, creatinine, lactate; units equal ours (K/uL = 10^9/L, mEq/L = mmol/L for Na/K) |
 | medications | `prescriptions` | numeric single dose only |
 | vitals | `chartevents` | heart rate, SpO₂, systolic/diastolic BP, temperature (°F → °C) charted at the same time |
@@ -52,14 +52,14 @@ not silently dropped:
 
 ## Results (local Compose, 6 December 2026)
 
-Batch (`make mimic-batch`, clean stack):
+Batch (`make mimic-batch` on empty Bronze/Silver tables; it appends to existing tables, so start from a clean stack to reproduce these counts):
 
 | Entity | Source rows | Silver | Quarantined (reason) |
 |---|---|---|---|
 | patients | 100 | 100 | 0 |
 | encounters | 275 | 275 | 0 |
 | lab_results | 14,540 | 14,534 | 6 (`INVALID_LAB_VALUE`) |
-| medications | 17,077 | 15,939 | 1,138 (710 `END_BEFORE_START`, 417 `INVALID_DOSE`, 11 both) |
+| medications | 17,077 | 15,939 | 1,138 (721 `END_BEFORE_START`, 428 `INVALID_DOSE`, 11 of them both) |
 | vitals | 872 | 872 | 0 |
 | bed_events | 927 | 927 | 0 |
 
@@ -79,6 +79,8 @@ Abnormal lab rates: haemoglobin 90.8 %, glucose 76.7 %, white cells 52.1 %,
 creatinine 44.8 %, lactate 41.5 %, sodium 22.4 %, potassium 9.7 % — expected for
 an ICU cohort. Because the shifted dates span 2110–2201, the dense hourly Gold
 tables contain 804,034 hours.
+
+Replay timing: each admission keeps its real internal order and spacing; admissions start `--gap-seconds` apart, so two admissions of one patient can overlap in replay time.
 
 Speed layer (replay at 360,000× with 0.4 s between admissions, clean stack):
 34,066 events sent with no send failures; Kafka end offsets summed to 34,066;

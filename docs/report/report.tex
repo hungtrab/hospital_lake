@@ -80,7 +80,7 @@ measures was missing, and 27 bed movements without a unit.
 \section{Architecture}
 \begin{figure}[t]
   \centering\includegraphics[width=\linewidth]{fig-architecture.pdf}
-  \caption{Record paths. Imported files goes through the batch layer; events go
+  \caption{Record paths. Imported files go through the batch layer; events go
   through Kafka and Structured Streaming, which writes Bronze and Silver into the
   same Iceberg catalog and publishes serving snapshots to ClickHouse.}
   \label{fig:architecture}
@@ -121,8 +121,8 @@ an old batch ID is rejected instead of silently accepted.
 \paragraph{Silver.} Silver normalises types, timestamps and department names,
 removes exact duplicates, checks required fields and domain ranges, and writes
 every rejected row to a quarantine table with a reason code. Real data needed
-these checks: of the 17{,}077 imported prescriptions, 710 ended before they
-started and 417 had a zero dose (11 had both), and 6 lab results had no numeric
+these checks: of the 17{,}077 imported prescriptions, 721 ended before they
+started and 428 had a zero dose (11 had both, so 1{,}138 rows), and 6 lab results had no numeric
 value. These 1{,}144 rows were quarantined with their reasons; everything else
 reached Silver (Table~\ref{tab:import}).
 
@@ -178,10 +178,12 @@ In a hospital, the information system sends an event whenever something
 happens: a patient is admitted or moved, a lab result is ready, a drug is ordered.
 We have no live hospital feed, so we replay the recorded one: every MIMIC-IV
 admission, transfer, lab result, medication order, vital measurement and
-discharge becomes an event, sent in its real order with its real spacing,
-compressed in time (for example one hour of hospital time per second). Each
-event keeps its original time as well as the replay time, and its identifier is
-derived from the source record, so replaying twice creates no duplicates.
+discharge becomes an event, each admission with its real order and spacing,
+compressed in time (for example one hour of hospital time per second). Admissions are started a fixed interval apart, because MIMIC shifts every
+patient to a different year. Each event keeps its original time as well as the
+replay time, and its identifier is derived from the source record, so a resent
+event is dropped within the ten-minute watermark; Bronze keeps every Kafka
+message as received.
 
 Every event uses one envelope: identifier, type, event time, source, schema
 version and payload. The streaming job runs two queries on the same Kafka

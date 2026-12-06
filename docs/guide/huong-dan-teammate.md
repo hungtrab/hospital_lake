@@ -80,7 +80,7 @@ Ví dụ: bệnh nhân `P-VISIT-0412` được **nhập viện vào khoa Tim m�
 
 | Bước | Ở đâu | Chuyện gì xảy ra | Vì sao quan trọng |
 |---|---|---|---|
-| 1 | Nguồn sự kiện | Gửi sự kiện `ADMISSION` có `event_id` (UUID), `event_time`, `version`, `payload` (từ bản phát lại MIMIC-IV hoặc nút Nhập tay trên website). | `event_id` ổn định nên phát lại hai lần không tạo bản ghi trùng. |
+| 1 | Nguồn sự kiện | Gửi sự kiện `ADMISSION` có `event_id` (UUID), `event_time`, `version`, `payload` (từ bản phát lại MIMIC-IV hoặc nút Nhập tay trên website). | `event_id` ổn định: gửi lại trong cửa sổ watermark 10 phút bị loại trùng; Bronze vẫn giữ mọi bản tin Kafka. |
 | 2 | Kafka | Gửi với `acks=all`; Kafka trả về partition + offset, outbox lưu lại. | Biết chắc sự kiện đã được Kafka nhận. |
 | 3 | Streaming → Bronze | Ghi nguyên văn vào `bronze.stream_events_raw`, khoá theo (topic, partition, offset). Tin nhắn hỏng → `bronze.stream_events_quarantine`. | Chạy lại sau sự cố chỉ chèn các offset chưa có → không nhân đôi. |
 | 4 | Streaming → Silver | Khử trùng lặp theo `event_id` (có watermark), kiểm tra luật lượt khám (ví dụ sự kiện sau khi đã xuất viện bị từ chối), ghi vào bảng sự kiện và bảng lượt khám Silver. | Dữ liệu sạch, có lý do cho mọi dòng bị loại. |

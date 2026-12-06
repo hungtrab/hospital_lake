@@ -88,7 +88,7 @@ def test_replay_keeps_each_admission_in_real_order():
     assert offsets == sorted(offsets) and offsets[-1] < 200  # ~4.2 days / 3600
     transfer = next(p[3] for p in planned if p[1] == "TRANSFER")
     assert transfer["from_bed_id"] != transfer["to_bed_id"] and transfer["department"] == "ICU"
-    # Stable event IDs: a re-run of the replay is deduplicated downstream.
+    # Stable event IDs: a resend inside the watermark is deduplicated downstream.
     when = datetime(2026, 1, 1, tzinfo=timezone.utc)
     first = json.loads(envelope("ADMISSION", {"patient_id": "x"}, "adm-1", when))
     again = json.loads(envelope("ADMISSION", {"patient_id": "x"}, "adm-1", when))
