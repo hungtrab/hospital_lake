@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Demo · HospitalLake</title><meta name="i18n-title" content="demo.title"><link rel="stylesheet" href="/style.css"></head>
 <body><header><a class="brand" href="/"><span class="mark" aria-hidden="true">H</span><span>HospitalLake<small data-i18n="site.tagline">Group 22 · simulated hospital</small></span></a>
 <nav aria-label="Navigation" data-i18n-aria-label="nav.label"><a href="/#overview" data-i18n="nav.overview">Overview</a><a href="/dashboard.html" data-i18n="nav.dashboard">Dashboard</a><a href="/map.html" data-i18n="nav.map">Room map</a><a href="/#patients" data-i18n="nav.patients">Patients</a><a href="/manual.html" data-i18n="nav.manual">Manual entry</a><a href="/demo.html" aria-current="page" data-i18n="nav.demo">Demo</a></nav><button id="lang-toggle" class="lang" type="button" lang="vi">Tiếng Việt</button></header>
-<main><h1 data-i18n="demo.heading">Platform demo</h1><p class="muted" data-i18n="demo.lead">Every button here goes through the real pipeline: Kafka, Spark, Iceberg on MinIO, Trino, ClickHouse and Prometheus. Patients are synthetic.</p>
+<main><h1 data-i18n="demo.heading">Platform demo</h1><p class="muted" data-i18n="demo.lead">Each button runs the real pipeline. All patients are synthetic.</p>
 <nav class="tabs" role="tablist" aria-label="Demo sections">
 <button role="tab" data-tab="flow" aria-selected="true" data-i18n="demo.tabFlow">1 · Patient flow</button>
 <button role="tab" data-tab="batch" data-i18n="demo.tabBatch">2 · Batch import</button>
@@ -13,7 +13,7 @@
 <p id="demo-message" class="notice" role="status" hidden></p>
 
 <section class="panel" data-panel="flow"><h2 data-i18n="demo.flowTitle">One synthetic patient from admission to discharge</h2>
-<p class="muted small" data-i18n="demo.flowLead">Each step sends a real event to Kafka. The journey on the right is read back from the lakehouse (Silver) and refreshes every 15 seconds.</p>
+<p class="muted small" data-i18n="demo.flowLead">Fill example → Admit → Transfer to ICU → Discharge. The journey appears from the lakehouse in 1–3 minutes.</p>
 <div class="two-column"><div>
 <form id="flow-form" class="filter-bar">
 <label class="wide"><span data-i18n="manual.code">Demo patient code</span><input id="flow-code" required maxlength="24" pattern="[A-Z0-9][A-Z0-9\-]{0,23}" autocomplete="off"></label>
@@ -29,7 +29,7 @@
 <div><h3 data-i18n="demo.journey">Journey in the lakehouse</h3><ol id="flow-events" class="timeline"><li data-i18n="demo.noJourney">Admit a patient to start.</li></ol></div></div></section>
 
 <section class="panel" data-panel="batch" hidden><h2 data-i18n="demo.batchTitle">Import an example batch</h2>
-<p class="muted small" data-i18n="demo.batchLead">Generates 15 synthetic patients with their visits, labs, medications, vitals and bed moves, including deliberate defects, and writes them into the Bronze Iceberg tables under a new batch ID. The checks below are the Silver data-quality rules, run in SQL on that batch.</p>
+<p class="muted small" data-i18n="demo.batchLead">Writes 15 synthetic patients (with deliberate errors) to Bronze, then checks them with the Silver rules.</p>
 <button type="button" id="batch-run" data-i18n="demo.batchRun">Import example batch</button>
 <div id="batch-result"></div></section>
 
@@ -41,7 +41,7 @@
 <div id="preview"></div></section>
 
 <section class="panel" data-panel="stream" hidden><h2 data-i18n="demo.streamTitle">Live event stream</h2>
-<p class="muted small" data-i18n="demo.streamLead">Start sends hospital events to Kafka continuously. Flush pauses the generator and discharges every stay opened on the Demo or Manual entry pages; patients created by the generator leave at their scheduled discharge. Kafka and Bronze keep their history (append-only). Start again for a new stream.</p>
+<p class="muted small" data-i18n="demo.streamLead">Start or pause the live event generator. Flush also discharges the patients admitted on this site.</p>
 <div class="filter-bar"><button type="button" id="stream-start" data-i18n="demo.streamStart">Start stream</button><button type="button" id="stream-pause" class="secondary" data-i18n="demo.streamPause">Pause</button><button type="button" id="stream-flush" class="secondary" data-i18n="demo.streamFlush">Flush</button></div>
 <dl id="stream-status" class="facts"></dl></section>
 
@@ -53,6 +53,6 @@
 <div id="sql-result" class="table-wrap"></div></section>
 
 <section class="panel" data-panel="metrics" hidden><div class="section-title"><h2 data-i18n="demo.metricsTitle">Prometheus: streaming health, last 30 minutes</h2><button type="button" id="metrics-reload" class="secondary" data-i18n="common.refresh">Refresh</button></div>
-<div id="metrics-grid" class="metric-grid"></div><p class="muted small" data-i18n="demo.metricsNote">Values come straight from Prometheus queries; the same series are in the Grafana monitoring dashboard.</p></section>
+<div id="metrics-grid" class="metric-grid"></div><p class="muted small" data-i18n="demo.metricsNote">Live from Prometheus.</p></section>
 </main>
 <script defer src="/i18n.js"></script><script defer src="/shared.js"></script><script defer src="/demo.js"></script></body></html>

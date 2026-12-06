@@ -67,6 +67,68 @@ gke-benchmark:
 gke-node-failure:
 	HOSPITAL_K8S_TARGET=gke $(PYTHON) -m scripts.gke_node_failure --env-file $(GKE_ENV) --rate $(K8S_RATE)
 
+# One-line operator commands for the GKE demo (docs/cmd.md). No shell setup needed:
+# kubectl/gcloud come from results/tools/bin and the Google Cloud SDK.
+GKE_SH = PATH="$(CURDIR)/results/tools/bin:$(HOME)/google-cloud-sdk/bin:$$PATH" KUBECONFIG="$(CURDIR)/results/gke/kubeconfig"
+GKE_KUBECTL = $(GKE_SH) kubectl -n hospital-lake
+GKE_VAR = $(shell sed -n 's/^$(1)=//p' $(GKE_ENV))
+GKE_POOL = $(call GKE_VAR,GKE_CLUSTER) --project $(call GKE_VAR,GKE_PROJECT) --zone $(call GKE_VAR,GKE_ZONE) --node-pool default-pool
+NODES ?= 5
+SERVICE ?= trino
+REPLICAS ?= 1
+POD ?= hospital-stream-driver
+TOPIC ?= hospital.events
+STREAM_EXECUTORS = -l sparkoperator.k8s.io/app-name=hospital-stream,spark-role=executor
+.PHONY: gke-pods gke-nodes gke-watch gke-resize gke-scale gke-stop-stream gke-stop-producer gke-logs \
+	gke-trino gke-clickhouse gke-kafka-topics gke-kafka-read gke-gold-now \
+	gke-grafana gke-prometheus gke-spark-ui gke-minio-ui \
+	gke-kill-executor gke-kill-driver gke-kill-broker gke-kill-minio gke-kill-clickhouse
+gke-pods:
+	$(GKE_KUBECTL) get pods -o wide
+gke-nodes:
+	$(GKE_SH) kubectl get nodes
+gke-watch:
+	$(GKE_KUBECTL) get pods -w
+gke-resize:
+	$(GKE_SH) gcloud container clusters resize $(GKE_POOL) --num-nodes $(NODES) --quiet
+gke-scale:
+	$(GKE_KUBECTL) scale $(if $(filter clickhouse minio,$(SERVICE)),statefulset,deploy)/$(SERVICE) --replicas=$(REPLICAS)
+gke-stop-stream:
+	$(GKE_KUBECTL) delete sparkapplication hospital-stream --ignore-not-found
+gke-stop-producer:
+	$(GKE_K8S) stop-producer
+gke-logs:
+	$(GKE_KUBECTL) logs $(POD) --tail=50
+gke-trino:
+	$(GKE_KUBECTL) exec -it deploy/trino -- trino
+gke-clickhouse:
+	$(GKE_KUBECTL) exec -it clickhouse-0 -- clickhouse-client
+gke-kafka-topics:
+	$(GKE_KUBECTL) exec hospital-combined-0 -- bin/kafka-topics.sh --bootstrap-server localhost:9092 --describe
+gke-kafka-read:
+	$(GKE_KUBECTL) exec hospital-combined-0 -- bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 \
+	  --topic $(TOPIC) --from-beginning --max-messages 3 --timeout-ms 20000
+gke-gold-now:
+	$(GKE_KUBECTL) create job --from=cronjob/live-daily-gold gold-manual-$$(date +%s)
+gke-grafana:
+	$(GKE_KUBECTL) port-forward svc/grafana 3000:3000
+gke-prometheus:
+	$(GKE_KUBECTL) port-forward svc/prometheus 9090:9090
+gke-spark-ui:
+	$(GKE_KUBECTL) port-forward svc/hospital-stream-ui-svc 4040:4040
+gke-minio-ui:
+	$(GKE_KUBECTL) port-forward svc/minio 9001:9001
+gke-kill-executor:
+	$(GKE_KUBECTL) delete $$($(GKE_KUBECTL) get pods $(STREAM_EXECUTORS) -o name | head -1) --wait=false
+gke-kill-driver:
+	$(GKE_KUBECTL) delete pod hospital-stream-driver --wait=false
+gke-kill-broker:
+	$(GKE_KUBECTL) delete pod hospital-combined-1 --wait=false
+gke-kill-minio:
+	$(GKE_KUBECTL) delete pod minio-2 --wait=false
+gke-kill-clickhouse:
+	$(GKE_KUBECTL) delete pod clickhouse-0 --wait=false
+
 k8s-down:
 	$(PYTHON) -m scripts.k8s stop
 
@@ -131,6 +193,7 @@ VIDEO_CONCURRENCY ?= 2
 
 help:
 	@printf '%s\n' 'make stream-clinical PYTHON=.venv/bin/python  TV2 Kafka -> ICU/department/lab snapshots (persistent CLINICAL_STATE_DIR)' 'make test-clinical-stream  Exercise real local stream/checkpoint recovery' 'make test-clinical-kafka  Exercise live Kafka -> clinical metrics (start Kafka first)'
+	@printf '%s\n' 'GKE demo (docs/cmd.md): make gke-status / gke-pods / gke-nodes / gke-pause / gke-resume / gke-stream / gke-smoke' 'make gke-scale SERVICE=trino REPLICAS=0  |  gke-resize NODES=5  |  gke-trino / gke-clickhouse / gke-kafka-read / gke-logs POD=...' 'make gke-grafana / gke-prometheus / gke-spark-ui / gke-minio-ui  |  gke-kill-executor / gke-kill-driver / gke-kill-broker / gke-kill-minio / gke-kill-clickhouse'
 	@printf '%s\n' 'make clickhouse-up  Start aggregate serving tables and Grafana reader account' 'make test-clickhouse  Test Spark snapshots against a running disposable ClickHouse'
 	@printf '%s\n' 'make realtime-up / realtime-smoke / realtime-recovery  Start and verify the full local realtime path' 'make monitoring  Start Prometheus for the local stream' 'make benchmark PYTHON=.venv/bin/python [BENCH_RATE=100 BENCH_DURATION=1800 BENCH_RESTART_AT=900]  Measure sustained workload and planned restart' 'make compact PYTHON=.venv/bin/python [COMPACT_TABLE=iceberg.bronze.stream_events_raw]  Measure Iceberg compaction; stop table writers first' 'make k8s-up / k8s-status / k8s-batch / k8s-stream / k8s-smoke  Isolated single-node kind profile; full integration validation pending' 'make k8s-down  Stop the kind node and preserve its data'
 	@printf '%s\n' 'make quality-web PYTHON=.venv/bin/python [QUALITY_WEB_PORT=8765]  Open local quality reports, review notes and run the real batch demo from a browser'

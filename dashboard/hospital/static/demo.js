@@ -189,7 +189,7 @@ async function loadMetrics() {
       const last = points && points.length ? points.at(-1)[1] : null;
       card.append(el('h3', t(METRIC_LABELS[key])), el('strong', last === null ? t('demo.noData') : Number(last.toFixed(2)).toLocaleString(NUMBER_LOCALE)));
       if (points && points.length) card.append(sparkline(points));
-      card.append(el('code', m.queries[key], 'small'));
+      card.title = m.queries[key];  // PromQL on hover
       return card;
     }));
     say(m.prometheus ? '' : t('demo.noPrometheus'));
