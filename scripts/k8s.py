@@ -274,6 +274,7 @@ def main():
     parser.add_argument('--executors',type=int,default=2)
     parser.add_argument('--rate',type=int,default=100)
     parser.add_argument('--batch-id',help='batch action: Bronze batch id (default k8s-demo-<patients>-42)')
+    parser.add_argument('--start-at',choices=['generate','silver'],default='generate',help='batch: silver = rebuild Silver/Gold from existing Bronze only')
     parser.add_argument('--first-shard',type=int,default=0,help='batch: continue patient IDs after an earlier sharded batch')
     parser.add_argument('--shard-patients',type=int,default=0,help='batch: distributed generation, patients per shard')
     parser.add_argument('--stop-after',choices=['bronze','gold'],default='gold',help='batch: stop after Bronze')
@@ -323,6 +324,8 @@ def main():
                 obj['spec']['arguments']+=['--shard-patients',str(args.shard_patients)]
                 if args.first_shard:
                     obj['spec']['arguments']+=['--first-shard',str(args.first_shard)]
+            if args.start_at=='silver':
+                obj['spec']['arguments']+=['--start-at','silver']
             if args.stop_after=='bronze':
                 obj['spec']['arguments']+=['--stop-after','bronze']
             if args.shuffle_partitions:

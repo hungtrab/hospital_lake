@@ -50,6 +50,8 @@ def main():
     parser.add_argument('--first-shard', type=int, default=0,
                         help='distributed generation: start at this shard number so a follow-up batch '
                              'adds new patient IDs (previous batch patients / shard size)')
+    parser.add_argument('--start-at', choices=('generate', 'silver'), default='generate',
+                        help='silver: skip generation and Bronze; rebuild Silver/Gold from all Bronze batches')
     parser.add_argument('--stop-after', choices=('bronze', 'gold'), default='gold',
                         help='bronze: load landing + Bronze only (Silver/Gold run later)')
     parser.add_argument('--shuffle-partitions', type=int, default=0, help='override spark.sql.shuffle.partitions')
@@ -66,8 +68,10 @@ def main():
         phases[name] = round(now - since, 3)
         return now
 
+    if args.start_at == 'silver' and args.stop_after == 'bronze':
+        parser.error('--start-at silver and --stop-after bronze leave nothing to run')
     path = args.input_root/args.batch_id
-    if not args.shard_patients:
+    if not args.shard_patients and args.start_at == 'generate':
         generate(['--patients', str(args.patients), '--seed', str(args.seed), '--output-dir', str(path)])
     mark = phase('generate_seconds', start)  # single-threaded on the driver, not Spark
     config = SparkConfig.from_env()
@@ -76,7 +80,9 @@ def main():
         spark.conf.set('spark.sql.shuffle.partitions', str(args.shuffle_partitions))
     try:
         bootstrap_bronze(spark, 'bronze', config.warehouse)
-        if args.shard_patients:
+        if args.start_at == 'silver':
+            bronze = []
+        elif args.shard_patients:
             mark = phase('session_seconds', mark)
             generated = generate_distributed(spark, patients=args.patients, shard_patients=args.shard_patients,
                                              seed=args.seed, landing_uri=args.landing_uri, batch_id=args.batch_id,
@@ -87,7 +93,8 @@ def main():
         else:
             source = upload_landing(spark, path, args.landing_uri, args.batch_id) if args.landing_uri else path
             mark = phase('session_and_landing_seconds', mark)
-        bronze = ingest_bronze(spark, source, args.batch_id)
+        if args.start_at == 'generate':
+            bronze = ingest_bronze(spark, source, args.batch_id)
         mark = phase('bronze_seconds', mark)
         if args.stop_after == 'bronze':
             input_rows = sum(r['input_rows'] for r in bronze)
@@ -102,7 +109,7 @@ def main():
         phase('gold_seconds', mark)
         input_rows = sum(r['input_rows'] for r in bronze)
         spark_seconds = phases['bronze_seconds'] + phases['silver_seconds'] + phases['gold_seconds']
-        print(json.dumps(dict(job='batch_pipeline', status='PASS', batch_id=args.batch_id,
+        print(json.dumps(dict(job='batch_pipeline', status='PASS', batch_id=args.batch_id, start_at=args.start_at,
             patients=args.patients, input_rows=input_rows, executors=executors,
             duration_seconds=round(time.monotonic()-start, 3), **phases,
             spark_rows_per_second=round(input_rows/spark_seconds, 1) if spark_seconds else None)))
