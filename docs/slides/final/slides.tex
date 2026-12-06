@@ -6,7 +6,6 @@
 \def\hustHeaderHeight{1cm}
 \def\slideContentBotMargin{3.5cm}
 \usepackage[blue, 169]{beamerthemeHUST}
-\newcommand{\pending}[1]{\textcolor{red}{#1}}
 \renewcommand{\titlePageTitleX}{-0.5cm}
 \renewcommand{\titlePageTitleY}{-0.5cm}
 \renewcommand{\hustTitleAlign}{\alignLeft}
@@ -14,11 +13,33 @@
 \renewcommand{\hustAuthorAlign}{\alignLeft}
 \renewcommand{\hustInstAlign}{\alignLeft}
 \graphicspath{{figures/}{images/}}
-\newcommand{\code}[1]{\texttt{\small #1}}
+
+% ---------------------------------------------------------------- diagrams
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc,fit,backgrounds,decorations.pathreplacing}
+\definecolor{cBatch}{RGB}{230,159,0}
+\definecolor{cStream}{RGB}{0,114,178}
+\definecolor{cServe}{RGB}{0,158,115}
+\definecolor{cBad}{RGB}{213,94,0}
+\definecolor{cStore}{RGB}{110,110,110}
+\tikzset{
+  box/.style={draw=#1!85!black, fill=#1!12, rounded corners=2pt, align=center,
+              font=\scriptsize, inner sep=4pt},
+  box/.default=cStore,
+  chip/.style={draw=#1!85!black, fill=#1!25, rounded corners=1pt, align=center,
+               font=\tiny, inner sep=2pt},
+  chip/.default=cStore,
+  arr/.style={-{Stealth[length=5pt]}, thick, draw=black!55},
+  note/.style={font=\tiny, text=black!70, align=center},
+  zone/.style={draw=#1!70, fill=#1!5, rounded corners=4pt, inner sep=6pt},
+}
+\newcommand{\slidenote}[1]{\par\vspace{0.3em}{\small #1}\par}
+\newcommand{\stat}[3]{% colour, number, label
+  \tikz[baseline=(n.north)]\node(n)[box=#1, minimum width=2.55cm, minimum height=1.75cm, text width=2.35cm]
+    {{\Large\bfseries #2}\\[2pt]{\tiny #3}};}
 
 \title{HospitalLake}
 \subtitle{Batch and streaming hospital data on a lakehouse\\IT4931 / IT4043E, Group 22}
-\author{\texorpdfstring{Tran Quang Hung \quad Vu Thuong Tin \quad Chu Anh Duc \quad Dinh Quoc Bao\\Student IDs: \pending{[to be added]} \quad Lecturer: \pending{[to be added]}}{Group 22}}
+\author{\texorpdfstring{Tran Quang Hung 20235502 \quad Vu Thuong Tin 20230081\\Chu Anh Duc 20230081 \quad Dinh Quoc Bao 20235478\\Lecturer: Dr.\ Tran Viet Trung}{Group 22}}
 \institute{}
 
 \begin{document}
@@ -29,485 +50,504 @@
 \useStyleHustFull
 \useThinBar
 
+% ======================================================================
 \section{Overview}
 
 \begin{frame}{Problem Statement}
-  A hospital uses its data in two ways:
-  \begin{itemize}
-    \item \textbf{Historical analysis:} admissions per department per day, length of stay, lab trends. Data must be complete and correct and can be recomputed; a delay of minutes is acceptable.
-    \item \textbf{Operational monitoring:} patients in the hospital, ICU occupancy, recent arrivals. Metrics require frequent updates; small gaps are acceptable.
-  \end{itemize}
-  \vspace{0.5em}
-  \textbf{HospitalLake} serves both on one storage layer: a batch path for history and a streaming path for the current state.
-  \vspace{0.5em}
-
-  \small Measured: p95 of 20\,s from Kafka to ClickHouse in the stress test; 1 to 2 minutes from an event to the website on the server.\\
-  Data: real, public, deidentified patient records (MIMIC-IV demo), also replayed as an event feed. Nothing is used for diagnosis.
+  \centering
+  \begin{tikzpicture}
+    \node[box, minimum width=3.4cm] (src) at (0,0) {\textbf{Hospital data}\\records and events};
+    \node[box=cBatch, text width=5.4cm] (hist) at (-3.7,-1.55)
+      {\textbf{Historical analysis}\\admissions, length of stay, lab trends\\[2pt]\textit{complete and correct; can be recomputed}};
+    \node[box=cStream, text width=5.4cm] (now) at (3.7,-1.55)
+      {\textbf{Operational monitoring}\\patients now, ICU occupancy, arrivals\\[2pt]\textit{fresh; small gaps acceptable}};
+    \node[box=cBatch, text width=5.4cm] (bp) at (-3.7,-3.05) {\textbf{Batch path}: Spark $\to$ Iceberg $\to$ Trino};
+    \node[box=cStream, text width=5.4cm] (sp) at (3.7,-3.05) {\textbf{Streaming path}: Kafka $\to$ Spark $\to$ ClickHouse};
+    \node[box, minimum width=12.8cm] (st) at (0,-4.25) {\textbf{One storage layer}: Iceberg tables on MinIO};
+    \draw[arr] (src) -| (hist); \draw[arr] (src) -| (now);
+    \draw[arr] (hist) -- (bp); \draw[arr] (now) -- (sp);
+    \draw[arr] (bp) -- (bp|-st.north); \draw[arr] (sp) -- (sp|-st.north);
+  \end{tikzpicture}
+  \slidenote{Data: MIMIC-IV demo (real, deidentified), also replayed as an event feed.}
 \end{frame}
 
 \begin{frame}{System Architecture}
   \centering
   \includegraphics[width=0.97\textwidth]{fig-architecture.pdf}
-  \vspace{0.2em}
-
-  \raggedright\small
-  \textbf{Batch}: files $\to$ Spark $\to$ Bronze, Silver, Gold (Silver and Gold rebuilt on each run). \textbf{Streaming}: events $\to$ Kafka $\to$ Structured Streaming $\to$ separate streaming tables and ClickHouse. One Iceberg catalog on MinIO, not shared tables. Trino reads history; ClickHouse serves the current state.
+  \slidenote{The two paths share the Iceberg catalog and MinIO, but write separate tables.\\
+  Trino answers history; ClickHouse serves the current state; the website and Grafana read both.}
 \end{frame}
 
 \begin{frame}{Dataset: MIMIC-IV Clinical Database Demo}
-  \begin{columns}[T]
-    \begin{column}{0.5\textwidth}
-      \begin{itemize}
-        \item Real patients of a US teaching hospital, deidentified, published by PhysioNet
-        \item Open licence (ODbL), no account needed
-        \item 100 ICU patients, 275 admissions
-        \item Dates shifted per patient into 2110 to 2201: durations and order within a patient are real, dates of different patients cannot be compared
-      \end{itemize}
-    \end{column}
-    \begin{column}{0.46\textwidth}
-      \small
-      \begin{tabular}{@{}lr@{}}
-        \toprule
-        Imported into & Rows \\ \midrule
-        Patients & 100 \\
-        Encounters & 275 \\
-        Bed events (transfers) & 927 \\
-        Lab results (7 tests) & 14{,}540 \\
-        Medications & 17{,}077 \\
-        Vital signs & 872 \\
-        \bottomrule
-      \end{tabular}
-    \end{column}
-  \end{columns}
-  \vspace{0.4em}
-  \small Care units $\to$ 5 departments; MIMIC has no bed numbers, so a bed ID names the care unit. Records that do not fit (e.g.\ a dose ``1--10'') are counted, not dropped silently.
+  \centering
+  \begin{tikzpicture}
+    \foreach \name/\rows/\x in {Patients/100/0, Encounters/275/2.35, Bed events/927/4.7,
+                               Lab results/14{,}540/7.05, Medications/17{,}077/9.4, Vital signs/872/11.75}
+      \node[box=cStream, minimum width=2.15cm, minimum height=1.3cm] at (\x,0)
+        {{\large\bfseries \rows}\\[2pt]\name};
+    \node[note, text width=13cm] at (5.875,-1.0)
+      {Real ICU patients of a US teaching hospital, published by PhysioNet under an open licence, mapped onto our six entities};
+    \node[box=cBad, text width=12.6cm] at (5.875,-2.1)
+      {\textbf{Dates are shifted per patient} into 2110 to 2201.\\
+       Durations and order inside one stay are real; timing between different patients is not.};
+    \node[box, text width=12.6cm] at (5.875,-3.3)
+      {Care units $\to$ 5 departments \quad$\cdot$\quad no bed numbers: a bed ID names the care unit\\
+       Records the contract cannot express (e.g.\ a dose ``1--10'') are counted, not dropped silently};
+  \end{tikzpicture}
 \end{frame}
 
-\begin{frame}{Data Ingestion}
-  \begin{columns}[T]
-    \begin{column}{0.48\textwidth}
-      \textbf{Import (batch)}
-      \begin{itemize}
-        \item Hospital exports are mapped to six entities: patients, encounters, labs, medications, vitals, bed events
-        \item Any source that fits this contract can be loaded
-        \item Reloading a committed batch ID with unchanged files adds nothing
-      \end{itemize}
-    \end{column}
-    \begin{column}{0.48\textwidth}
-      \textbf{Event feed (streaming)}
-      \begin{itemize}
-        \item A hospital system sends an event when something happens: admission, transfer, lab result, discharge
-        \item We replay MIMIC-IV as that feed: each admission in real order and spacing, compressed in time (360{,}000$\times$ in the measured run)
-        \item Staff can also admit, transfer and discharge on the website
-      \end{itemize}
-    \end{column}
-  \end{columns}
-  \vspace{0.5em}
-  \small For load tests (100 patients are too few) a generator writes data in the same contract with a configurable size.
+% ======================================================================
+\section{Batch Path}
+
+\begin{frame}{Batch Ingestion into Bronze}
+  \centering
+  \begin{tikzpicture}[node distance=0.55cm]
+    \node[box, text width=1.8cm] (files) {\textbf{6 files}\\Parquet,\\one batch ID};
+    \node[box=cBatch, text width=1.6cm, right=0.4cm of files] (job) {\textbf{Spark}\\ingestion job};
+    \node[box=cBatch, diamond, aspect=1.7, inner sep=1pt, text width=1.7cm, right=0.4cm of job] (q1) {batch ID already in Bronze?};
+    \node[box=cServe, text width=2.1cm, right=0.6cm of q1] (app) {\textbf{Append}\\rows + metadata};
+    \node[box, text width=2cm, right=0.4cm of app] (bronze) {\textbf{Bronze}\\Iceberg, partitioned by day};
+    \node[box=cBatch, diamond, aspect=1.7, inner sep=1pt, text width=1.7cm, below=0.7cm of q1] (q2) {same rows as before?};
+    \node[box=cServe, text width=2.6cm, right=0.9cm of q2] (skip) {\textbf{Skip}\\nothing added};
+    \node[box=cBad, text width=2.6cm, left=0.9cm of q2] (fail) {\textbf{Fail}\\changed file needs\\a new batch ID};
+    \draw[arr] (files) -- (job); \draw[arr] (job) -- (q1);
+    \draw[arr] (q1) -- node[note, above] {no} (app); \draw[arr] (app) -- (bronze);
+    \draw[arr] (q1) -- node[note, right] {yes} (q2);
+    \draw[arr] (q2) -- node[note, above] {yes} (skip);
+    \draw[arr] (q2) -- node[note, above] {no} (fail);
+    \node[below=0.55cm of q2, chip, font=\scriptsize, inner sep=4pt] (meta)
+      {added to every row: \texttt{\_source} \;$\cdot$\; \texttt{\_ingested\_at} \;$\cdot$\; \texttt{\_batch\_id} \;$\cdot$\; \texttt{\_event\_id} \;$\cdot$\; \texttt{\_schema\_version}};
+  \end{tikzpicture}
+  \slidenote{Bronze keeps rows exactly as received, bad ones included: judging them is the job of Silver.\\
+  ``Same rows'' is a multiset comparison, so a rerun can neither duplicate nor silently change data.}
 \end{frame}
 
-\section{Data Flow}
-
-\begin{frame}{Tracing One Admission}
-  \footnotesize
-  \begin{tabularx}{\textwidth}{@{}clX@{}}
-    \toprule
-    & Component & What happens \\ \midrule
-    1 & Event feed & Sends the admission with its identifier, event time and schema version \\
-    2 & Kafka & Hospital events topic; acknowledged after all replicas in sync have stored it \\
-    3 & Bronze & Stored as received, keyed by Kafka partition and offset; malformed messages go to a quarantine table \\
-    4 & Silver & Duplicates removed by identifier; checked against the visit (e.g.\ no events after discharge) \\
-    5 & ClickHouse & New snapshot of the current state: census, ICU occupancy, counts per department \\
-    6 & Website & ``In hospital now'' from ClickHouse; journeys and hourly charts from Trino over Silver \\
-    7 & Gold & Hourly job recomputes daily department metrics for the history pages \\
-    \bottomrule
-  \end{tabularx}
-  \vspace{0.4em}
-
-  \small Step 1 to the website: about 1 to 2 minutes on the server (one streaming commit per minute, page refresh every 20\,s). Processing alone, Kafka to ClickHouse: p95 of 20\,s in the stress test.
+\begin{frame}{Inside Spark: How a Job Runs}
+  \centering
+  \begin{tikzpicture}
+    \node[box=cBatch, text width=2.3cm, minimum height=3.1cm] (drv) at (0,0)
+      {\textbf{Driver}\\[3pt]reads the code\\builds a plan\\splits it into stages and tasks};
+    \foreach \i in {1,...,4} {
+      \node[chip=cBatch, minimum width=1.6cm, minimum height=0.5cm, font=\tiny] (a\i) at (3.6,1.6-\i*0.66) {task \i: read, filter};
+      \node[chip=cBatch, minimum width=1.6cm, minimum height=0.5cm, font=\tiny] (b\i) at (7.4,1.6-\i*0.66) {task \i: join, group};
+    }
+    \begin{scope}[on background layer]
+      \node[zone=cBatch, fit=(a1)(a4), label={[note]above:stage 1 (executors)}] {};
+      \node[zone=cBatch, fit=(b1)(b4), label={[note]above:stage 2 (executors)}] {};
+    \end{scope}
+    \foreach \i in {1,...,4} \foreach \j in {1,...,4} \draw[-{Stealth[length=3pt]}, draw=black!25] (a\i.east) -- (b\j.west);
+    \node[note] at (5.5,-1.75) {\textbf{shuffle}: rows with the same key\\move to the same executor};
+    \node[box, text width=2.4cm] (out) at (10.9,-0.05) {\textbf{Write}\\Parquet files to MinIO\\+ one Iceberg commit};
+    \draw[arr] (drv) -- (2.55,0);
+    \draw[arr] (8.35,-0.05) -- (out);
+    \node[box=cBatch, text width=12.6cm] at (5.4,-2.75)
+      {One task per data partition, run in parallel on executors. Joins, \texttt{groupBy} and deduplication need a shuffle.\\
+       On GKE the \textbf{Spark Operator} turns a SparkApplication YAML into a driver pod and executor pods.};
+  \end{tikzpicture}
+  \slidenote{Silver has the most joins and groupings, hence the most shuffles; it is also the longest phase.}
 \end{frame}
 
-\begin{frame}{Bronze, Silver and Gold Layers}
-  \begin{description}[Bronze]
-    \item[Bronze] Raw rows plus where and when they were loaded. Never edited. Reloading a committed batch with unchanged files adds nothing.
-    \item[Silver] Clean, typed, deduplicated rows with canonical department names. Every rejected row is kept with a reason. Rebuilt from Bronze on each run.
-    \item[Gold] Tables that answer questions: hourly hospital metrics, daily department metrics, lab metrics, ICU occupancy. Recomputed from Silver.
-  \end{description}
-  \vspace{0.5em}
-  \textbf{On real data:} 1{,}144 rows quarantined with a reason: 1{,}138 prescriptions (721 ending before they start, 428 with a zero dose, 11 both) and 6 lab results without a value. All other rows reached Silver.
+\begin{frame}{Inside Iceberg: A Table on Object Storage}
+  \centering
+  \begin{tikzpicture}[node distance=0.32cm]
+    \node[box=cServe, text width=4.2cm] (cat) {\textbf{REST catalog}\\table name $\to$ metadata file};
+    \node[box, text width=4.2cm, below=of cat] (meta) {\textbf{metadata.json}\\schema, partition spec, list of snapshots};
+    \node[box, text width=4.2cm, below=of meta] (ml) {\textbf{manifest list}\\one per snapshot};
+    \node[box, text width=1.95cm] (m1) at ($(ml)+(-1.1,-1.2)$) {\textbf{manifest}\\files + min/max};
+    \node[box, text width=1.95cm] (m2) at ($(ml)+(1.1,-1.2)$) {\textbf{manifest}\\files + min/max};
+    \foreach \k/\x in {1/-1.65,2/-0.55,3/0.55,4/1.65}
+      \node[chip, minimum width=0.85cm, minimum height=0.45cm] (d\k) at ($(ml)+(\x,-2.35)$) {Parquet};
+    \draw[arr] (cat) -- (meta); \draw[arr] (meta) -- (ml);
+    \draw[arr] (ml) -- (m1); \draw[arr] (ml) -- (m2);
+    \draw[arr] (m1) -- (d1); \draw[arr] (m1) -- (d2); \draw[arr] (m2) -- (d3); \draw[arr] (m2) -- (d4);
+    \node[note] at ($(ml)+(0,-2.85)$) {data files in MinIO};
+    % commit
+    \node[box=cServe, text width=6.6cm, anchor=north west] (c) at (3.2,0.35)
+      {\textbf{Commit}\\1.\ write new data and metadata files\\
+       2.\ swap the catalog pointer in one atomic step\\
+       \textit{Readers see the old or the new snapshot, never half a write}};
+    \node[chip=cBatch, minimum width=1.9cm, font=\scriptsize, inner sep=3pt] (s1) at (4.25,-2.5) {s1: append A};
+    \node[chip=cBatch, minimum width=1.9cm, font=\scriptsize, inner sep=3pt, right=0.35cm of s1] (s2) {s2: append B};
+    \node[chip=cBatch, minimum width=1.9cm, font=\scriptsize, inner sep=3pt, right=0.35cm of s2] (s3) {s3: overwrite};
+    \draw[arr] (s1) -- (s2); \draw[arr] (s2) -- (s3);
+    \node[note, above=0.05cm of s2] {snapshots of one table};
+    \node[box, text width=6.6cm, anchor=north west] at (3.2,-3.1)
+      {\textbf{What we use}: append (Bronze), overwrite (Silver, Gold), \texttt{MERGE} (stream), schema checks, partition pruning, snapshot expiry every 6\,h};
+  \end{tikzpicture}
 \end{frame}
 
-\section{Data Processing in Detail}
-
-\begin{frame}{Bronze: Six Raw Tables}
-  \scriptsize
-  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}Xl@{}}
-    \toprule
-    Table & Source fields (all nullable, stored as received) & Partition \\ \midrule
-    \texttt{patients\_raw} & patient\_id, gender, birth\_year, city, full\_name, national\_id, created\_at & none \\
-    \texttt{encounters\_raw} & encounter\_id, patient\_id, encounter\_type, department, admission\_time, discharge\_time, status & day of admission\_time \\
-    \texttt{lab\_results\_raw} & lab\_result\_id, patient\_id, encounter\_id, test\_code, test\_name, result\_value, unit, reference\_low, reference\_high, is\_abnormal, measured\_at & day of measured\_at \\
-    \texttt{medications\_raw} & medication\_id, patient\_id, encounter\_id, drug\_name, dose, dose\_unit, route, start\_time, end\_time & day of start\_time \\
-    \texttt{vitals\_raw} & measurement\_id, patient\_id, encounter\_id, heart\_rate, spo2, systolic\_bp, diastolic\_bp, temperature, measured\_at & day of measured\_at \\
-    \texttt{bed\_events\_raw} & event\_id, patient\_id, encounter\_id, department, bed\_id, event\_type, event\_time & day of event\_time \\
-    \bottomrule
-  \end{tabularx}
-  \vspace{0.5em}
-
-  \scriptsize\textbf{Metadata on every row:} \texttt{\_source} (input file), \texttt{\_ingested\_at}, \texttt{\_batch\_id} (e.g.\ \texttt{mimic-iv-demo-2-2}), \texttt{\_schema\_version} = 1; \texttt{\_event\_id} only when the source has an \texttt{event\_id} (bed events).\\
-  Iceberg v2, Parquet files of about 128\,MB. Nullable fields keep bad rows for Silver to judge. Bootstrap checks schema, partitions and properties against the DDL; it never rewrites a table.
+\begin{frame}{Inside MinIO: Erasure Coding on GKE}
+  \centering
+  \begin{tikzpicture}
+    \node[box=cStore, text width=2.6cm] (obj) at (0,0) {\textbf{One object}\\e.g.\ a Parquet file};
+    \foreach \k/\lab/\col in {1/data 1/cStream, 2/data 2/cStream, 3/parity 1/cBatch, 4/parity 2/cBatch} {
+      \node[chip=\col, minimum width=1.5cm, minimum height=0.5cm, font=\scriptsize] (p\k) at (3.8,1.95-\k*0.78) {\lab};
+      \node[box, text width=2.2cm] (n\k) at (6.9,1.95-\k*0.78) {node \k: drive \k};
+      \draw[arr] (p\k) -- (n\k);
+      \draw[arr] (obj.east) -- (p\k.west);
+    }
+    \node[box=cServe, text width=3.9cm, anchor=west] at (8.6,0.55) {\textbf{Read} needs any 2 of 4 parts:\\survives 2 lost drives};
+    \node[box=cServe, text width=3.9cm, anchor=west] at (8.6,-0.65) {\textbf{Write} needs 3 of 4 drives:\\survives 1 lost drive};
+    \node[box, text width=12.8cm] at (6.1,-2.65)
+      {MinIO runs as a StatefulSet of 4 pods on 4 different nodes, one persistent disk each (EC:2).\\
+       In the node failure test one drive disappeared and MinIO kept accepting writes with 3 of 4.};
+  \end{tikzpicture}
 \end{frame}
 
-\begin{frame}{Bronze: How Rows Are Loaded}
-  \begin{columns}[T]
-    \begin{column}{0.5\textwidth}
-      \small\textbf{Batch files}\\[0.2em]
-      \scriptsize
-      \begin{enumerate}
-        \item Read the six Parquet files of one batch; record the file path in \texttt{\_source}
-        \item Batch ID already in Bronze: compare old and new rows as multisets (both directions of \texttt{exceptAll})
-          \begin{itemize}
-            \item equal: skip, nothing is added
-            \item different: fail, a changed file needs a new batch ID
-          \end{itemize}
-        \item New batch ID: append with \texttt{\_ingested\_at}, \texttt{\_batch\_id}, \texttt{\_event\_id}, \texttt{\_schema\_version}; writes clustered by partition
-        \item \texttt{make verify-bronze}: row counts and ID checksums against the source files
-      \end{enumerate}
-    \end{column}
-    \begin{column}{0.48\textwidth}
-      \small\textbf{Event stream}\\[0.2em]
-      \scriptsize
-      \texttt{bronze.stream\_events\_raw}: \texttt{\_kafka\_topic}, \texttt{\_kafka\_partition}, \texttt{\_kafka\_offset}, \texttt{\_kafka\_timestamp}, \texttt{raw\_payload} (original bytes), \texttt{\_source}, \texttt{\_ingested\_at}, \texttt{\_batch\_id}, \texttt{\_event\_id}, \texttt{\_schema\_version}, \texttt{event\_time}
-      \begin{itemize}
-        \item \texttt{MERGE} on (topic, partition, offset): a batch processed again after a crash inserts only missing offsets
-        \item Invalid JSON, wrong envelope or invalid payload: same columns plus \texttt{error\_reason} in \texttt{stream\_events\_quarantine}
-        \item Duplicate event IDs are kept here; they are removed in Silver
-      \end{itemize}
-    \end{column}
-  \end{columns}
+\begin{frame}{From Bronze to Silver: Cleaning}
+  \centering
+  \begin{tikzpicture}[node distance=0.22cm]
+    \node[box, text width=1.35cm] (b) {\textbf{Bronze}\\raw rows};
+    \node[box=cBatch, text width=1.75cm, right=of b] (s1) {\textbf{1} merge exact duplicates};
+    \node[box=cBatch, text width=1.75cm, right=of s1] (s2) {\textbf{2} look up patient and encounter};
+    \node[box=cBatch, text width=1.75cm, right=of s2] (s3) {\textbf{3} required fields};
+    \node[box=cBatch, text width=1.75cm, right=of s3] (s4) {\textbf{4} domain rules};
+    \node[box=cBatch, text width=1.75cm, right=of s4] (s5) {\textbf{5} same key, different content};
+    \node[box=cServe, text width=1.6cm, above right=0.05cm and 0.5cm of s5] (ok) {\textbf{Silver}\\clean, typed};
+    \node[box=cBad, text width=1.6cm, below right=0.05cm and 0.5cm of s5] (bad) {\textbf{Quarantine}\\row + reasons};
+    \foreach \a/\b in {b/s1,s1/s2,s2/s3,s3/s4,s4/s5} \draw[arr] (\a) -- (\b);
+    \draw[arr] (s5.east) -- (ok.west); \draw[arr] (s5.east) -- (bad.west);
+    % prescriptions bar
+    \node[note, anchor=west] at (-0.75,-1.85) {\scriptsize\textbf{Real data: 17{,}077 MIMIC prescriptions}};
+    \fill[cServe!70] (-0.75,-2.55) rectangle (11.0,-2.15);
+    \fill[cBad!85] (11.0,-2.55) rectangle (11.78,-2.15);
+    \node[font=\scriptsize, text=white] at (5.1,-2.35) {\textbf{15{,}939 reach Silver}};
+    \node[box=cBad, text width=4.2cm, anchor=north east] at (11.78,-2.75)
+      {\textbf{1{,}138 quarantined}\\721 \texttt{END\_BEFORE\_START}\\428 \texttt{INVALID\_DOSE}\\(11 have both)};
+    \node[box, text width=6.3cm, anchor=north west] at (-0.75,-2.75)
+      {Silver is rebuilt from all of Bronze on every run.\\Order: patients $\to$ encounters $\to$ clinical tables.\\Nothing is dropped silently; nothing is guessed.};
+  \end{tikzpicture}
 \end{frame}
 
-\begin{frame}{Silver: Tables and Fields}
-  \scriptsize
-  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}Xl@{}}
-    \toprule
-    Silver table & Change from Bronze & Partition \\ \midrule
-    \texttt{patients} & gender in upper case (M, F, O); empty city becomes null & none \\
-    \texttt{encounters} & encounter\_type and status in lower case; canonical department; \textbf{+ length\_of\_stay\_hours} & month of admission\_time \\
-    \texttt{lab\_results} & test\_code in upper case; test\_name and unit taken from the lab dictionary; \textbf{is\_abnormal recomputed} & month of measured\_at \\
-    \texttt{medications} & route in lower case; drug\_name and dose\_unit trimmed & month of start\_time \\
-    \texttt{vitals} & values unchanged, only validated & month of measured\_at \\
-    \texttt{bed\_events} & canonical department; event\_type in lower case & month of event\_time \\
-    \texttt{quarantine} & \texttt{entity}, \texttt{record\_key}, \texttt{reason\_codes} (array), \texttt{raw\_record} (the Bronze row as JSON) & entity \\
-    \bottomrule
-  \end{tabularx}
-  \vspace{0.5em}
-
-  Ingestion metadata is replaced by lineage: \texttt{\_bronze\_batch\_id} (earliest Bronze batch that holds the record) and \texttt{\_processed\_at}.\\[0.3em]
-  Department spellings such as \texttt{ER}, \texttt{ED}, \texttt{Intensive Care}, \texttt{CARDIO}, \texttt{IM}, \texttt{SURG} map to five canonical names; an unknown spelling stays null and is quarantined, never guessed.\\[0.3em]
-  Monthly partitions: daily partitions would create many tiny files at this data size.
+\begin{frame}{One Real Stay Through Silver}
+  \centering
+  \begin{tikzpicture}
+    \node[note, anchor=west] at (-0.2,2.05) {\scriptsize Encounter \texttt{MIMIC-E20044587}: ICU, 25 to 30 Aug 2113 (shifted dates)};
+    \node[box, text width=4.3cm, anchor=west] (g) at (-0.2,1.3) {\textbf{Glucose} 111\,mg/dL, range 70 to 100};
+    \node[box, text width=4.3cm, anchor=west] (a) at (-0.2,0.45) {\textbf{Amlodipine} 5\,mg, route \texttt{po}};
+    \node[box, text width=4.3cm, anchor=west] (m) at (-0.2,-0.4) {\textbf{Metoprolol} 37.5\,mg\\start 26 Aug 20:00, end 26 Aug 09:00};
+    \node[box, text width=4.3cm, anchor=west] (i) at (-0.2,-1.35) {\textbf{Insulin} dose 0 UNIT};
+    \node[box=cServe, text width=3.6cm, minimum height=1.35cm] (sil) at (10.6,0.9)
+      {\textbf{silver.lab\_results}\\\textbf{silver.medications}};
+    \node[box=cBad, text width=3.6cm, minimum height=1.35cm] (q) at (10.6,-0.9)
+      {\textbf{silver.quarantine}\\full Bronze row as JSON\\+ reason codes};
+    \draw[arr] (g.east) -- node[note, above] {111 $>$ 100 $\to$ abnormal} (sil.west|-g.east);
+    \draw[arr] (a.east) -- node[note, above] {all rules pass} (sil.west|-a.east);
+    \draw[arr] (m.east) -- node[note, above] {\texttt{END\_BEFORE\_START}} (q.west|-m.east);
+    \draw[arr] (i.east) -- node[note, above] {\texttt{INVALID\_DOSE}} (q.west|-i.east);
+  \end{tikzpicture}
+  \slidenote{This stay: 48 lab results, all in Silver (14 abnormal); 83 prescriptions, 81 in Silver.\\
+  The abnormal flag is recomputed from value and range, not copied from the source.}
 \end{frame}
 
-\begin{frame}{Silver: Processing Steps for Each Entity}
-  \small
-  \begin{enumerate}
-    \item \textbf{Collapse exact duplicates:} rows with identical source columns (e.g.\ one file loaded under two batch IDs) become one row; the earliest \texttt{\_batch\_id} is kept
-    \item \textbf{Prepare:} join Silver tables already built for foreign keys (encounters $\to$ patients; clinical entities $\to$ encounters) and compute canonical values
-    \item \textbf{Required fields:} a missing value gives \texttt{MISSING\_<FIELD>}
-    \item \textbf{Entity rules:} each failed rule adds a reason code (next slide)
-    \item \textbf{Duplicate keys:} rows that share a key but differ in content are all quarantined with \texttt{DUPLICATE\_KEY}; none is chosen
-    \item \textbf{Write:} valid rows overwrite \texttt{silver.<entity>}; rejected rows overwrite the partition of this entity in \texttt{silver.quarantine}
-  \end{enumerate}
-  \vspace{0.3em}
-  \scriptsize Order: patients $\to$ encounters $\to$ lab results, bed events, medications, vitals. Each run rebuilds Silver from all of Bronze, so a rerun gives the same rows; row counts of every step are logged.
+\begin{frame}{From Silver to Gold: One Stay, Four Tables}
+  \centering
+  \begin{tikzpicture}[x=1.9cm]
+    \foreach \d [count=\k from 0] in {25,26,27,28,29,30,31} {
+      \draw[black!30] (\k,0.1) -- (\k,-0.75);
+      \node[note] at (\k,-0.95) {\d\ Aug};
+    }
+    \fill[cStream!55] ({7.25/24},-0.15) rectangle ({5+14.25/24},-0.5);
+    \node[font=\tiny, text=white] at (1.45,-0.33) {\textbf{counted in ICU (encounter department)}};
+    \draw[cBad, very thick] ({2+16.45/24},0.15) -- ({2+16.45/24},-0.7);
+    \node[note, text=cBad, anchor=south] at ({2+16.45/24},0.15) {bed event: transfer to Cardiology};
+    \foreach \h/\k in {16.75/0,24/1,24/2,24/3,24/4,14.25/5}
+      \node[font=\scriptsize] at (\k+0.5,-1.3) {\h\,h};
+    \node[note, anchor=east] at (-0.05,-1.3) {occupied};
+    \node[box=cServe, text width=5.9cm, anchor=north west] at (-0.1,-1.65)
+      {\textbf{department\_daily\_metrics} (ICU)\\
+       admissions +1 on 25 Aug; discharge and a stay of 127\,h on 30 Aug\\
+       bed\_utilization on 25 Aug: $\dfrac{16.75\text{ h}}{20\text{ beds}\times 24\text{ h}} = 0.035$};
+    \node[box=cServe, text width=5.4cm, anchor=north west] at (3.35,-1.65)
+      {\textbf{hospital\_hourly\_metrics}, \textbf{icu\_occupancy}\\+1 patient in every hour of the stay\\[2pt]
+       \textbf{lab\_daily\_metrics}\\26 Aug, Glucose: 1 test, 1 abnormal};
+  \end{tikzpicture}
+  \slidenote{Gold is recomputed from Silver on every run; bed capacity comes from configuration.\\
+  Gold keeps the admission department for the whole stay; the stream follows the transfer.}
 \end{frame}
 
-\begin{frame}{Silver: Validation Rules}
-  \scriptsize
-  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X@{}}
-    \toprule
-    Entity & Reason codes \\ \midrule
-    Patients & \texttt{INVALID\_GENDER} (not M, F, O); \texttt{IMPLAUSIBLE\_BIRTH\_YEAR} (before 1900 or after the record date) \\
-    Encounters & \texttt{UNKNOWN\_PATIENT}; \texttt{UNKNOWN\_DEPARTMENT}; \texttt{INVALID\_ENCOUNTER\_TYPE}; \texttt{INVALID\_STATUS}; \texttt{DISCHARGE\_BEFORE\_ADMISSION}; \texttt{STATUS\_DISCHARGE\_MISMATCH} (discharged without a discharge time, or admitted with one) \\
-    All clinical entities & \texttt{UNKNOWN\_ENCOUNTER}; \texttt{ENCOUNTER\_PATIENT\_MISMATCH} (patient differs from the patient of the encounter) \\
-    Lab results & \texttt{UNKNOWN\_LAB\_TEST}; \texttt{LAB\_TEST\_NAME\_MISMATCH}; \texttt{UNSUPPORTED\_LAB\_UNIT}; \texttt{INVALID\_LAB\_VALUE} (null, NaN, infinite); \texttt{INVALID\_REFERENCE\_RANGE} (low $>$ high) \\
-    Medications & \texttt{INVALID\_DOSE} (not finite or $\le 0$); \texttt{END\_BEFORE\_START} \\
-    Vital signs & \texttt{INVALID\_HEART\_RATE} ($\le 0$); \texttt{INVALID\_SPO2} (outside 0 to 100); \texttt{INVALID\_BLOOD\_PRESSURE} ($\le 0$ or systolic $<$ diastolic); \texttt{INVALID\_TEMPERATURE} (outside 25 to 45\,\textdegree C) \\
-    Bed events & \texttt{UNKNOWN\_DEPARTMENT}; \texttt{INVALID\_BED\_EVENT\_TYPE} (not assigned, transferred, released) \\
-    \bottomrule
-  \end{tabularx}
-  \vspace{0.5em}
-
-  Every entity can also get \texttt{MISSING\_<FIELD>} and \texttt{DUPLICATE\_KEY}. A row keeps all its codes: 11 MIMIC prescriptions carry both \texttt{END\_BEFORE\_START} and \texttt{INVALID\_DOSE}. Bounds on vital signs are data quality limits, not clinical advice.
-\end{frame}
-
-\begin{frame}{Gold: Tables and How They Are Computed}
-  \scriptsize
-  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}p{4.3cm}>{\raggedright\arraybackslash}X@{}}
-    \toprule
-    Gold table & Fields & Computation from Silver \\ \midrule
-    \texttt{hospital\_hourly\_metrics} & hour, current\_patients, admissions, discharges, transfers, active\_icu\_patients, abnormal\_lab\_results & One row for every UTC hour from the first admission to the cutoff; current\_patients = running sum of admissions $-$ discharges; transfers from bed events \\
-    \texttt{department\_daily\_metrics} & date, department, admissions, discharges, unique\_patients, avg\_length\_of\_stay\_hours, bed\_utilization & Each stay is split into days; bed\_utilization = occupied hours / (capacity $\times$ 24); length of stay counted on the discharge date \\
-    \texttt{lab\_daily\_metrics} & date, test\_name, total\_tests, abnormal\_tests, abnormal\_rate & abnormal\_rate = abnormal\_tests / total\_tests \\
-    \texttt{icu\_occupancy} & timestamp, occupied\_beds, total\_beds, available\_beds, occupancy\_rate & occupied\_beds = active ICU stays in the hour; occupancy\_rate = occupied / ICU capacity \\
-    \bottomrule
-  \end{tabularx}
-  \vspace{0.5em}
-
-  Full overwrite from Silver on each run. A cutoff (\texttt{GOLD\_AS\_OF}) closes open stays, so a rerun gives the same output. Capacities come from configuration (\texttt{GOLD\_BED\_CAPACITIES}, default ICU = 20) and are never inferred from events. The job fails if Silver has a duplicate encounter ID or a department without a capacity.
-\end{frame}
-
-\begin{frame}{Example: One ICU Admission from MIMIC-IV in Bronze}
-  \tiny
-  \textbf{\texttt{encounters\_raw}} \hfill partition \texttt{admission\_time\_day=2113-08-25}\\
-  \begin{tabularx}{\textwidth}{@{}lllllll@{}}
-    \toprule
-    encounter\_id & patient\_id & encounter\_type & department & admission\_time & discharge\_time & status \\ \midrule
-    \texttt{MIMIC-E20044587} & \texttt{MIMIC-P10023771} & inpatient & ICU & 2113-08-25 07:15 & 2113-08-30 14:15 & discharged \\
-    \bottomrule
-  \end{tabularx}\\[0.4em]
-  \textbf{\texttt{bed\_events\_raw}} (3 rows)\\
-  \begin{tabularx}{\textwidth}{@{}llllX@{}}
-    \toprule
-    event\_id & department & bed\_id & event\_type & event\_time \\ \midrule
-    \texttt{MIMIC-B33177122} & ICU & \texttt{ICU-CardiacVascularI} & transferred & 2113-08-25 09:32 \\
-    \texttt{MIMIC-B32853830} & CARDIOLOGY & \texttt{CARDIOLOGY-CardiacSurgery} & transferred & 2113-08-27 16:27 \\
-    \texttt{MIMIC-B32553923} & CARDIOLOGY & \texttt{CARDIOLOGY-CardiacSurgery} & released & 2113-08-30 14:19 \\
-    \bottomrule
-  \end{tabularx}\\[0.4em]
-  \textbf{\texttt{lab\_results\_raw}} (2 of 48) and \textbf{\texttt{medications\_raw}} (3 of 83)\\
-  \begin{tabularx}{\textwidth}{@{}lllllX@{}}
-    \toprule
-    ID & item & value & unit / route & range or time & flag in source \\ \midrule
-    \texttt{MIMIC-L279862} & GLU, Glucose & 111.0 & mg/dL & 70 to 100 & is\_abnormal = true \\
-    \texttt{MIMIC-L279865} & NA, Sodium & 141.0 & mmol/L & 133 to 145 & is\_abnormal = false \\
-    \texttt{\ldots-96632482-13920} & Metoprolol Tartrate & 37.5 mg & po/ng & start 08-26 20:00, end 08-26 09:00 & \\
-    \texttt{\ldots-21364120-108} & Insulin & 0.0 UNIT & sc & 08-27 17:00 to 08-30 18:00 & \\
-    \texttt{\ldots-68522790-522} & Amlodipine & 5.0 mg & po & 08-29 10:00 to 08-30 18:00 & \\
-    \bottomrule
-  \end{tabularx}\\[0.4em]
-  \scriptsize Every row also carries \texttt{\_source} (path of its Parquet file), \texttt{\_batch\_id} = \texttt{mimic-iv-demo-2-2}, \texttt{\_schema\_version} = 1, \texttt{\_ingested\_at}; \texttt{\_event\_id} is set only on the bed events. All rows are stored, including the two invalid prescriptions.
-\end{frame}
-
-\begin{frame}{Example: Bronze to Silver}
-  \scriptsize
-  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
-    \toprule
-    Record & Checks & Result \\ \midrule
-    Encounter \texttt{E20044587} & patient known; ICU is canonical; discharge after admission; status discharged with a discharge time & \texttt{silver.encounters}, with length\_of\_stay\_hours = 127.0 \\
-    Lab Glucose 111 & code GLU known; unit mg/dL expected; values finite; range valid & Silver; is\_abnormal recomputed: 111 $>$ 100 $\to$ true \\
-    Lab Sodium 141 & code NA $\to$ Sodium, unit mmol/L & Silver; 133 $\le$ 141 $\le$ 145 $\to$ false (range ends count as normal) \\
-    Metoprolol & end 09:00 is before start 20:00 & \texttt{silver.quarantine}, [\texttt{END\_BEFORE\_START}] \\
-    Insulin, dose 0 & dose must be $> 0$ & \texttt{silver.quarantine}, [\texttt{INVALID\_DOSE}] \\
-    Amlodipine 5 mg & all rules pass & \texttt{silver.medications}, route \texttt{po} \\
-    3 bed events & encounter known; departments canonical; types valid & \texttt{silver.bed\_events} \\
-    \bottomrule
-  \end{tabularx}
-  \vspace{0.4em}
-
-  \textbf{Quarantine row:} \texttt{entity} = medications, \texttt{record\_key} = \texttt{MIMIC-M10023771-96632482-13920}, \texttt{reason\_codes} = [END\_BEFORE\_START], \texttt{raw\_record} = the complete Bronze row as JSON, \texttt{\_bronze\_batch\_id} = \texttt{mimic-iv-demo-2-2}.\\[0.3em]
-  \textbf{This admission:} 48 lab results $\to$ 48 in Silver (14 abnormal); 83 prescriptions $\to$ 81 in Silver and 2 in quarantine.
-\end{frame}
-
-\begin{frame}{Example: Silver to Gold}
-  \scriptsize
-  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X@{}}
-    \toprule
-    Gold table & Contribution of encounter \texttt{E20044587} \\ \midrule
-    \texttt{hospital\_hourly\_metrics} & admissions +1 in hour 2113-08-25 07:00; transfers +1 in hours 08-25 09:00 and 08-27 16:00; discharges +1 in hour 08-30 14:00; current\_patients and active\_icu\_patients +1 from hour 08-25 07:00 to hour 08-30 13:00; abnormal\_lab\_results +1 in the hour of each of the 14 abnormal labs \\
-    \texttt{department\_daily\_metrics} (ICU) & admissions +1 on 08-25; unique\_patients +1 on each day from 08-25 to 08-30; occupied hours 16.75, 24, 24, 24, 24, 14.25, so bed\_utilization +16.75 / (20 $\times$ 24) = +0.035 on 08-25; discharges +1 and a stay of 127.0\,h in avg\_length\_of\_stay\_hours on 08-30 \\
-    \texttt{lab\_daily\_metrics} & 2113-08-26, Glucose: total\_tests +1, abnormal\_tests +1 (Sodium: total\_tests +1 only) \\
-    \texttt{icu\_occupancy} & occupied\_beds +1 in every hour of the stay; total\_beds = 20 \\
-    \bottomrule
-  \end{tabularx}
-  \vspace{0.5em}
-
-  \textbf{Observation:} Gold assigns the whole stay to the department of the encounter (ICU), although the bed events show a move to Cardiology on 08-27; the move appears only in \texttt{transfers}. The speed layer follows the transfer (next slide). On MIMIC data these occupancy figures only demonstrate the pipeline, because dates are shifted per patient.
-\end{frame}
-
-\begin{frame}[fragile]{Example: The Same Admission as Events}
-  \begin{columns}[T]
-    \begin{column}{0.37\textwidth}
-      \tiny
-\begin{verbatim}
-key: MIMIC-P10023771
-{"event_id":
-  "705a1a00-67d4-5759-a90f-68c9bc38ec52",
- "event_type": "ADMISSION",
- "event_time": "<replay clock>",
- "source": "mimic-iv-demo-replay",
- "version": 1,
- "payload": {
-   "patient_id": "MIMIC-P10023771",
-   "encounter_id": "MIMIC-E20044587",
-   "encounter_type": "inpatient",
-   "department": "ICU",
-   "source_time": "2113-08-25T07:14:59Z"}}
-\end{verbatim}
-      Key = patient: all events of this patient go to one Kafka partition, in order. \texttt{event\_id} is a UUID5 of the source record, so a resent event keeps its ID.\\[0.4em]
-      ClickHouse \texttt{hospital\_snapshots}: snapshot\_version, event\_time, current\_patients, icu\_occupancy, total\_icu\_beds, processed\_events, invalid\_events; visible once \texttt{published\_snapshots} lists the version.
-    \end{column}
-    \begin{column}{0.61\textwidth}
-      \tiny
-      \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.3cm}>{\raggedright\arraybackslash}X@{}}
-        \toprule
-        Event & Processing in the speed layer \\ \midrule
-        ADMISSION (ICU) & Bronze ledger, then \texttt{silver.realtime\_events}; \texttt{realtime\_encounters} holds department ICU: current\_patients +1, icu\_occupancy +1 \\
-        LAB\_RESULT $\times$ 48 & is\_abnormal recomputed; abnormal results counted in buckets of one second in \texttt{lab\_snapshots} \\
-        MEDICATION\_ORDER, Insulin dose 0 & \texttt{stream\_events\_quarantine} with \texttt{INVALID\_MEDICATION} \\
-        MEDICATION\_ORDER, Metoprolol & accepted: the event has no end time, so \texttt{END\_BEFORE\_START} cannot be checked \\
-        BED\_ASSIGNED, TRANSFER, BED\_RELEASED & the first bed event becomes BED\_ASSIGNED; TRANSFER to CARDIOLOGY updates the encounter: icu\_occupancy $-1$ \\
-        DISCHARGE & encounter closed: current\_patients $-1$; a later ADMISSION or TRANSFER with this ID goes to \texttt{realtime\_rejected} (\texttt{EVENT\_AFTER\_DISCHARGE}) \\
-        \bottomrule
-      \end{tabularx}
-    \end{column}
-  \end{columns}
+\begin{frame}{Inside Trino: Querying the Lakehouse}
+  \centering
+  \begin{tikzpicture}
+    \node[box, text width=3.6cm, font=\tiny, align=left] (sql) at (0,0)
+      {\texttt{SELECT department,}\\\texttt{\ \ avg(avg\_length\_of\_stay\_hours)}\\\texttt{FROM iceberg.gold.}\\\texttt{\ \ department\_daily\_metrics}\\\texttt{GROUP BY department}};
+    \node[box=cServe, text width=2.2cm] (tr) at (3.6,0) {\textbf{Trino}\\plans and runs the query};
+    \node[box=cServe, text width=3.6cm] (c1) at (7.6,1.35) {\textbf{1} catalog: current snapshot};
+    \node[box=cServe, text width=3.6cm] (c2) at (7.6,0) {\textbf{2} manifests: skip files by partition and min/max};
+    \node[box=cServe, text width=3.6cm] (c3) at (7.6,-1.35) {\textbf{3} read only the needed Parquet columns from MinIO};
+    \node[box, text width=1.4cm] (res) at (11.0,0) {\textbf{result}};
+    \draw[arr] (sql) -- (tr); \draw[arr] (tr) -- (c1.west); \draw[arr] (tr) -- (c2.west); \draw[arr] (tr) -- (c3.west);
+    \draw[arr] (c2) -- (res);
+    \node[box, text width=12.8cm] at (4.5,-2.85)
+      {No copy of the data: Trino reads the same Iceberg files that Spark wrote.\\
+       One catalog, so the same SQL reaches batch tables (Gold) and streaming tables (\texttt{silver.realtime\_*}).};
+  \end{tikzpicture}
 \end{frame}
 
 \begin{frame}{Historical Analytics on MIMIC-IV}
   \begin{columns}[T]
-    \begin{column}{0.44\textwidth}
-      \small
-      \begin{tabular}{@{}lrr@{}}
-        \toprule
-        Department & Admissions & Stay (days) \\ \midrule
-        ICU & 83 & 8.2 \\
-        Internal med. & 68 & 7.9 \\
-        Surgery & 67 & 7.0 \\
-        Cardiology & 34 & 5.5 \\
-        Emergency & 23 & 0.8 \\
-        \bottomrule
-      \end{tabular}
+    \begin{column}{0.5\textwidth}
+      \centering\small\textbf{Mean length of stay (days)}\\[4pt]
+      \begin{tikzpicture}[x=0.4cm]
+        \foreach \dep/\v/\n [count=\k] in {ICU/8.2/83, Internal medicine/7.9/68, Surgery/7.0/67, Cardiology/5.5/34, Emergency/0.8/23} {
+          \fill[cBatch!80] (0,-\k*0.62) rectangle (\v,-\k*0.62+0.42);
+          \node[note, anchor=east, font=\scriptsize] at (-0.1,-\k*0.62+0.21) {\dep};
+          \node[anchor=west, font=\scriptsize] at (\v+0.05,-\k*0.62+0.21) {\v\ \textcolor{black!50}{(\n)}};
+        }
+      \end{tikzpicture}
     \end{column}
-    \begin{column}{0.52\textwidth}
-      \small
-      \begin{tabular}{@{}lr@{}}
-        \toprule
-        Lab test & Abnormal \\ \midrule
-        Haemoglobin & 90.8\,\% \\
-        Glucose & 76.7\,\% \\
-        White cells & 52.1\,\% \\
-        Creatinine & 44.8\,\% \\
-        Lactate & 41.5\,\% \\
-        Sodium & 22.4\,\% \\
-        Potassium & 9.7\,\% \\
-        \bottomrule
-      \end{tabular}
+    \begin{column}{0.5\textwidth}
+      \centering\small\textbf{Lab results outside the reference range}\\[4pt]
+      \begin{tikzpicture}[x=0.045cm]
+        \foreach \lab/\v [count=\k] in {Haemoglobin/90.8, Glucose/76.7, White cells/52.1, Creatinine/44.8, Lactate/41.5, Sodium/22.4, Potassium/9.7} {
+          \fill[cStream!75] (0,-\k*0.45) rectangle (\v,-\k*0.45+0.32);
+          \node[note, anchor=east, font=\scriptsize] at (-1,-\k*0.45+0.16) {\lab};
+          \node[anchor=west, font=\scriptsize] at (\v+1,-\k*0.45+0.16) {\v\,\%};
+        }
+      \end{tikzpicture}
     \end{column}
   \end{columns}
-  \vspace{0.5em}
-  \small Within this sample: mean of 6.9 days per stay; high abnormal rates are expected for ICU patients. Occupancy over time is not interpreted, because dates are shifted per patient.\\
-  Replayed as a feed: 34{,}066 events, all reached Kafka; the stream quarantined 434 (428 zero doses, 6 lab values). The 710 prescriptions that only end before they start are not caught: medication events carry no end time.
+  \slidenote{Read from Gold with Trino; (n) = admissions. Figures describe 100 ICU patients, not a hospital.\\
+  Occupancy over time is not interpreted: dates are shifted per patient.}
+\end{frame}
+
+% ======================================================================
+\section{Streaming Path}
+
+\begin{frame}[fragile]{Hospital Events and Replay}
+  \begin{columns}[T]
+    \begin{column}{0.44\textwidth}
+      \scriptsize\textbf{One event (envelope)}
+      \tiny
+\begin{verbatim}
+key: MIMIC-P10023771
+{"event_id": "705a1a00-67d4-...-68c9bc38ec52",
+ "event_type": "ADMISSION",
+ "event_time": "<replay clock>",
+ "source": "mimic-iv-demo-replay",
+ "version": 1,
+ "payload": {"patient_id": "MIMIC-P10023771",
+   "encounter_id": "MIMIC-E20044587",
+   "department": "ICU",
+   "source_time": "2113-08-25T07:14:59Z"}}
+\end{verbatim}
+      \scriptsize\texttt{event\_id} is a UUID5 of the source record: a resent event keeps its ID.
+    \end{column}
+    \begin{column}{0.54\textwidth}
+      \centering
+      \begin{tikzpicture}
+        \node[note, anchor=west] at (0,1.5) {\scriptsize\textbf{Recorded}: each stay at its own shifted date};
+        \foreach \y/\a/\b in {1.05/0.2/2.6, 0.7/3.4/5.2, 0.35/1.3/4.6}
+          \fill[cStream!45] (\a,\y) rectangle (\b,\y+0.2);
+        \node[note, anchor=west] at (0,-0.25) {\scriptsize\textbf{Replayed}: stays start 0.4\,s apart, inner spacing $\div$ 360{,}000};
+        \foreach \y/\a/\b in {-0.7/0.2/1.3, -1.05/0.6/1.4, -1.4/1.0/2.5}
+          \fill[cStream!80] (\a,\y) rectangle (\b,\y+0.2);
+        \node[box=cStream, text width=6.6cm] at (3.3,-2.4)
+          {Every admission, transfer, lab result, medication order, vital sign and discharge becomes one event: 34{,}066 events for 275 stays};
+      \end{tikzpicture}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Inside Kafka: Topic, Partitions, Replicas}
+  \centering
+  \begin{tikzpicture}
+    \node[box=cStream, text width=2.3cm] (prod) at (0,0) {\textbf{Producer}\\key = patient\_id\\\texttt{acks=all}};
+    \node[note, text width=2.4cm] at (0,-1.2) {partition =\\hash(key) mod 3};
+    \foreach \p in {0,1,2} {
+      \node[note, anchor=east] at (2.6,1.0-\p*0.95) {P\p};
+      \foreach \o in {0,...,5}
+        \node[chip=cStream, minimum width=0.42cm, minimum height=0.42cm] at (2.95+\o*0.47,1.0-\p*0.95) {\o};
+      \node[chip, minimum width=0.42cm, minimum height=0.42cm, dashed] at (2.95+6*0.47,1.0-\p*0.95) {};
+    }
+    \draw[arr] (prod.east) -- (2.45,0.05);
+    \node[note] at (4.35,-1.75) {append only log per partition;\\a consumer remembers its offset};
+    \node[box=cStream, text width=2.6cm] at (9.6,1.0) {\textbf{Broker 1}\\\textbf{P0} \;P1 \;P2};
+    \node[box=cStream, text width=2.6cm] at (9.6,-0.05) {\textbf{Broker 2}\\P0 \;\textbf{P1} \;P2};
+    \node[box=cStream, text width=2.6cm] at (9.6,-1.1) {\textbf{Broker 3}\\P0 \;P1 \;\textbf{P2}};
+    \node[note] at (12.1,-0.05) {\textbf{bold}: leader\\others: followers\\(example)};
+    \draw[arr] (6.3,-0.05) -- (8.15,-0.05);
+    \node[box=cStream, text width=12.8cm] at (5.9,-2.75)
+      {\textbf{Same patient $\to$ same partition $\to$ events stay in order.} Every partition has 3 replicas;\\
+       with \texttt{acks=all} and \texttt{min.insync.replicas=2} a write is confirmed once 2 replicas hold it, so one broker may fail.};
+  \end{tikzpicture}
+\end{frame}
+
+\begin{frame}{Inside Structured Streaming: Micro-batches}
+  \centering
+  \begin{tikzpicture}
+    \node[box, text width=2.3cm, minimum height=1.1cm] (ck) at (1.8,0) {\textbf{Checkpoint}\\in MinIO};
+    \node[box=cStream, text width=2.6cm] (r) at (0,1.75) {\textbf{1} read the next range of Kafka offsets};
+    \node[box=cStream, text width=2.6cm] (w) at (3.6,1.75) {\textbf{2} record the range\\(offset log)};
+    \node[box=cStream, text width=2.6cm] (p) at (3.6,-1.75) {\textbf{3} process and write the sinks};
+    \node[box=cStream, text width=2.6cm] (c) at (0,-1.75) {\textbf{4} mark the batch done\\(commit log)};
+    \draw[arr] (r) -- (w); \draw[arr] (w) -- (p); \draw[arr] (p) -- (c);
+    \draw[arr] (c) -- node[note, left] {next trigger} (r);
+    \draw[dashed, black!40] (w) -- (ck); \draw[dashed, black!40] (c) -- (ck);
+    \node[box=cBad, text width=4.6cm, anchor=west] at (6.0,1.45)
+      {\textbf{Crash between 2 and 4?}\\After restart Spark reruns the recorded range.\\The sinks must tolerate a repeat.};
+    \node[box=cServe, text width=4.6cm, anchor=west] at (6.0,-0.15)
+      {\textbf{Query A, Bronze ledger}\\\texttt{MERGE} on (topic, partition, offset): a repeated batch inserts nothing new};
+    \node[box=cServe, text width=4.6cm, anchor=west] at (6.0,-1.6)
+      {\textbf{Query B, Silver and serving}\\dedup by \texttt{event\_id}, \texttt{MERGE} into Silver, new ClickHouse snapshot};
+  \end{tikzpicture}
+  \slidenote{Two queries, two checkpoints: each is retry safe, but together they are not one transaction.}
+\end{frame}
+
+\begin{frame}{Event Time, Watermark and Deduplication}
+  \centering
+  \begin{tikzpicture}
+    \fill[cBad!12] (0,0.05) rectangle (6.2,1.6);
+    \fill[cServe!12] (6.2,0.05) rectangle (11.4,1.6);
+    \draw[arr] (0,0) -- (12.6,0);
+    \node[note, anchor=north east] at (12.6,-0.1) {event time};
+    \draw[cBad, very thick] (6.2,-0.2) -- (6.2,1.8) node[above, font=\scriptsize, text=cBad] {watermark};
+    \draw[cStream, very thick] (11.4,-0.2) -- (11.4,1.8) node[above, font=\scriptsize, text=cStream] {latest event time seen};
+    \draw[{Stealth}-{Stealth}, black!60] (6.2,-0.45) -- node[note, below] {10 minutes} (11.4,-0.45);
+    \foreach \x/\y in {7.0/0.5, 7.9/0.95, 8.6/0.4, 10.6/0.45, 11.0/0.95}
+      \fill[cServe!80!black] (\x,\y) circle (0.09);
+    \draw[cBad, thick] (9.45,0.3) -- (9.75,0.6) (9.45,0.6) -- (9.75,0.3);
+    \node[note] at (9.6,0.85) {repeated \texttt{event\_id}: dropped};
+    \foreach \x/\y in {2.5/0.8, 4.6/0.5}
+      \fill[cBad] (\x,\y) circle (0.09);
+    \node[note, text width=5.2cm] at (3.1,1.25) {\textbf{too late}: not counted in serving tables\\(still stored in Bronze; needs a replay)};
+    \node[note, text width=4.6cm] at (8.8,1.45) {\textbf{inside the watermark}: counted once};
+    \node[box=cStream, text width=12.8cm] at (6.3,-1.55)
+      {Windows use the time the event happened, not the time it arrived. Spark keeps the IDs seen within the\\
+       watermark to drop duplicates and forgets older state, so memory stays bounded.};
+  \end{tikzpicture}
+\end{frame}
+
+\begin{frame}{Encounter State in the Speed Layer}
+  \centering
+  \begin{tikzpicture}[node distance=1.0cm]
+    \node[box=cStream, text width=2.6cm] (adm) {\textbf{ADMISSION}\\department ICU};
+    \node[box=cStream, text width=2.6cm, right=of adm] (tr) {\textbf{TRANSFER}\\to Cardiology};
+    \node[box=cStream, text width=2.6cm, right=of tr] (dis) {\textbf{DISCHARGE}\\encounter closed};
+    \node[box=cBad, text width=3.1cm, right=0.8cm of dis] (rej) {event after discharge\\$\to$ \texttt{realtime\_rejected}};
+    \draw[arr] (adm) -- (tr); \draw[arr] (tr) -- (dis); \draw[arr, draw=cBad] (dis) -- (rej);
+    \node[chip=cServe, font=\scriptsize, below=0.25cm of adm] {patients now +1 \;$\cdot$\; ICU +1};
+    \node[chip=cServe, font=\scriptsize, below=0.25cm of tr] {ICU $-1$};
+    \node[chip=cServe, font=\scriptsize, below=0.25cm of dis] {patients now $-1$};
+    \node[box=cBad, text width=5.9cm, anchor=north west] at ($(adm.south west)+(0,-1.2)$)
+      {\textbf{Insulin, dose 0}\\$\to$ \texttt{stream\_events\_quarantine}, \texttt{INVALID\_MEDICATION}};
+    \node[box, text width=5.9cm, anchor=north east] at ($(rej.south east)+(0,-1.2)$)
+      {\textbf{Metoprolol, end before start}\\accepted: an order event carries no end time.\\The batch path rejects 710 such orders.};
+  \end{tikzpicture}
+  \slidenote{Same stay as on the Silver slides. Counts come from \texttt{silver.realtime\_encounters},\\
+  the latest lifecycle event per encounter. State starts empty, not seeded from batch data.}
+\end{frame}
+
+\begin{frame}{Inside ClickHouse: Versioned Snapshots}
+  \centering
+  \begin{tikzpicture}
+    \node[box=cStream, text width=2.2cm] (sp) at (0,0) {\textbf{Spark}\\one micro-batch\\version $v$};
+    \node[box=cServe, text width=3.1cm] (t1) at (4.1,1.2) {hospital\_snapshots ($v$)};
+    \node[box=cServe, text width=3.1cm] (t2) at (4.1,0) {department\_snapshots ($v$)};
+    \node[box=cServe, text width=3.1cm] (t3) at (4.1,-1.2) {lab\_snapshots ($v$)};
+    \node[box=cServe, text width=2.5cm] (pub) at (7.9,0) {\textbf{then}\\insert $v$ into\\published\_snapshots};
+    \node[box=cServe, text width=2.6cm] (view) at (11.3,0) {\textbf{Views}\\read only the highest published $v$};
+    \draw[arr] (sp) -- (t1.west); \draw[arr] (sp) -- (t2.west); \draw[arr] (sp) -- (t3.west);
+    \draw[arr] (t1.east) -- (pub); \draw[arr] (t2.east) -- (pub); \draw[arr] (t3.east) -- (pub);
+    \draw[arr] (pub) -- (view);
+    \node[note, below=0.1cm of view] {$\to$ website, Grafana};
+    \node[box, text width=12.8cm] at (5.65,-2.7)
+      {A version is visible only after all its tables are written: a dashboard never shows half a batch.\\
+       Column store (ReplacingMergeTree). Small tables for frequent polling; never the source of truth, rebuilt from the stream.};
+  \end{tikzpicture}
+\end{frame}
+
+\begin{frame}{One Admission, End to End}
+  \centering
+  \begin{tikzpicture}[node distance=0.55cm]
+    \node[box=cStream, text width=1.6cm] (e) {\textbf{Event}\\source};
+    \node[box=cStream, text width=1.6cm, right=of e] (k) {\textbf{Kafka}\\2 of 3 replicas};
+    \node[box, text width=1.6cm, right=of k] (b) {\textbf{Bronze}\\by offset};
+    \node[box, text width=1.6cm, right=of b] (s) {\textbf{Silver}\\dedup, state};
+    \node[box=cServe, text width=1.6cm, right=of s] (c) {\textbf{ClickHouse}\\new version};
+    \node[box=cServe, text width=1.6cm, right=of c] (w) {\textbf{Website}\\refresh 20\,s};
+    \foreach \a/\b in {e/k,k/b,b/s,s/c,c/w} \draw[arr] (\a) -- (\b);
+    \draw[decorate, decoration={brace, amplitude=5pt}, thick, cStream] ($(k.north west)+(0,0.2)$) -- ($(c.north east)+(0,0.2)$)
+      node[midway, above=6pt, font=\scriptsize] {processing: p95 of 20\,s per batch (stress test)};
+    \draw[decorate, decoration={brace, amplitude=5pt, mirror}, thick, cServe] ($(e.south west)+(0,-0.2)$) -- ($(w.south east)+(0,-0.2)$)
+      node[midway, below=6pt, font=\scriptsize] {event to screen on the server: 1 to 2 minutes (commit each minute + page refresh)};
+    \node[box=cBatch, text width=12.2cm] at ($(e)!0.5!(w)+(0,-2.6)$)
+      {\textbf{Batch path later}: the hourly Gold job recomputes daily department metrics from all of Silver.};
+  \end{tikzpicture}
+\end{frame}
+
+% ======================================================================
+\section{Running on Kubernetes}
+
+\begin{frame}{Inside Kubernetes on GKE}
+  \centering
+  \begin{tikzpicture}
+    \foreach \n in {1,...,4} {
+      \node[zone=cStore, minimum width=2.85cm, minimum height=2.1cm, label={[note]above:VM \n\ (2 vCPU, 8\,GB)}] at (\n*3.15-3.15,0.25) {};
+      \node[chip, minimum width=2.3cm, font=\scriptsize] at (\n*3.15-3.15,0.85) {MinIO drive \n};
+      \node[chip=cBatch, minimum width=2.3cm, font=\scriptsize, dashed] at (\n*3.15-3.15,-0.35) {Spark pods (any node)};
+    }
+    \foreach \n in {1,2,3}
+      \node[chip=cStream, minimum width=2.3cm, font=\scriptsize] at (\n*3.15-3.15,0.25) {Kafka broker \n};
+    \node[chip=cServe, minimum width=2.3cm, font=\scriptsize] at (9.45,0.25) {single services};
+    \node[note, text width=12.4cm] at (4.7,-1.15) {Trino, ClickHouse, Iceberg REST catalog, Grafana and the website are single pods placed by the scheduler};
+    \node[box=cStream, text width=3.9cm] at (0.6,-2.4) {\textbf{Operators}\\Strimzi runs Kafka from YAML;\\Spark Operator runs Spark jobs};
+    \node[box, text width=3.9cm] at (4.75,-2.4) {\textbf{StatefulSets + disks}\\MinIO and ClickHouse keep data across pod restarts};
+    \node[box=cBatch, text width=3.9cm] at (8.9,-2.4) {\textbf{CronJobs}\\Gold every hour;\\snapshot expiry every 6\,h};
+  \end{tikzpicture}
+  \slidenote{\texttt{make gke-up} deploys everything; \texttt{make gke-pause} scales to zero VMs and keeps the disks.\\
+  The autoscaler adds a VM (up to 6) when Spark pods find no room.}
 \end{frame}
 
 \begin{frame}{User Interface}
   \centering
   \includegraphics[height=0.6\textheight, trim=0 330 0 0, clip]{website-dashboard.png}
-
-  \raggedright\small
-  Pages: overview, operations dashboard, room map, visit search with journeys, manual admission, platform demo. English and Vietnamese. Grafana has the same figures for operators.
+  \slidenote{Overview, operations dashboard, room map, visit search with journeys, manual admission, platform demo; English and Vietnamese. Grafana shows the same figures for operators.}
 \end{frame}
 
-\section{Deployment}
-
-\begin{frame}{Deployment Environment}
-  \small
-  \begin{tabularx}{\textwidth}{@{}lXX@{}}
-    \toprule
-    & University server & Google Kubernetes Engine (distributed) \\ \midrule
-    Machines & 1 server: 16 vCPU, 15\,GB RAM, 226\,GB disk & 4 VMs (2 vCPU, 8\,GB), autoscaling to 6 \\
-    Runs with & Docker Compose, 11 containers & Kubernetes: Strimzi, Spark Operator \\
-    Storage & MinIO, 1 drive & MinIO on 4 nodes (one erasure set) \\
-    Kafka & 1 broker & 3 brokers on 3 nodes, 3 replicas per partition, writes need 2 \\
-    Spark & Spark in containers & executors spread across nodes \\
-    Scheduled & Gold every hour, maintenance every 6 hours & same, as CronJobs \\
-    \bottomrule
-  \end{tabularx}
-  \vspace{0.5em}
-
-  Development on laptops with the same Compose setup; kind tests the Kubernetes manifests on one machine.
-\end{frame}
-
-\begin{frame}{Generated Data Volumes}
-  \begin{columns}[T]
-    \begin{column}{0.5\textwidth}
-      \small
-      \begin{tabular}{@{}lr@{}}
-        \toprule
-        Calendar days & 6 (19 to 24 Nov) \\
-        Events in Bronze & 89{,}653 \\
-        Visits (registrations) & 19{,}976 \\
-        Admissions & 2{,}681 \\
-        Busiest day (events) & 23{,}667 \\
-        Rejected by Silver checks & 0 \\
-        Malformed messages & 1 \\
-        \bottomrule
-      \end{tabular}
-    \end{column}
-    \begin{column}{0.46\textwidth}
-      \small
-      \begin{itemize}
-        \item Continuous event feed on the server, used as a sustained load test
-        \item Batch grid, Bronze to Gold: 10{,}000 and 30{,}000 patients, 0.36 and 1.07 million rows
-        \item Bronze only: 4.7 million patients, 202.7 million rows (including one repeated batch of 1 million), 4.59\,GB of Iceberg files
-      \end{itemize}
-    \end{column}
-  \end{columns}
-\end{frame}
-
+% ======================================================================
 \section{Experiments and Benchmarks}
 
-\begin{frame}{Streaming Stress Test}
-  \begin{itemize}
-    \item Single host, 100 events/s for 30 minutes; the streaming job was restarted after 15 minutes
-    \item Each of the 180{,}000 Kafka messages recorded exactly once in Bronze: no loss or duplication in the Bronze ledger in this scenario, not a guarantee for the whole pipeline
-    \item Both streaming queries had new batches 33\,s after the restart request
-    \item Largest p95 latency of a batch, Kafka to ClickHouse: 20\,s; peak Spark memory 2.75\,GiB
-  \end{itemize}
-  \vspace{0.5em}
-  \small Three earlier runs failed: Trino out of memory, a catalog lock after restart, a probe timeout under memory pressure. The probes were made lighter and catalog access serialised.
+\begin{frame}{Streaming Stress Test (single host)}
+  \centering
+  \stat{cStream}{180{,}000}{messages at 100 per second for 30 minutes}\hspace{0.15cm}%
+  \stat{cServe}{0 / 0}{lost / duplicated in Bronze, checked by Kafka offset}\hspace{0.15cm}%
+  \stat{cBatch}{33\,s}{until both queries ran again after a restart at minute 15}\hspace{0.15cm}%
+  \stat{cStream}{20\,s}{largest p95 of a batch, Kafka to ClickHouse}\hspace{0.15cm}%
+  \stat{cStore}{2.75\,GiB}{peak Spark memory}
+  \slidenote{Scope: exactly once is shown for the Bronze ledger in this scenario, not for the whole pipeline.\\
+  Three earlier runs failed (Trino memory, catalog lock, probe timeout); each was fixed and rerun.}
 \end{frame}
 
 \begin{frame}{Batch Scaling Grid on GKE}
   \begin{columns}[T]
-    \begin{column}{0.62\textwidth}
+    \begin{column}{0.64\textwidth}
       \includegraphics[width=\textwidth]{fig-batch-phases.pdf}
     \end{column}
-    \begin{column}{0.36\textwidth}
+    \begin{column}{0.34\textwidth}
       \small
-      \begin{itemize}
-        \item 10k and 30k patients (0.36 M and 1.07 M rows), 2 and 4 executors
-        \item 13 to 16 min from generation to Gold
-        \item Silver dominates every run
-        \item 2 $\to$ 4 executors: Silver 21 to 25\,\% faster, Bronze slower, total about 10\,\% faster
-        \item 3$\times$ the data: about 7\,\% longer
-        \item One run per cell
-      \end{itemize}
+      \textbf{Silver dominates} every run.\\[0.6em]
+      \textbf{2 $\to$ 4 executors}: Silver 21 to 25\,\% faster, total about 10\,\% faster. Bronze got slower: the autoscaler had to add a 5th VM while executors waited.\\[0.6em]
+      \textbf{3$\times$ the data}: only 7\,\% longer; fixed costs dominate at this size (one run per cell).
     \end{column}
   \end{columns}
 \end{frame}
 
 \begin{frame}{Large Scale Ingestion into Bronze}
-  \small
-  Generation split into shards of 50{,}000 patients; each Spark task writes its shard to MinIO, then Bronze loads it.
-  \vspace{0.5em}
+  \centering
+  \stat{cBatch}{4.7\,M}{distinct generated patients}\hspace{0.15cm}%
+  \stat{cBatch}{202.7\,M}{Bronze rows (one 1\,M batch repeated)}\hspace{0.15cm}%
+  \stat{cBatch}{21.8 min}{3.7\,M patients generated and loaded}\hspace{0.15cm}%
+  \stat{cStore}{4.59\,GB}{Iceberg data files}
+  \vspace{0.6em}
 
-  \begin{tabular}{@{}lrrrrr@{}}
-    \toprule
-    Batch & Patients & Rows & Generate & Bronze & Total \\ \midrule
-    \texttt{scale-3700k} & 3.7\,M & 131.6\,M & 9.2 min & 11.9 min & 21.8 min \\
-    \texttt{scale-1m} & 1.0\,M & 35.6\,M & \multicolumn{3}{c}{repeat of the first 20 shards} \\
-    \texttt{scale-1m-b} & 1.0\,M & 35.6\,M & 4.2 min & 4.7 min & 9.8 min \\
-    \bottomrule
-  \end{tabular}
-  \vspace{0.5em}
-
-  \begin{itemize}
-    \item 5 executors (1 core, 2\,GiB), 4 VMs; one run each
-    \item Later batches start at a later shard, so patient IDs continue the range
-    \item Bronze after the three loads: 202.7 million rows, 4.59\,GB of Iceberg data files
-    \item Silver and Gold not rebuilt at this size: the complete pipeline is measured up to 30{,}000 patients
-  \end{itemize}
+  \begin{tikzpicture}
+    \foreach \k in {0,...,7}
+      \node[chip=cBatch, minimum width=0.85cm, minimum height=0.45cm] at (\k*0.95,0) {50k};
+    \node[note, anchor=west] at (7.3,0) {\scriptsize $\cdots$ 74 shards of 50k patients, one Spark task each};
+    \node[note] at (6.0,-0.55) {\scriptsize each task generates its shard with its own seed and ID range and uploads 6 Parquet files; then Bronze loads them};
+  \end{tikzpicture}
+  \slidenote{5 executors (1 core, 2\,GiB) on 4 VMs. Silver and Gold were not rebuilt at this size:\\the complete pipeline is measured up to 30{,}000 patients.}
 \end{frame}
 
 \begin{frame}{Node Failure Recovery}
@@ -516,64 +556,152 @@ key: MIMIC-P10023771
       \includegraphics[height=0.64\textheight]{fig-node-failure.pdf}
     \end{column}
     \begin{column}{0.38\textwidth}
-      \footnotesize
-      \begin{itemize}
-        \item GKE, 50 events/s; deleted VM held a broker, a MinIO drive, an executor
-        \item Kafka kept accepting writes (8{,}421 offsets); MinIO kept quorum with 3 of 4 drives; 9 more serving batches
-        \item All ready again after 302\,s; 16{,}797 events exactly once in Bronze
-        \item Not observed: the 112\,s delete call; single replicas (ClickHouse, Trino, catalog)
-      \end{itemize}
+      \small
+      One VM deleted at 50 events/s: it held a Kafka broker, a MinIO drive and an executor.\\[0.6em]
+      \textbf{Kept working}: Kafka writes, MinIO writes (3 of 4 drives), 9 more serving batches.\\[0.6em]
+      \textbf{Recovered in 302\,s}; 16{,}797 events exactly once in Bronze.\\[0.6em]
+      \scriptsize Not observed: the 112\,s delete call. Single pods (Trino, ClickHouse, catalog) not covered.
     \end{column}
   \end{columns}
 \end{frame}
 
-\begin{frame}{Spark Features}
-  \small
-  \begin{tabularx}{\textwidth}{@{}lX@{}}
-    \toprule
-    Feature & Result \\ \midrule
-    MLlib, length of stay & Linear regression $R^2 = 0.7425$; mean per encounter type 0.7424; random forest 0.722. The model learns the generator's rule, not clinical prediction \\
-    Pivot and unpivot & Department $\times$ local hour; unpivoted total equals admissions read \\
-    pandas UDAF & Exact p90 length of stay; at most 0.2\,\% from the approximate percentile \\
-    Bucketed join & 16 buckets on encounter: both shuffles removed, same result; no speedup at this size \\
-    \bottomrule
-  \end{tabularx}
+\begin{frame}{Small Files and Compaction}
+  \centering
+  \begin{tikzpicture}
+    \foreach \i in {0,...,17} \foreach \j in {0,...,7}
+      \fill[cStream!60] (\i*0.2,\j*0.2) rectangle (\i*0.2+0.15,\j*0.2+0.15);
+    \node[font=\scriptsize] at (1.75,-0.35) {1{,}821 small files written by the stream};
+    \draw[arr] (4.0,0.75) -- node[note, above] {rewrite} (5.6,0.75);
+    \fill[cStream!80] (6.0,0) rectangle (7.6,1.55);
+    \node[font=\scriptsize] at (6.8,-0.35) {1 file};
+    \node[box=cServe, text width=4.6cm, anchor=west] at (8.4,1.0) {\textbf{All 452{,}410 rows and their checksum unchanged}};
+    \node[box=cServe, text width=4.6cm, anchor=west] at (8.4,0.0) {\textbf{Scan time} 10.98\,s $\to$ 0.48\,s\\(single run; cache effects possible)};
+  \end{tikzpicture}
+  \slidenote{Every micro-batch writes new files, and many small files slow reads.\\
+  The raw stream table was compacted with the stream stopped; a CronJob expires old snapshots.}
 \end{frame}
+
+\begin{frame}{Spark Beyond the Pipeline}
+  \centering
+  \begin{tikzpicture}
+    \node[box=cBatch, text width=5.9cm, minimum height=1.5cm] at (0,0)
+      {\textbf{MLlib: length of stay}\\linear regression $R^2 = 0.7425$\\baseline ``mean per encounter type'' 0.7424\\$\to$ learns the generator's rule, not clinical prediction};
+    \node[box=cBatch, text width=5.9cm, minimum height=1.5cm] at (6.5,0)
+      {\textbf{Bucketed join}\\16 buckets on encounter ID\\both shuffles removed, same 38{,}462 pairs\\no speedup at this size};
+    \node[box=cBatch, text width=5.9cm, minimum height=1.2cm] at (0,-1.75)
+      {\textbf{pandas UDAF}\\exact p90 length of stay, within 0.2\,\% of Spark's approximation};
+    \node[box=cBatch, text width=5.9cm, minimum height=1.2cm] at (6.5,-1.75)
+      {\textbf{Pivot and unpivot}\\department $\times$ hour; totals match the admissions read};
+  \end{tikzpicture}
+\end{frame}
+
+% ======================================================================
+\section{Conclusion}
 
 \begin{frame}{System Limitations}
   \begin{itemize}
-    \item ClickHouse, Trino and the Iceberg catalog run as single replicas
-    \item Complete pipeline measured up to 30{,}000 patients; the load of 4.7 million patients covers Bronze only, in a single run
-    \item Streaming tested up to 100 events/s; one run per configuration
-    \item Exactly once verified for the Bronze ledger in the tested scenarios, not for the whole pipeline
-    \item The number of Spark executors is configured manually, not from Kafka lag
-    \item Batch and speed layers are served side by side, without reconciliation
-    \item Real data has only 100 patients; occupancy and bed utilisation on MIMIC only demonstrate the pipeline (dates shifted per patient, assumed bed capacities)
-    \item The feed is a replay, not a live hospital link
+    \item Trino, ClickHouse and the Iceberg catalog run as \textbf{single pods}
+    \item Complete pipeline measured up to \textbf{30{,}000 patients}; 4.7\,M covers Bronze only
+    \item Streaming tested up to \textbf{100 events/s}; one run per configuration
+    \item Exactly once shown for the \textbf{Bronze ledger}, not end to end
+    \item Executors scaled \textbf{manually}, not from Kafka lag
+    \item Batch and speed layers are \textbf{not reconciled}; ICU counts differ after transfers
+    \item MIMIC: 100 patients, dates shifted per patient; the feed is a replay
   \end{itemize}
 \end{frame}
 
 \begin{frame}{Conclusion}
-  \begin{itemize}
-    \item One Iceberg lakehouse on MinIO with two paths: batch from Bronze to Gold for history, streaming from Kafka to ClickHouse for the current state
-    \item Real MIMIC-IV data: 1{,}144 inconsistent records quarantined with reasons; the replayed feed ended with all 275 encounters in Silver and a census of zero
-    \item GKE: 202.7 million rows ingested into Bronze; recovery from the loss of one node under load in 302\,s, with no Bronze record lost or duplicated
-    \item Next: measure Silver and Gold at millions of patients, replicate the serving and catalog services, scale Spark from Kafka lag
-  \end{itemize}
+  \centering
+  \begin{tikzpicture}
+    \node[box=cBatch, text width=3.9cm, minimum height=2.3cm] at (0,0)
+      {\textbf{Batch path}\\[3pt]Bronze $\to$ Silver $\to$ Gold\\1{,}144 bad MIMIC rows quarantined with reasons\\202.7\,M rows in Bronze};
+    \node[box=cStream, text width=3.9cm, minimum height=2.3cm] at (4.6,0)
+      {\textbf{Streaming path}\\[3pt]Kafka $\to$ Spark $\to$ ClickHouse\\p95 20\,s per batch\\no loss or duplicate in Bronze after a restart};
+    \node[box=cServe, text width=3.9cm, minimum height=2.3cm] at (9.2,0)
+      {\textbf{On Kubernetes}\\[3pt]4 VMs on GKE\\recovered from losing one VM under load in 302\,s};
+    \node[box, text width=12.6cm] at (4.6,-2.0)
+      {\textbf{Next}: Silver and Gold at millions of patients, replicated serving and catalog, scaling Spark from Kafka lag};
+  \end{tikzpicture}
 \end{frame}
 
-\section{Demo}
+\begin{frame}{Team Contributions}
+  \centering
+  \begin{tikzpicture}
+    \node[box=cBatch, text width=5.9cm, minimum height=1.55cm] at (0,0)
+      {\textbf{Tran Quang Hung} (20235502)\\generator and simulator, realtime state, MIMIC import and replay, GKE, experiments, website, Spark ML};
+    \node[box=cStream, text width=5.9cm, minimum height=1.55cm] at (6.5,0)
+      {\textbf{Vu Thuong Tin} (20230081)\\Bronze tables and contracts, Silver clinical rules, local Kafka, clinical aggregations on event time};
+    \node[box=cServe, text width=5.9cm, minimum height=1.55cm] at (0,-1.85)
+      {\textbf{Chu Anh Duc} (20230081)\\Bronze ingestion and retries, data quality metrics, Kafka reader and validation, ClickHouse sink};
+    \node[box, text width=5.9cm, minimum height=1.55cm] at (6.5,-1.85)
+      {\textbf{Dinh Quoc Bao} (20235478)\\Trino setup and checks, Gold metrics, Kafka to Bronze writer, Grafana, observability on Kubernetes};
+  \end{tikzpicture}
+\end{frame}
 
 \begin{frame}{Demo}
   \begin{enumerate}
-    \item Kubernetes: services spread over the nodes (\texttt{kubectl get pods -o wide})
-    \item Demo page, patient flow: admit, transfer to ICU, discharge; journey read back from Silver
-    \item Batch import: an example batch into Bronze, SQL versions of the Silver checks
-    \item Stored data: rows, files and size of each Iceberg and ClickHouse table
+    \item Kubernetes: pods spread over the nodes (\texttt{kubectl get pods -o wide})
+    \item Patient flow: admit, transfer to ICU, discharge; journey read back from Silver
+    \item Batch import: one batch into Bronze, Silver checks as SQL
+    \item Stored data: rows, files and size of each table
     \item Live stream: start, watch the census, flush
-    \item SQL console (read queries only) on Trino and ClickHouse; Prometheus metrics; Grafana
+    \item SQL console (read only) on Trino and ClickHouse; Prometheus metrics; Grafana
   \end{enumerate}
 \end{frame}
 
 \hustthankyou
+
+% ======================================================================
+\begin{frame}{Backup: Bronze Tables}
+  \scriptsize
+  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}Xl@{}}
+    \toprule
+    Table & Source fields (nullable, stored as received) & Partition \\ \midrule
+    \texttt{patients\_raw} & patient\_id, gender, birth\_year, city, full\_name, national\_id, created\_at & none \\
+    \texttt{encounters\_raw} & encounter\_id, patient\_id, encounter\_type, department, admission\_time, discharge\_time, status & day of admission\_time \\
+    \texttt{lab\_results\_raw} & lab\_result\_id, patient\_id, encounter\_id, test\_code, test\_name, result\_value, unit, reference\_low, reference\_high, is\_abnormal, measured\_at & day of measured\_at \\
+    \texttt{medications\_raw} & medication\_id, patient\_id, encounter\_id, drug\_name, dose, dose\_unit, route, start\_time, end\_time & day of start\_time \\
+    \texttt{vitals\_raw} & measurement\_id, patient\_id, encounter\_id, heart\_rate, spo2, systolic\_bp, diastolic\_bp, temperature, measured\_at & day of measured\_at \\
+    \texttt{bed\_events\_raw} & event\_id, patient\_id, encounter\_id, department, bed\_id, event\_type, event\_time & day of event\_time \\
+    \texttt{stream\_events\_raw} & \_kafka\_topic, \_kafka\_partition, \_kafka\_offset, \_kafka\_timestamp, raw\_payload, event\_time & none \\
+    \bottomrule
+  \end{tabularx}
+  \slidenote{Every batch table also has \texttt{\_source}, \texttt{\_ingested\_at}, \texttt{\_batch\_id}, \texttt{\_event\_id}, \texttt{\_schema\_version}. Iceberg v2, Parquet, about 128\,MB per file.}
+\end{frame}
+
+\begin{frame}{Backup: Silver and Gold Tables}
+  \scriptsize
+  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    Silver table & Change from Bronze (partition by month) \\ \midrule
+    \texttt{patients}, \texttt{encounters} & upper case gender; lower case type and status; canonical department; + length\_of\_stay\_hours \\
+    \texttt{lab\_results} & test name and unit from the lab dictionary; is\_abnormal recomputed \\
+    \texttt{medications}, \texttt{vitals}, \texttt{bed\_events} & trimmed text, lower case route and event type, canonical department \\
+    \texttt{quarantine} & entity, record\_key, reason\_codes, raw\_record (Bronze row as JSON) \\ \midrule
+    Gold table & Fields \\ \midrule
+    \texttt{hospital\_hourly\_metrics} & hour, current\_patients, admissions, discharges, transfers, active\_icu\_patients, abnormal\_lab\_results \\
+    \texttt{department\_daily\_metrics} & date, department, admissions, discharges, unique\_patients, avg\_length\_of\_stay\_hours, bed\_utilization \\
+    \texttt{lab\_daily\_metrics} & date, test\_name, total\_tests, abnormal\_tests, abnormal\_rate \\
+    \texttt{icu\_occupancy} & timestamp, occupied\_beds, total\_beds, available\_beds, occupancy\_rate \\
+    \bottomrule
+  \end{tabularx}
+\end{frame}
+
+\begin{frame}{Backup: Silver Validation Rules}
+  \scriptsize
+  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    Entity & Reason codes \\ \midrule
+    Patients & \texttt{INVALID\_GENDER}; \texttt{IMPLAUSIBLE\_BIRTH\_YEAR} \\
+    Encounters & \texttt{UNKNOWN\_PATIENT}; \texttt{UNKNOWN\_DEPARTMENT}; \texttt{INVALID\_ENCOUNTER\_TYPE}; \texttt{INVALID\_STATUS}; \texttt{DISCHARGE\_BEFORE\_ADMISSION}; \texttt{STATUS\_DISCHARGE\_MISMATCH} \\
+    All clinical & \texttt{UNKNOWN\_ENCOUNTER}; \texttt{ENCOUNTER\_PATIENT\_MISMATCH} \\
+    Lab results & \texttt{UNKNOWN\_LAB\_TEST}; \texttt{LAB\_TEST\_NAME\_MISMATCH}; \texttt{UNSUPPORTED\_LAB\_UNIT}; \texttt{INVALID\_LAB\_VALUE}; \texttt{INVALID\_REFERENCE\_RANGE} \\
+    Medications & \texttt{INVALID\_DOSE} ($\le 0$); \texttt{END\_BEFORE\_START} \\
+    Vital signs & \texttt{INVALID\_HEART\_RATE}; \texttt{INVALID\_SPO2} (0 to 100); \texttt{INVALID\_BLOOD\_PRESSURE}; \texttt{INVALID\_TEMPERATURE} (25 to 45\,\textdegree C) \\
+    Bed events & \texttt{UNKNOWN\_DEPARTMENT}; \texttt{INVALID\_BED\_EVENT\_TYPE} \\
+    Every entity & \texttt{MISSING\_<FIELD>}; \texttt{DUPLICATE\_KEY} \\
+    \bottomrule
+  \end{tabularx}
+\end{frame}
+
 \end{document}
