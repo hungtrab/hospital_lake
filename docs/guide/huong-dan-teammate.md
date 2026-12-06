@@ -1,4 +1,4 @@
-# Hướng dẫn cho thành viên nhóm: HospitalLake hoạt động thế nào, dùng website ra sao, đánh giá report + slide
+# Hướng dẫn cho thành viên nhóm: HospitalLake hoạt động thế nào, dùng website ra sao, đánh giá report, slide và website
 
 Tài liệu này dành cho thành viên nhóm 22 cần hiểu hệ thống để thuyết trình, trả lời vấn đáp và
 góp ý cho report/slide. Không cần đọc code. Mọi dữ liệu bệnh nhân trong hệ thống đều là **dữ liệu
@@ -224,7 +224,7 @@ Những gì **không** được nói quá: ClickHouse, Iceberg REST catalog và 
 
 ## 5. Phiếu đánh giá report và slide
 
-Chỉ đánh giá **nội dung và trình bày** của report và slide, **không đánh giá code**. Mỗi tiêu chí
+Đánh giá report, slide và website (cách dùng, nội dung, trình bày); **không đánh giá code**. Mỗi tiêu chí
 chấm 1–5 và ghi chú cụ thể (số trang/slide + câu cần sửa). Gửi lại cho Hùng hoặc comment trực tiếp
 vào PR.
 
@@ -263,7 +263,26 @@ hoặc gây hiểu nhầm · **1** phải viết lại.
 | S9 | Câu hỏi vấn đáp | Ghi 3 câu hỏi bạn đoán giảng viên sẽ hỏi; report/slide đã có câu trả lời chưa? | | |
 | S10 | Hình thức | Theme HUST, số trang, trang tiêu đề, trang cảm ơn, phông chữ, tràn lề | | |
 
-### 5.3 Tổng kết của người đánh giá
+### 5.3 Website (dùng thử như người xem demo, không đọc code)
+
+Làm lần lượt các bước ở mục 3, ở **cả hai ngôn ngữ**, trên máy tính và điện thoại.
+
+| # | Tiêu chí | Câu hỏi để tự kiểm tra | Điểm | Ghi chú (trang, nút, ảnh chụp lỗi) |
+|---|---|---|---|---|
+| W1 | Hiểu ngay | Mở trang Tổng quan lần đầu: trong 10 giây có biết đây là gì, dữ liệu là mô phỏng? | | |
+| W2 | Điều hướng | Tìm được Dashboard, Bản đồ, Nhập tay, Báo cáo mà không cần hỏi? Nút quay về rõ ràng? | | |
+| W3 | Song ngữ | Chuyển English ↔ Tiếng Việt: còn chữ nào chưa dịch, dịch sai, hoặc lẫn hai thứ tiếng? | | |
+| W4 | Tra cứu lượt khám | Tìm theo mã, lọc trạng thái/khoa, mở hành trình: kết quả đúng, không hiện "null"/"undefined"? | | |
+| W5 | Dashboard | Biểu đồ theo giờ, thời gian chờ, tuổi, nhóm bệnh đọc được không? Bấm cột có hiện chi tiết? Theo dõi một lượt khám có tự cập nhật? | | |
+| W6 | Bản đồ phòng | Tìm bệnh nhân, đổi khu/tầng, bấm phòng: thông tin giường, bác sĩ hiện đúng? | | |
+| W7 | Nhập tay | Nhập viện → chuyển khoa → xuất viện một mã `DEMO-…`: thông báo lỗi/thành công dễ hiểu? Sau khoảng 1 phút có thấy trên bản đồ và hành trình? | | |
+| W8 | Số liệu khớp nhau | Số "Đang nằm viện"/"Đang ở ICU" ở Tổng quan và Dashboard có khớp nhau? "Đường đi dữ liệu" có cho thấy pipeline đang chạy? | | |
+| W9 | Tốc độ và lỗi | Trang tải chậm, treo, hay báo lỗi kết nối ở đâu? Thông báo lỗi có nói cần làm gì? | | |
+| W10 | Điện thoại | Mở trên điện thoại: bảng, biểu đồ, bản đồ có tràn màn hình hoặc nút quá nhỏ? | | |
+| W11 | Giao diện | Màu, cỡ chữ, khoảng cách nhất quán? Có chỗ rối mắt hoặc kiểu "quảng cáo"? | | |
+| W12 | Dùng cho demo | Theo kịch bản 3.7, demo trọn vẹn trong 5 phút được không? Bước nào dễ hỏng khi trình bày? | | |
+
+### 5.4 Tổng kết của người đánh giá
 
 - Ba điểm mạnh nhất:
 - Ba chỗ cần sửa nhất (ưu tiên giảm dần):
