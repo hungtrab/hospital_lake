@@ -130,6 +130,7 @@ Legend — **Layer**: Lambda layer the code belongs to (Batch / Speed / Serving 
 | `video/` | Optional standalone Remotion/GSAP introduction, Vietnamese beginner narration (`content.json`), VieNeu-TTS/Whisper preparation, frame-synchronized visuals and FFmpeg publishing/verification. Fonts/source are versioned; audio, timeline, node_modules and video outputs are generated. See `video/README.md`; pipeline outputs live in ignored `results/video/`. | 4 |
 | `demo-script.md` | Implemented for Checkpoint 1: demo steps, exact commands and measured expected output; extended to the final demo (`plan.md` §28) | 4, 9 |
 | `benchmark.md` | Raw measurements + interpretation | 8 |
+| `report/`, `slides/final/` | Final LaTeX report and HUST Beamer slides (English); TikZ/PGFPlots figures in `report/figures/` (plot data from `artifacts/gke/` and `live-deployment.md`) | 9 |
 
 Docs describe **what exists**, never planned-but-unbuilt features (`AGENTS.md` §38).
 
@@ -262,7 +263,6 @@ is ignored under `results/data-quality/_manager`. Tests:
 | `iceberg_metadata_cleanup.py` | Unreferenced Iceberg metadata removal over the S3 API (`make iceberg-metadata-cleanup`) | 9 |
 | `k8s_tools.py`, `k8s.py` | Pinned tools, isolated kind deployment, batch/stream/smoke entry points | 6 |
 | `gke.py`, `gke_node_failure.py`, `gke_batch_benchmark.py` | GKE target (cluster, registry push, distributed manifests, website), machine-loss experiment, batch patients × executors grid | 9 |
-| `docs/report/`, `docs/slides/final/` | Final LaTeX report and HUST Beamer slides (English); TikZ/PGFPlots figures in `docs/report/figures/` drawn from `artifacts/` CSV exports | 9 |
 | `benchmark.sh` | Planned batch + streaming benchmark orchestration | 8 |
 
 Scale/failure-injection scripts (Week 7) also go here.

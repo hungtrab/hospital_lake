@@ -9,8 +9,10 @@
 \nextgroupplot[height=4.6cm, ymin=0, ymax=4.6, ytick={0,1,2,3,4}, ylabel={Ready pods},
   title={(a) Replicated components while the VM is gone},
   legend style={at={(0.5,-0.22)}, anchor=north, font=\footnotesize, legend columns=3, draw=none}]
-\fill[gray!12] (axis cs:0,0) rectangle (axis cs:212.9,4.6);
-\node[font=\scriptsize, gray!70!black, anchor=north west] at (axis cs:2,4.55) {VM deleted (0--213 s)};
+\fill[pattern=north east lines, pattern color=gray!40] (axis cs:0,0) rectangle (axis cs:112.1,4.6);
+\node[font=\scriptsize, gray!70!black, align=center, fill=white, inner sep=1pt] at (axis cs:56,2.3) {no samples\\during the\\delete call};
+\fill[gray!12] (axis cs:112.1,0) rectangle (axis cs:212.9,4.6);
+\node[font=\scriptsize, gray!70!black, anchor=north west] at (axis cs:114,4.55) {node absent};
 \addplot+[const plot, mark=none, very thick, cbBlue] table[x=t, y=minio, col sep=comma]{node-failure.csv};
 \addplot+[const plot, mark=none, very thick, cbOrange, dashed] table[x=t, y=brokers, col sep=comma]{node-failure.csv};
 \addplot+[const plot, mark=none, very thick, cbGreen, dotted] table[x=t, y=executors, col sep=comma]{node-failure.csv};

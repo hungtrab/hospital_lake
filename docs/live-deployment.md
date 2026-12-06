@@ -30,6 +30,13 @@ The VPS disk reached 98 % (5.1 GB free) and `stream`, `clickhouse` and
 | MinIO `*/metadata/` of the 4 streaming tables | ≈ 59 GB | one `metadata.json` per commit (every minute), each embedding the whole snapshot history; ≈ 6,000 files per table | `iceberg_maintenance.py` expired snapshots (6,000 → 5) and enabled `write.metadata.delete-after-commit`; `scripts/iceberg_metadata_cleanup.py --delete` removed 24,008 unreferenced metadata files |
 | ClickHouse `system.trace_log`, `system.text_log` | 13.2 GB + 3.5 GB | diagnostic logs kept forever | truncated; `infra/docker/clickhouse/system-logs.xml` disables `trace_log` and sets 3–7 day TTLs |
 
+Measured with `du` inside the MinIO container and `system.parts` in ClickHouse:
+before the cleanup the four streaming tables' `metadata/` directories held
+13.4–15.2 GB each (59.2 GB of candidates), their `data/` directories 18.5 MB to
+219 MB; later on 6 December the whole warehouse used 0.67 GB (Silver 329 MB,
+Bronze 315 MB, Gold 2 MB). ClickHouse `trace_log` was 13.2 GB and `text_log`
+3.5 GB.
+
 Afterwards 81 GB were free and every table returned the same row and snapshot
 counts as before. MinIO only released the space after a container restart.
 

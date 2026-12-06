@@ -24,7 +24,7 @@
 \husttitlepage
 
 \begin{frame}{Contents}
-  \tableofcontents[hideallsubsections]
+  \begin{columns}[T]\begin{column}{0.45\textwidth}\tableofcontents[sections={1-4},hideallsubsections]\end{column}\begin{column}{0.45\textwidth}\tableofcontents[sections={5-7},hideallsubsections]\end{column}\end{columns}
 \end{frame}
 
 \resetPageCount
@@ -42,7 +42,7 @@
         \item \textbf{stream}: events $\to$ Kafka $\to$ Structured Streaming $\to$ Iceberg and ClickHouse
       \end{itemize}
     \item Both feed Grafana and a website; the system is explained as a Lambda architecture
-    \item Runs on Docker Compose, kind, a 4-node GKE cluster, and a VPS that has served a live simulation since 19 November
+    \item Runs on Docker Compose, kind, a 4-node GKE cluster, and a VPS that has run a live simulation since 19 November (11-day stop after its disk filled)
   \end{itemize}
   \vspace{0.6em}
   \textbf{Not in scope:} real patients, diagnosis, clinical advice. Every record is synthetic.
@@ -87,10 +87,10 @@
   \begin{description}[Bronze]
     \item[Bronze] Raw rows plus \code{\_source}, \code{\_ingested\_at}, \code{\_batch\_id}. A committed batch ID is compared as a multiset and skipped, so reruns cannot duplicate data.
     \item[Silver] Types, timestamps and department names normalised; duplicates removed; every rejected row goes to \code{silver.quarantine} with a reason.
-    \item[Gold] Hourly hospital metrics, daily department metrics, lab metrics, ICU occupancy. Recomputed from Silver; checksums compared on rerun.
+    \item[Gold] Hourly hospital metrics, daily department metrics, lab metrics, ICU occupancy. Recomputed from Silver with a full overwrite; a rerun gave the same result.
   \end{description}
   \vspace{0.5em}
-  \textbf{Check:} 36 deliberately broken scenarios $\to$ 39 source rows, 11 Silver rows, 27 quarantined, 1 merged duplicate, every time.
+  \textbf{Recorded check:} 36 deliberately broken scenarios $\to$ 39 source rows, 11 Silver rows, 27 quarantined, 1 merged duplicate.
 \end{frame}
 
 \section{Speed layer}
@@ -101,7 +101,7 @@
       \textbf{Bronze ledger}
       \begin{itemize}
         \item MERGE keyed on (topic, partition, offset)
-        \item A replayed micro-batch overwrites the same rows
+        \item A replayed micro-batch inserts only missing positions
         \item Malformed messages $\to$ quarantine table
       \end{itemize}
     \end{column}
@@ -118,7 +118,7 @@
   \textbf{Result:} 100 events/s for 30 min with a restart at 15 min $\to$ all 180{,}000 offsets exactly once in Bronze.
   \vspace{0.3em}
 
-  \small Four earlier runs failed (Trino out of memory, SQLite catalog lock, probes under memory pressure). They stay recorded as failures; the fixes are in the code.
+  \small Three earlier runs failed (Trino out of memory, SQLite catalog lock, probes under memory pressure). They stay recorded; the fixes are in the code.
 \end{frame}
 
 \section{Deployment}
@@ -132,17 +132,17 @@
     Kafka & 1 broker, RF 1 & 3 brokers on 3 nodes, RF 3, min ISR 2 \\
     Spark state & shared node-local volume & checkpoints and landing zone on MinIO (S3A) \\
     Website & Cloudflare Worker (VPS) & nginx gateway + Google HTTPS load balancer \\
-    Scheduled jobs & loop container & CronJobs: hourly Gold, 6-hourly snapshot expiry \\
+    Scheduled jobs & (VPS: loop container) & CronJobs: hourly Gold, 6-hourly snapshot expiry \\
     \bottomrule
   \end{tabularx}
   \vspace{0.6em}
 
-  The shared volume worked on kind and failed on GKE: executors on other machines could not mount it.
+  On one host every Spark pod can share a ReadWriteOnce volume; across machines it cannot, so Spark state moved to MinIO.
 \end{frame}
 
 \begin{frame}{Serving: the website reads the pipeline}
   \centering
-  \includegraphics[height=0.62\textheight]{website-dashboard.png}
+  \includegraphics[height=0.66\textheight, trim=0 330 0 0, clip]{website-dashboard.png}
 
   \small Hourly arrivals, waits and conditions come from Trino over Silver; current census from ClickHouse. English and Vietnamese.
 \end{frame}
@@ -161,7 +161,7 @@
         \item Kafka still accepted writes (8{,}421 offsets)
         \item MinIO kept write quorum with 3 of 4 drives
         \item 9 more serving batches committed
-        \item Everything ready again after 302\,s
+        \item All drives, brokers, executors ready after 302\,s
         \item 16{,}797 events once in Bronze
       \end{itemize}
       \vspace{0.3em}
@@ -188,19 +188,16 @@
 \end{frame}
 
 \begin{frame}{A full disk, and what caused it}
-  \begin{columns}[T]
-    \begin{column}{0.6\textwidth}
-      \includegraphics[width=\textwidth]{fig-vps-disk.pdf}
-    \end{column}
-    \begin{column}{0.38\textwidth}
-      \small
-      \begin{itemize}
-        \item One commit per minute $\to$ one \code{metadata.json} per minute, each with the full snapshot history
-        \item Fix: snapshot expiry, orphan metadata removal with before/after row checks, bounded ClickHouse logs
-        \item 5\,GB $\to$ 81\,GB free; 4 events Kafka had deleted replayed from the outbox
-      \end{itemize}
-    \end{column}
-  \end{columns}
+  \centering
+  \includegraphics[width=0.64\textwidth]{fig-vps-disk.pdf}
+  \vspace{0.4em}
+
+  \raggedright\small
+  \begin{itemize}
+    \item One stream commit per minute writes one \code{metadata.json}, each holding the full snapshot history
+    \item Fix: snapshot expiry, orphan metadata removal with before/after row checks, bounded ClickHouse logs
+    \item 76\,GB reclaimed; the warehouse itself needs 0.67\,GB; 4 events Kafka had already deleted were replayed from the outbox
+  \end{itemize}
 \end{frame}
 
 \begin{frame}{Spark beyond the core pipeline}

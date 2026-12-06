@@ -1,5 +1,4 @@
 t,minio,brokers,executors,nodes,kafka_delta,batch
-0,4,3,2,4,0,
 112.1,3,2,1,3,6116,18
 133.5,3,2,1,3,1069,20
 155.7,3,2,1,3,1620,21
