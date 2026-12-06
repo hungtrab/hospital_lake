@@ -48,16 +48,23 @@ function flowButtons() {
   $('step-discharge').disabled = !stay || !stay.bed_id;
   $('flow-state').textContent = stay ? [stay.full_name, stay.patient_id, departmentName(stay.department), stay.bed_id || t('manual.discharged')].filter(Boolean).join(' · ') : '';
 }
+let journeyBusy = false;
 async function refreshJourney() {
-  if (!stay) return;
-  try { renderTimeline($('flow-events'), await api('timeline?' + new URLSearchParams({encounter_id: stay.encounter_id}))); }
-  catch (err) { say(err.message); }
+  // One request at a time: a slow lakehouse must not pile up queries.
+  if (!stay || journeyBusy) return;
+  journeyBusy = true;
+  try {
+    const rows = await api('timeline?' + new URLSearchParams({encounter_id: stay.encounter_id}));
+    renderTimeline($('flow-events'), rows);
+    if (!stay.bed_id && rows.some(r => r.event_type === 'DISCHARGE')) clearInterval(flowTimer);  // journey complete
+  } catch (err) { say(err.message); }
+  finally { journeyBusy = false; }
 }
 async function step(body) {
   try {
     stay = await post('manual', {request_id: crypto.randomUUID(), ...body});
     flowButtons(); say(t('demo.sent'));
-    clearInterval(flowTimer); flowTimer = setInterval(refreshJourney, 10000); refreshJourney();
+    clearInterval(flowTimer); flowTimer = setInterval(refreshJourney, 15000); refreshJourney();
   } catch (err) { say(err.message); }
 }
 $('step-admit').onclick = () => {
