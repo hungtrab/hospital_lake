@@ -4,8 +4,8 @@ Tài liệu này dành cho thành viên nhóm 22 cần hiểu hệ thống để
 góp ý cho report/slide. Không cần đọc code. Mọi dữ liệu bệnh nhân trong hệ thống đều là **dữ liệu
 mô phỏng**.
 
-- Report: [`docs/report/report.pdf`](../report/report.pdf) (7 trang, tiếng Anh)
-- Slide: [`docs/slides/final/slides.pdf`](../slides/final/slides.pdf) (17 slide, theme HUST)
+- Report: [`docs/report/report.pdf`](../report/report.pdf) (6 trang, tiếng Anh)
+- Slide: [`docs/slides/final/slides.pdf`](../slides/final/slides.pdf) (16 slide, theme HUST)
 - Link website và tài khoản đăng nhập: hỏi Hùng (không ghi trong repo vì là thông tin đăng nhập).
 
 ---
@@ -67,7 +67,7 @@ flowchart LR
 ```
 
 Nếu trình xem Markdown không vẽ được Mermaid, xem hình tương đương trong report (Figure 1) hoặc
-slide "Two paths into one catalog".
+slide "The whole process".
 
 ### 2.1 Đi theo một sự kiện cụ thể
 
@@ -98,7 +98,7 @@ Ví dụ: bệnh nhân `P-VISIT-0412` được **nhập viện vào khoa Tim m�
 | Docker Compose (máy cá nhân) | Phát triển | `make up`, `make batch`, `make query` |
 | kind (Kubernetes 1 máy) | Kiểm tra manifest K8s | Không thể hiện được mất máy |
 | **GKE** (4 VM, tự tăng tới 6) | Demo phân tán | MinIO 4 ổ trên 4 node, Kafka 3 broker; Kafka, MinIO và stream chịu được mất 1 VM (đo 1 lần); ClickHouse, Trino, catalog vẫn 1 bản sao |
-| VPS trường | Mô phỏng chạy từ 19/11 | Dừng 11 ngày do đầy ổ, đã sửa ngày 6/12 |
+| VPS trường | Chạy mô phỏng Bạch Mai trực tiếp | 1 máy 16 vCPU / 15 GB, 11 container |
 
 ## 3. Cách dùng website
 
@@ -114,7 +114,7 @@ Khi mở link, trình duyệt hiện hộp đăng nhập: nhập tài khoản nh
 1. **Thanh điều hướng:** Tổng quan, Dashboard, Bản đồ, Người bệnh, Nhập tay, Báo cáo.
 2. **Nút ngôn ngữ** (English / Tiếng Việt).
 3. **Bật / Tạm dừng mô phỏng.** Khi bật, bộ mô phỏng gửi sự kiện vào Kafka theo nhịp bệnh viện
-   thật. Trên VPS mô phỏng hiện **đang tạm dừng**; chỉ bật khi demo.
+   thật. Chỉ bật khi demo.
 4. **Bốn con số chính:** đang nằm viện, nhập viện hôm nay, xuất viện hôm nay, đang ở ICU. Cập nhật
    mỗi 20 giây.
 
@@ -212,12 +212,12 @@ Dùng để tạo một bệnh nhân demo và nhìn nó đi qua cả pipeline.
 
 | Câu hỏi | Trả lời ngắn | Nguồn |
 |---|---|---|
-| Có mất hay nhân đôi sự kiện không? | 100 sự kiện/s trong 30 phút, khởi động lại stream ở phút 15: cả 180.000 offset có đúng một lần trong Bronze. | report §6.1, `docs/benchmark.md` |
-| Mất một máy thì sao? | Xoá hẳn 1 VM GKE (có 1 broker, 1 ổ MinIO, 1 executor): Kafka vẫn nhận ghi (8.421 offset), MinIO đủ quorum 3/4, stream commit thêm 9 lô; 302 s sau mọi ổ MinIO, broker Kafka và executor Spark sẵn sàng lại. Lưu ý: script tự chấm FAIL 1/6 kiểm tra (truy vấn đếm cả sự kiện sau thí nghiệm); chạy lại truy vấn đúng cửa sổ offset thì đủ 16.797 sự kiện, mỗi cái một lần. Report giữ cả hai kết quả. | report §6.2, `artifacts/gke/node-failure.json` |
-| Tăng executor có nhanh hơn không? | 2 → 4 executor: lớp Silver nhanh hơn 21–25 %, tổng khoảng 10 %. Dữ liệu gấp 3 chỉ chậm hơn khoảng 7 % → chi phí cố định chiếm phần lớn ở cỡ này. | report §6.3 |
-| Sao ổ VPS bị đầy? | Mỗi commit Iceberg (1 phút/lần) ghi 1 `metadata.json` chứa toàn bộ lịch sử snapshot → 59 GB metadata, cộng 16,7 GB log ClickHouse. Đã thu hồi 76 GB; warehouse thật chỉ 0,67 GB. | report §6.4, `docs/live-deployment.md` |
-| Có "exactly-once" không? | **Không khẳng định** exactly-once nói chung. Chỉ nói: trong các lần đo, mỗi sự kiện xuất hiện đúng một lần, nhờ khoá MERGE theo offset Kafka và khử trùng lặp theo `event_id`. | report §4, §6.1 |
-| Có ML không? | Có một mô hình hồi quy dự đoán thời gian nằm viện (R² 0,7425), dùng để minh hoạ Spark MLlib; không dùng cho chẩn đoán. | report §6.5, `docs/ml.md` |
+| Hệ thống chạy trên mấy máy, xử lý bao nhiêu dữ liệu? | VPS: 1 máy 16 vCPU, 15 GB RAM, 11 container. GKE: 4 VM `e2-standard-2`, tự tăng tới 6. Từ 19–24/11 VPS nhận 89.653 sự kiện (19.976 lượt khám, 2.681 ca nhập viện; ngày đông nhất 23.667 sự kiện). Batch: 30.000 bệnh nhân = 1,07 triệu dòng. | report §6 |
+| Có mất hay nhân đôi sự kiện không? | 100 sự kiện/s trong 30 phút, khởi động lại stream ở phút 15: cả 180.000 offset có đúng một lần trong Bronze. | report §7, `docs/benchmark.md` |
+| Mất một máy thì sao? | Xoá hẳn 1 VM GKE (có 1 broker, 1 ổ MinIO, 1 executor): Kafka vẫn nhận ghi (8.421 offset), MinIO đủ quorum 3/4, stream commit thêm 9 lô; 302 s sau mọi ổ MinIO, broker Kafka và executor Spark sẵn sàng lại. Lưu ý: script tự chấm FAIL 1/6 kiểm tra (truy vấn đếm cả sự kiện sau thí nghiệm); chạy lại truy vấn đúng cửa sổ offset thì đủ 16.797 sự kiện, mỗi cái một lần. Report giữ cả hai kết quả. | report §7, `artifacts/gke/node-failure.json` |
+| Tăng executor có nhanh hơn không? | 2 → 4 executor: lớp Silver nhanh hơn 21–25 %, tổng khoảng 10 %. Dữ liệu gấp 3 chỉ chậm hơn khoảng 7 % → chi phí cố định chiếm phần lớn ở cỡ này. | report §7 |
+| Có "exactly-once" không? | **Không khẳng định** exactly-once nói chung. Chỉ nói: trong các lần đo, mỗi sự kiện xuất hiện đúng một lần, nhờ khoá MERGE theo offset Kafka và khử trùng lặp theo `event_id`. | report §4, §7 |
+| Có ML không? | Có một mô hình hồi quy dự đoán thời gian nằm viện (R² 0,7425), dùng để minh hoạ Spark MLlib; không dùng cho chẩn đoán. | report §7.4, `docs/ml.md` |
 
 Những gì **không** được nói quá: ClickHouse, Iceberg REST catalog và Trino đều chỉ có 1 bản sao
 (không HA); batch chưa thử quá 30.000 bệnh nhân; không có tự động scale theo Kafka lag.
@@ -239,11 +239,11 @@ hoặc gây hiểu nhầm · **1** phải viết lại.
 | R2 | Kiến trúc | Hình 1 + §2 có giải thích được vì sao là Lambda, và ClickHouse không phải nguồn sự thật? | | |
 | R3 | Lớp batch | §3 có nói rõ Bronze/Silver/Gold mỗi lớp cam kết gì, và chạy lại có an toàn không? | | |
 | R4 | Lớp streaming | §4 có giải thích được cách tránh mất/nhân đôi sự kiện mà không cần đọc code? | | |
-| R5 | Triển khai | §5 có cho thấy khác biệt giữa 1 máy (kind) và nhiều máy (GKE)? | | |
-| R6 | Đánh giá: số liệu | Mỗi con số ở §6 có nguồn đo, có điều kiện đo (tải, cỡ dữ liệu, số lần chạy)? Có con số nào bạn thấy không thuyết phục? | | |
-| R7 | Đánh giá: hình | Mỗi hình (Fig. 1–4) trả lời một câu hỏi rõ ràng? Trục, đơn vị, chú thích đọc được khi in? Có hình nào thừa? | | |
+| R5 | Quy trình và setup | §5 (đi theo một ca nhập viện) và §6 (setup thật: số máy, quy mô dữ liệu) có kể rõ hệ thống đang làm gì, chạy ở đâu? | | |
+| R6 | Đánh giá: số liệu | Mỗi con số ở §7 có nguồn đo, có điều kiện đo (tải, cỡ dữ liệu, số lần chạy)? Có con số nào bạn thấy không thuyết phục? | | |
+| R7 | Đánh giá: hình | Mỗi hình (Hình 1–3) và bảng trả lời một câu hỏi rõ ràng? Trục, đơn vị, chú thích đọc được khi in? Có hình nào thừa? | | |
 | R8 | Trung thực | Có chỗ nào nói quá (HA, exactly-once, "production", hiệu năng không đo)? Thất bại có được ghi lại không? | | |
-| R9 | Bài học và hạn chế | §7–§8 có cụ thể, có liên hệ với số liệu, không chung chung? | | |
+| R9 | Bài học và hạn chế | §8–§9 có cụ thể, có liên hệ với số liệu, không chung chung? | | |
 | R10 | Văn phong tiếng Anh | Câu rõ, không kiểu quảng cáo, thuật ngữ nhất quán, không lỗi ngữ pháp? | | |
 | R11 | Hình thức | Bố cục trang, bảng, đánh số hình/bảng, tham chiếu chéo, trang cuối, chính tả tên thành viên | | |
 | R12 | Phần còn thiếu | MSSV, giảng viên, mục "Team contributions" đã điền đúng phần của bạn? | | |
@@ -252,9 +252,9 @@ hoặc gây hiểu nhầm · **1** phải viết lại.
 
 | # | Tiêu chí | Câu hỏi để tự kiểm tra | Điểm | Ghi chú (slide số, câu) |
 |---|---|---|---|---|
-| S1 | Mạch trình bày | Thứ tự vấn đề → kiến trúc → batch → streaming → triển khai → đánh giá → bài học → demo có hợp lý không? | | |
+| S1 | Mạch trình bày | Thứ tự vấn đề → kiến trúc → batch → streaming → triển khai → thí nghiệm và benchmark → hạn chế → demo có hợp lý không? | | |
 | S2 | Một ý mỗi slide | Mỗi slide có một thông điệp nói được trong một câu? Slide nào quá nhiều chữ? | | |
-| S3 | Hình trên slide | Ngồi cuối phòng có đọc được nhãn hình (đặc biệt slide 10–12)? Hình có khớp với lời nói kèm? | | |
+| S3 | Hình trên slide | Ngồi cuối phòng có đọc được nhãn hình (đặc biệt slide 3, 11 và 12)? Hình có khớp với lời nói kèm? | | |
 | S4 | Số liệu | Số trên slide có khớp với report? | | |
 | S5 | Câu chữ | Không kiểu marketing, không từ thừa, không hứa hẹn tính năng chưa có? | | |
 | S6 | Thời lượng | Đọc thử: cả bộ có vừa thời gian thuyết trình của nhóm? Slide nào nên gộp/bỏ? | | |

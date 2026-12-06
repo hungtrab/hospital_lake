@@ -130,7 +130,7 @@ Legend — **Layer**: Lambda layer the code belongs to (Batch / Speed / Serving 
 | `video/` | Optional standalone Remotion/GSAP introduction, Vietnamese beginner narration (`content.json`), VieNeu-TTS/Whisper preparation, frame-synchronized visuals and FFmpeg publishing/verification. Fonts/source are versioned; audio, timeline, node_modules and video outputs are generated. See `video/README.md`; pipeline outputs live in ignored `results/video/`. | 4 |
 | `demo-script.md` | Implemented for Checkpoint 1: demo steps, exact commands and measured expected output; extended to the final demo (`plan.md` §28) | 4, 9 |
 | `benchmark.md` | Raw measurements + interpretation | 8 |
-| `report/`, `slides/final/` | Final LaTeX report and HUST Beamer slides (English); TikZ/PGFPlots figures in `report/figures/` (plot data from `artifacts/gke/` and `live-deployment.md`) | 9 |
+| `report/`, `slides/final/` | Final LaTeX report and HUST Beamer slides (English); TikZ/PGFPlots figures in `report/figures/` (plot data from `artifacts/gke/`) | 9 |
 | `guide/` | Vietnamese teammate guide: data flow, website walkthrough with annotated screenshots (`guide/images/`, from `scripts/guide_screenshots.cjs`), report/slide/website review forms | 9 |
 
 Docs describe **what exists**, never planned-but-unbuilt features (`AGENTS.md` §38).
