@@ -23,225 +23,179 @@
 \begin{document}
 \husttitlepage
 
-\begin{frame}{Contents}
-  \begin{columns}[T]\begin{column}{0.45\textwidth}\tableofcontents[sections={1-4},hideallsubsections]\end{column}\begin{column}{0.45\textwidth}\tableofcontents[sections={5-7},hideallsubsections]\end{column}\end{columns}
-\end{frame}
-
 \resetPageCount
 \showPageNumber
 \useStyleHustFull
 \useThinBar
 
-\section{Problem and scope}
+\section{What the system does}
 
-\begin{frame}{What we built}
+\begin{frame}{The problem}
+  A hospital needs two kinds of answers from the same data:
   \begin{itemize}
-    \item A lakehouse that takes hospital data on two paths:
-      \begin{itemize}
-        \item \textbf{batch}: historical files $\to$ Spark $\to$ Iceberg Bronze/Silver/Gold $\to$ Trino
-        \item \textbf{stream}: events $\to$ Kafka $\to$ Structured Streaming $\to$ Iceberg and ClickHouse
-      \end{itemize}
-    \item Both feed Grafana and a website; the system is explained as a Lambda architecture
-    \item Runs on Docker Compose, kind, a 4-node GKE cluster, and a VPS that has run a live simulation since 19 November (11-day stop after its disk filled)
+    \item \textbf{History:} admissions per department per day, length of stay, lab trends over months. Must be complete and correct; minutes of delay are fine.
+    \item \textbf{Now:} how many patients are in the hospital, how full the ICU is, who just arrived. Must be seconds old; small gaps are acceptable.
   \end{itemize}
-  \vspace{0.6em}
-  \textbf{Not in scope:} real patients, diagnosis, clinical advice. Every record is synthetic.
+  \vspace{0.5em}
+  We built one platform that answers both from one copy of the data: \textbf{HospitalLake}.
+  \vspace{0.5em}
+
+  \small All patients, staff and rooms are synthetic. Nothing is used for diagnosis.
 \end{frame}
 
-\begin{frame}{Data}
-  \begin{columns}[T]
-    \begin{column}{0.48\textwidth}
-      \textbf{Batch generator}
-      \begin{itemize}
-        \item Six entities: patients, encounters, lab results, medications, vitals, bed events
-        \item Fixed seed, so runs repeat exactly
-        \item Injects duplicates, missing fields and out-of-range values on purpose
-        \item 1{,}000 patients $\approx$ 36{,}000 rows; 30{,}000 patients $\approx$ 1.07 million rows
-      \end{itemize}
-    \end{column}
-    \begin{column}{0.48\textwidth}
-      \textbf{Live simulator}
-      \begin{itemize}
-        \item Calibrated on Bach Mai Hospital: 5{,}315 visits/day on average
-        \item Arrivals from a time-varying Poisson process
-        \item Registration, consultation, admission, transfer, labs, vitals, discharge
-        \item Every event kept in an outbox with the Kafka offset that acknowledged it
-      \end{itemize}
-    \end{column}
-  \end{columns}
-\end{frame}
-
-\section{Architecture}
-
-\begin{frame}{Two paths into one catalog}
+\begin{frame}{The whole process}
   \centering
   \includegraphics[width=0.97\textwidth]{fig-architecture.pdf}
-  \vspace{0.3em}
+  \vspace{0.2em}
 
-  \small ClickHouse holds only what dashboards read with low latency. Iceberg is the source of truth.
+  \raggedright\small
+  \textbf{Batch path} for history (Spark, every run recomputes) and \textbf{streaming path} for the current state (Kafka + Spark Structured Streaming). Both write the same Iceberg tables on MinIO; Trino reads history, ClickHouse serves the current state, the website and Grafana read both.
 \end{frame}
 
-\section{Batch layer}
-
-\begin{frame}{Bronze, Silver, Gold: what each layer guarantees}
-  \begin{description}[Bronze]
-    \item[Bronze] Raw rows plus \code{\_source}, \code{\_ingested\_at}, \code{\_batch\_id}. A committed batch ID is compared as a multiset and skipped, so reruns cannot duplicate data.
-    \item[Silver] Types, timestamps and department names normalised; duplicates removed; every rejected row goes to \code{silver.quarantine} with a reason.
-    \item[Gold] Hourly hospital metrics, daily department metrics, lab metrics, ICU occupancy. Recomputed from Silver with a full overwrite; a rerun gave the same result.
-  \end{description}
-  \vspace{0.5em}
-  \textbf{Recorded check:} 36 deliberately broken scenarios $\to$ 39 source rows, 11 Silver rows, 27 quarantined, 1 merged duplicate.
-\end{frame}
-
-\section{Speed layer}
-
-\begin{frame}{One Kafka source, two streaming queries}
+\begin{frame}{Where the data comes from}
   \begin{columns}[T]
     \begin{column}{0.48\textwidth}
-      \textbf{Bronze ledger}
+      \textbf{Historical files (batch)}
       \begin{itemize}
-        \item MERGE keyed on (topic, partition, offset)
-        \item A replayed micro-batch inserts only missing positions
-        \item Malformed messages $\to$ quarantine table
+        \item Generator with a fixed seed: patients, encounters, lab results, medications, vitals, bed events
+        \item 1{,}000 patients $\to$ 36{,}000 rows; 30{,}000 patients $\to$ 1.07 million rows
+        \item Duplicates, missing fields and impossible values added on purpose
       \end{itemize}
     \end{column}
     \begin{column}{0.48\textwidth}
-      \textbf{Silver and serving}
+      \textbf{Live events (streaming)}
       \begin{itemize}
-        \item Dedup by \code{event\_id} under a watermark
-        \item Encounter rules, e.g.\ events after discharge rejected
-        \item Versioned ClickHouse snapshot, published atomically
+        \item Simulator calibrated on Bach Mai Hospital: 5{,}315 visits a day on average, busier in the morning
+        \item 10 event types: registration, consultation, vitals, lab result, admission, bed, transfer, discharge, \dots
+        \item Staff can also admit, transfer and discharge a patient by hand on the website
       \end{itemize}
     \end{column}
   \end{columns}
-  \vspace{0.8em}
-  \textbf{Result:} 100 events/s for 30 min with a restart at 15 min $\to$ all 180{,}000 offsets exactly once in Bronze.
-  \vspace{0.3em}
-
-  \small Three earlier runs failed (Trino out of memory, SQLite catalog lock, probes under memory pressure). They stay recorded; the fixes are in the code.
 \end{frame}
 
-\section{Deployment}
+\section{How a record moves}
 
-\begin{frame}{From one host to four machines}
+\begin{frame}{One admission, end to end}
+  \footnotesize
+  \begin{tabularx}{\textwidth}{@{}clX@{}}
+    \toprule
+    & Component & What happens \\ \midrule
+    1 & Simulator & Creates \code{ADMISSION} with an \code{event\_id}, \code{event\_time}, schema \code{version}; keeps a copy in its outbox \\
+    2 & Kafka & Topic \code{hospital.events}; acknowledged by all replicas before the simulator moves on \\
+    3 & Bronze & Stored as received, keyed by Kafka partition and offset; malformed messages go to a quarantine table \\
+    4 & Silver & Duplicates removed by \code{event\_id}; checked against the visit (e.g.\ no events after discharge) \\
+    5 & ClickHouse & New current-state snapshot: census, ICU occupancy, per-department counts \\
+    6 & Website & ``In hospital now'' from ClickHouse; journeys and hourly charts from Trino over Silver \\
+    7 & Gold & Hourly job recomputes daily department metrics for the history pages \\
+    \bottomrule
+  \end{tabularx}
+  \vspace{0.4em}
+
+  \small Step 1 to the website: about 1--2 minutes on the VPS (one streaming commit per minute).
+\end{frame}
+
+\begin{frame}{Bronze, Silver, Gold}
+  \begin{description}[Bronze]
+    \item[Bronze] Raw rows plus where and when they were loaded. Never edited. Loading the same batch twice adds nothing.
+    \item[Silver] Clean, typed, de-duplicated rows with canonical department names. Every rejected row is kept with a reason.
+    \item[Gold] Tables that answer questions: hourly hospital metrics, daily department metrics, lab metrics, ICU occupancy. Recomputed from Silver.
+  \end{description}
+  \vspace{0.5em}
+  \textbf{Example:} 36 deliberately broken test cases $\to$ 39 source rows, 11 kept in Silver, 27 quarantined with a reason, 1 duplicate merged.
+\end{frame}
+
+\begin{frame}{What people see}
+  \centering
+  \includegraphics[height=0.6\textheight, trim=0 330 0 0, clip]{website-dashboard.png}
+
+  \raggedright\small
+  Pages: overview, operations dashboard, room map, visit search with journeys, manual admission. English and Vietnamese. Grafana has the same figures for operators.
+\end{frame}
+
+\section{Our setup}
+
+\begin{frame}{Where it runs}
   \small
   \begin{tabularx}{\textwidth}{@{}lXX@{}}
     \toprule
-    & kind (1 host) & GKE (4 VMs, autoscale to 6) \\ \midrule
-    MinIO & 1 pod, 1 volume & 4 pods on 4 nodes, one erasure set \\
-    Kafka & 1 broker, RF 1 & 3 brokers on 3 nodes, RF 3, min ISR 2 \\
-    Spark state & shared node-local volume & checkpoints and landing zone on MinIO (S3A) \\
-    Website & Cloudflare Worker (VPS) & nginx gateway + Google HTTPS load balancer \\
-    Scheduled jobs & (VPS: loop container) & CronJobs: hourly Gold, 6-hourly snapshot expiry \\
+    & University VPS (live) & Google Kubernetes Engine (distributed) \\ \midrule
+    Machines & 1 server: 16 vCPU, 15\,GB RAM, 226\,GB disk & 4 VMs \code{e2-standard-2} (2 vCPU, 8\,GB), autoscaling to 6 \\
+    Runs with & Docker Compose, 11 containers & Kubernetes: Strimzi, Spark Operator \\
+    Storage & MinIO, 1 drive & MinIO on 4 nodes (one erasure set) \\
+    Kafka & 1 broker & 3 brokers on 3 nodes, every message on 3 \\
+    Spark & Spark in containers & executors spread across nodes \\
+    Scheduled & Gold every hour, maintenance every 6 hours & same, as CronJobs \\
     \bottomrule
   \end{tabularx}
-  \vspace{0.6em}
+  \vspace{0.5em}
 
-  On one host every Spark pod can share a ReadWriteOnce volume; across machines it cannot, so Spark state moved to MinIO.
+  Development on laptops with the same Compose file; \code{kind} to test the Kubernetes manifests on one machine.
 \end{frame}
 
-\begin{frame}{Serving: the website reads the pipeline}
-  \centering
-  \includegraphics[height=0.66\textheight, trim=0 330 0 0, clip]{website-dashboard.png}
-
-  \small Hourly arrivals, waits and conditions come from Trino over Silver; current census from ClickHouse. English and Vietnamese.
-\end{frame}
-
-\section{Evaluation}
-
-\begin{frame}{Losing a whole machine under load}
+\begin{frame}{Data in the live system}
   \begin{columns}[T]
-    \begin{column}{0.6\textwidth}
-      \includegraphics[width=\textwidth]{fig-node-failure.pdf}
+    \begin{column}{0.5\textwidth}
+      \small
+      \begin{tabular}{@{}lr@{}}
+        \toprule
+        Simulated days & 6 (19--24 Nov) \\
+        Events in Bronze & 89{,}653 \\
+        Visits (registrations) & 19{,}976 \\
+        Admissions & 2{,}681 \\
+        Busiest day (events) & 23{,}667 \\
+        Rejected by Silver checks & 0 \\
+        Malformed messages & 1 \\
+        \bottomrule
+      \end{tabular}
     \end{column}
-    \begin{column}{0.38\textwidth}
-      \footnotesize
-      \begin{itemize}
-        \item Deleted VM: a broker, a MinIO drive, an executor
-        \item Kafka still accepted writes (8{,}421 offsets)
-        \item MinIO kept write quorum with 3 of 4 drives
-        \item 9 more serving batches committed
-        \item All drives, brokers, executors ready after 302\,s
-        \item 16{,}797 events once in Bronze
-      \end{itemize}
-      \vspace{0.3em}
-      \scriptsize The script first said FAIL: its check also counted later events. Both results are kept.
-    \end{column}
-  \end{columns}
-\end{frame}
-
-\begin{frame}{Batch grid: where the time goes}
-  \begin{columns}[T]
-    \begin{column}{0.62\textwidth}
-      \includegraphics[width=\textwidth]{fig-batch-phases.pdf}
-    \end{column}
-    \begin{column}{0.36\textwidth}
+    \begin{column}{0.46\textwidth}
       \small
       \begin{itemize}
-        \item Silver dominates every run
-        \item 2 $\to$ 4 executors: Silver $-$21--25\,\%, total about $-$10\,\%
-        \item 3$\times$ the data: only about 7\,\% longer, so fixed costs dominate
-        \item One run per cell; nothing above 30k patients
+        \item Most events are outpatient: registration, consultation, vitals
+        \item Only 1 in 7 visits becomes an admission, as in the real hospital profile
+        \item Simulator paused since 24 Nov; it is started for demos from the website
       \end{itemize}
     \end{column}
   \end{columns}
 \end{frame}
 
-\begin{frame}{A full disk, and what caused it}
-  \centering
-  \includegraphics[width=0.64\textwidth]{fig-vps-disk.pdf}
-  \vspace{0.4em}
+\section{Measured results}
 
-  \raggedright\small
-  \begin{itemize}
-    \item One stream commit per minute writes one \code{metadata.json}, each holding the full snapshot history
-    \item Fix: snapshot expiry, orphan metadata removal with before/after row checks, bounded ClickHouse logs
-    \item 76\,GB reclaimed; the warehouse itself needs 0.67\,GB; 4 events Kafka had already deleted were replayed from the outbox
-  \end{itemize}
-\end{frame}
-
-\begin{frame}{Spark beyond the core pipeline}
+\begin{frame}{What we measured}
   \small
   \begin{tabularx}{\textwidth}{@{}lX@{}}
     \toprule
-    Feature & What it showed \\ \midrule
-    MLlib, length of stay & $R^2 = 0.7425$; the generator caps $R^2$ near 0.74, so the model learned the rule. Random forest 0.722. \\
-    Pivot / unpivot & Department $\times$ local hour; unpivoted total equals admissions read \\
-    pandas UDAF & Exact p90 length of stay; at most 0.2\,\% from \code{percentile\_approx} \\
-    Bucketed join & Iceberg \code{bucket(16, encounter\_id)}: both shuffle exchanges removed, same result; no speed-up at 12k rows \\
+    Question & Result \\ \midrule
+    Does streaming lose or repeat events? & 100 events/s for 30 min, stream restarted halfway: all 180{,}000 found exactly once in Bronze \\
+    How fresh is the current state? & Largest per-batch p95 from Kafka to ClickHouse: 20\,s (single host, 100 events/s) \\
+    How long does a full batch run take? & 30{,}000 patients (1.07 M rows), Generate $\to$ Gold: 14--16 min on GKE \\
+    Do more executors help? & 2 $\to$ 4 executors: about 10\,\% faster overall, Silver 21--25\,\% faster \\
+    Does it survive losing a machine? & One GKE VM deleted under load: Kafka and MinIO kept accepting writes; drives, brokers and executors back within 5 min \\
     \bottomrule
   \end{tabularx}
+  \vspace{0.4em}
+
+  One run per measurement. Details and raw files in the report.
 \end{frame}
 
-\section{Lessons and limits}
-
-\begin{frame}{Lessons learned}
-  \begin{enumerate}
-    \item A lakehouse needs maintenance from the first commit
-    \item Choose keys that carry retry semantics: Kafka coordinates for Bronze, event IDs for Silver
-    \item Measure the probe as well as the system; several failures were in our tools
-    \item A single-host cluster hides distribution problems
-    \item Keep failed results next to the re-checks
-  \end{enumerate}
-\end{frame}
-
-\begin{frame}{What we did not show}
+\begin{frame}{Limits}
   \begin{itemize}
-    \item ClickHouse, the Iceberg REST catalog and Trino are single replicas
-    \item Batch tests stop at 30{,}000 patients, one run per configuration
-    \item Streaming tested at 100 events/s on one host and 50 events/s on GKE; neither is a limit
-    \item No automatic scaling from Kafka lag
+    \item ClickHouse, Trino and the Iceberg catalog run as single copies
+    \item Batch tested up to 30{,}000 patients; streaming up to 100 events/s
+    \item No automatic scaling from Kafka lag; executors are changed by hand
     \item Hospital layout, staff and patients are invented
   \end{itemize}
 \end{frame}
 
+\section{Demo}
+
 \begin{frame}{Demo}
   \begin{enumerate}
-    \item \code{kubectl get pods -n hospital-lake}: MinIO and Kafka spread over the nodes
-    \item Trino: Bronze, Silver and Gold of a batch run
-    \item Website: enable the simulation, follow one visit from registration to discharge
-    \item Raise the load; watch Kafka lag in Grafana
-    \item Delete a node; the stream keeps committing and the pods come back
+    \item \code{kubectl get pods -n hospital-lake}: services spread over the nodes
+    \item Trino: Bronze, Silver and Gold tables of a batch run
+    \item Website: start the simulation, admit a demo patient, follow it on the room map
+    \item Transfer the patient to ICU; the ICU count changes
+    \item Dashboard: Kafka acknowledgements and the latest ClickHouse update
   \end{enumerate}
 \end{frame}
 
