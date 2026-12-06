@@ -1,4 +1,5 @@
-const READ_PATHS = new Set(['/api/status','/api/manual','/api/overview','/api/patients','/api/rooms','/api/history','/api/weekly','/api/timeline']);
+const READ_PATHS = new Set(['/api/status','/api/manual','/api/overview','/api/patients','/api/rooms','/api/history','/api/weekly','/api/timeline','/api/demo/storage','/api/demo/preview','/api/demo/metrics']);
+const CONTROL_PATHS = new Set(['/api/simulation','/api/manual','/api/demo/sql','/api/demo/batch','/api/demo/flush']);
 const SECURITY = {
   'X-Content-Type-Options':'nosniff',
   'Referrer-Policy':'same-origin',
@@ -28,7 +29,8 @@ export default {
       response.headers.set('Cache-Control','private, no-store');
       return response;
     }
-    const control=['/api/simulation','/api/manual'].includes(url.pathname)&&request.method==='POST';
+    const control=CONTROL_PATHS.has(url.pathname)&&request.method==='POST';
+    const limit=url.pathname==='/api/demo/sql'?4096:1024;
     if(!control&&!(request.method==='GET'&&READ_PATHS.has(url.pathname)))return json({error:'Not found'},404);
     if(!env.HOSPITAL_SERVICE_TOKEN||!env.HOSPITAL_API)return json({error:'Kết nối máy chủ chưa được cấu hình.'},503);
     const headers=new Headers({'X-Backend-Token':env.HOSPITAL_SERVICE_TOKEN,'Content-Type':'application/json'});
@@ -42,7 +44,7 @@ export default {
       const reader=request.body.getReader(), chunks=[];
       let length=0;
       for(;;){const {value,done}=await reader.read();if(done)break;length+=value.byteLength;
-        if(length>1024){await reader.cancel();return json({error:'Request too large'},413);}chunks.push(value);}
+        if(length>limit){await reader.cancel();return json({error:'Request too large'},413);}chunks.push(value);}
       body=new Uint8Array(length);let offset=0;for(const chunk of chunks){body.set(chunk,offset);offset+=chunk.byteLength;}
     }
     try{
@@ -54,6 +56,7 @@ export default {
         }
       }
       if(url.pathname==='/api/timeline')target.searchParams.set('encounter_id',url.searchParams.get('encounter_id')||'');
+      if(url.pathname==='/api/demo/preview')target.searchParams.set('table',url.searchParams.get('table')||'');
       const result=await env.HOSPITAL_API.fetch(target.href,{method:request.method,headers,body,redirect:'manual',signal:AbortSignal.timeout(30000)});
       if(result.status>=300&&result.status<400)return json({error:'Unexpected backend redirect'},502);
       return new Response(result.body,{status:result.status,headers:{...SECURITY,'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}});

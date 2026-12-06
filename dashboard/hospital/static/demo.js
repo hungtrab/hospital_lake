@@ -1,0 +1,194 @@
+// Demo page: six sections backed by /api/demo/* and the existing manual/simulation APIs.
+const say = text => { const box = $('demo-message'); box.hidden = !text; box.textContent = text || ''; };
+const post = (path, body) => api(path, {method: 'POST', body: JSON.stringify(body)});
+const bytes = n => n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : (n / 1e3).toFixed(0) + ' kB';
+const count = n => Number(n).toLocaleString(NUMBER_LOCALE);
+const loaded = {};
+
+// --- tabs ---------------------------------------------------------------------
+function show(tab) {
+  for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
+  for (const p of document.querySelectorAll('[data-panel]')) p.hidden = p.dataset.panel !== tab;
+  say('');
+  if (!loaded[tab]) { loaded[tab] = true; ({storage: loadStorage, stream: loadStream, metrics: loadMetrics, sql: () => {}})[tab]?.(); }
+}
+for (const b of document.querySelectorAll('[data-tab]')) b.onclick = () => show(b.dataset.tab);
+
+function table(result) {
+  const wrap = el('table'), head = el('tr'), body = el('tbody');
+  for (const c of result.columns) head.append(el('th', c));
+  const thead = el('thead'); thead.append(head);
+  for (const row of result.rows) {
+    const tr = el('tr');
+    for (const v of row) tr.append(el('td', v === null ? 'NULL' : typeof v === 'object' ? JSON.stringify(v) : String(v)));
+    body.append(tr);
+  }
+  wrap.append(thead, body);
+  return wrap;
+}
+
+// --- 1. patient flow -------------------------------------------------------------
+let stay = null, flowTimer = null;
+async function loadFlowOptions() {
+  const data = await api('manual');
+  $('flow-ward').replaceChildren(...data.departments.map(d => new Option(departmentName(d), d)));
+  for (const g of data.condition_groups) $('flow-condition').add(new Option(term(g), g));
+  return data;
+}
+$('flow-example').onclick = () => {
+  $('flow-code').value = 'DEMO-' + String(Date.now()).slice(-5);
+  $('flow-age').value = 67;
+  const options = [...$('flow-condition').options].map(o => o.value).filter(Boolean);
+  if (options.length) $('flow-condition').value = options[0];
+  if ([...$('flow-ward').options].some(o => o.value === 'INTERNAL_MEDICINE')) $('flow-ward').value = 'INTERNAL_MEDICINE';
+};
+function flowButtons() {
+  $('step-admit').disabled = !!stay;
+  $('step-transfer').disabled = !stay || stay.department === 'ICU' || !stay.bed_id;
+  $('step-discharge').disabled = !stay || !stay.bed_id;
+  $('flow-state').textContent = stay ? [stay.full_name, stay.patient_id, departmentName(stay.department), stay.bed_id || t('manual.discharged')].filter(Boolean).join(' · ') : '';
+}
+async function refreshJourney() {
+  if (!stay) return;
+  try { renderTimeline($('flow-events'), await api('timeline?' + new URLSearchParams({encounter_id: stay.encounter_id}))); }
+  catch (err) { say(err.message); }
+}
+async function step(body) {
+  try {
+    stay = await post('manual', {request_id: crypto.randomUUID(), ...body});
+    flowButtons(); say(t('demo.sent'));
+    clearInterval(flowTimer); flowTimer = setInterval(refreshJourney, 10000); refreshJourney();
+  } catch (err) { say(err.message); }
+}
+$('step-admit').onclick = () => {
+  if (!$('flow-form').reportValidity()) return;
+  const body = {action: 'admit', code: $('flow-code').value.trim(), department: $('flow-ward').value};
+  if ($('flow-age').value) body.age_years = Number($('flow-age').value);
+  if ($('flow-condition').value) body.condition_group = $('flow-condition').value;
+  step(body);
+};
+$('step-transfer').onclick = () => step({action: 'transfer', encounter_id: stay.encounter_id, revision: stay.revision, department: 'ICU'});
+$('step-discharge').onclick = () => step({action: 'discharge', encounter_id: stay.encounter_id, revision: stay.revision});
+
+// --- 2. batch ----------------------------------------------------------------------
+$('batch-run').onclick = async () => {
+  const button = $('batch-run'); button.disabled = true; say(t('demo.batchRunning'));
+  try {
+    const r = await post('demo/batch', {});
+    const box = $('batch-result'); box.replaceChildren();
+    box.append(el('p', t('demo.batchDone', {id: r.batch_id, n: count(r.total_rows), s: r.seconds}), 'kpi-line'));
+    const rows = el('ul'); for (const [k, v] of Object.entries(r.rows)) rows.append(el('li', `bronze.${k}_raw: ${count(v)}`));
+    const checks = el('ul'); for (const q of r.quality) checks.append(el('li', `${q.rule}: ${count(q.rows)}`));
+    box.append(el('h3', t('demo.batchRows')), rows, el('h3', t('demo.batchQuality')), checks, el('h3', t('demo.batchSample')), table(r.sample));
+    say(''); loaded.storage = false;
+  } catch (err) { say(err.message); }
+  button.disabled = false;
+};
+
+// --- 3. storage ------------------------------------------------------------------------
+async function loadStorage() {
+  say(t('demo.loading'));
+  try {
+    const s = await api('demo/storage');
+    $('storage-total').textContent = t('demo.storageTotal', {size: bytes(s.total_bytes), n: s.iceberg.length});
+    $('storage-rows').replaceChildren(...s.iceberg.map(r => {
+      const tr = el('tr'), name = `${r.layer}.${r.table}`, button = el('button', t('common.view'), 'secondary');
+      button.onclick = () => preview(name);
+      const action = el('td'); action.append(button);
+      tr.append(el('td', name, 'code'), el('td', count(r.rows), 'num'), el('td', count(r.files), 'num'), el('td', bytes(r.bytes), 'num'), action);
+      return tr;
+    }));
+    $('clickhouse-rows').replaceChildren(...(s.clickhouse || []).map(r => {
+      const tr = el('tr'); tr.append(el('td', r.table, 'code'), el('td', count(r.rows), 'num'), el('td', bytes(r.bytes), 'num')); return tr;
+    }));
+    say('');
+  } catch (err) { say(err.message); }
+}
+async function preview(name) {
+  const box = $('preview'); box.replaceChildren(el('p', t('demo.loading')));
+  try { const r = await api('demo/preview?' + new URLSearchParams({table: name})); const wrap = el('div', undefined, 'table-wrap'); wrap.append(table(r)); box.replaceChildren(el('h3', name), wrap); }
+  catch (err) { box.replaceChildren(el('p', err.message)); }
+}
+$('storage-reload').onclick = loadStorage;
+
+// --- 4. stream ---------------------------------------------------------------------------
+async function loadStream() {
+  try {
+    const s = (await api('status')).simulation;
+    const facts = [[t('demo.generator'), s.enabled ? t('dash.on') : t('dash.paused')], [t('demo.sentEvents'), count(s.sent_events)],
+                   [t('demo.lastSent'), dateTime(s.last_sent_at)]];
+    $('stream-status').replaceChildren(...facts.flatMap(([k, v]) => [el('dt', k), el('dd', v)]));
+  } catch (err) { say(err.message); }
+}
+$('stream-start').onclick = async () => { try { await post('simulation', {enabled: true}); say(t('demo.streamStarted')); loadStream(); } catch (err) { say(err.message); } };
+$('stream-pause').onclick = async () => { try { await post('simulation', {enabled: false}); say(t('demo.streamPaused')); loadStream(); } catch (err) { say(err.message); } };
+$('stream-flush').onclick = async () => {
+  if (!window.confirm(t('demo.flushConfirm'))) return;
+  try { const r = await post('demo/flush', {}); say(t('demo.flushed', {n: r.discharged_manual_stays})); loadStream(); }
+  catch (err) { say(err.message); }
+};
+setInterval(() => { if (!document.querySelector('[data-panel="stream"]').hidden) loadStream(); }, 10000);
+
+// --- 5. SQL ---------------------------------------------------------------------------------
+const EXAMPLES = {
+  trino: [
+    ['Admissions per department (Gold)', 'SELECT department, sum(admissions) AS admissions, round(avg(avg_length_of_stay_hours)/24, 1) AS avg_stay_days\nFROM iceberg.gold.department_daily_metrics GROUP BY department ORDER BY admissions DESC'],
+    ['Quarantine reasons (Silver)', 'SELECT entity, reason, count(*) AS rows\nFROM iceberg.silver.quarantine CROSS JOIN UNNEST(reason_codes) AS r(reason)\nGROUP BY entity, reason ORDER BY rows DESC'],
+    ['Rows per Bronze batch', 'SELECT _batch_id, count(*) AS patients\nFROM iceberg.bronze.patients_raw GROUP BY _batch_id ORDER BY patients DESC'],
+    ['Live events today', "SELECT event_type, count(*) AS events\nFROM iceberg.silver.realtime_events\nWHERE event_time > current_timestamp - INTERVAL '1' DAY GROUP BY event_type ORDER BY events DESC"],
+  ],
+  clickhouse: [
+    ['Current hospital state', 'SELECT * FROM hospital.realtime_hospital_state'],
+    ['Department load now', 'SELECT * FROM hospital.realtime_department_metrics'],
+    ['Table sizes', "SELECT name, total_rows, formatReadableSize(total_bytes) AS size FROM system.tables WHERE database = 'hospital'"],
+  ],
+};
+function fillExamples() {
+  const engine = $('sql-engine').value;
+  $('sql-example').replaceChildren(...EXAMPLES[engine].map(([label], i) => new Option(label, i)));
+  $('sql-text').value = EXAMPLES[engine][0][1];
+}
+$('sql-engine').onchange = fillExamples;
+$('sql-example').onchange = () => { $('sql-text').value = EXAMPLES[$('sql-engine').value][$('sql-example').value][1]; };
+$('sql-form').onsubmit = async event => {
+  event.preventDefault(); $('sql-meta').textContent = t('demo.loading');
+  try {
+    const r = await post('demo/sql', {engine: $('sql-engine').value, sql: $('sql-text').value});
+    $('sql-result').replaceChildren(table(r));
+    $('sql-meta').textContent = t('demo.sqlMeta', {n: count(r.rows.length), s: r.seconds}) + (r.truncated ? ' · ' + t('demo.truncated') : '');
+  } catch (err) { $('sql-meta').textContent = ''; $('sql-result').replaceChildren(el('p', err.message)); }
+};
+fillExamples();
+
+// --- 6. Prometheus ------------------------------------------------------------------------
+const METRIC_LABELS = {kafka_lag: 'demo.mLag', rows_per_second: 'demo.mRows', batch_seconds: 'demo.mBatch', duplicates: 'demo.mDup', late_events: 'demo.mLate', stream_up: 'demo.mUp'};
+function sparkline(points) {
+  const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 120 32'); svg.setAttribute('class', 'spark');
+  if (points.length > 1) {
+    const ys = points.map(p => p[1]), lo = Math.min(...ys), hi = Math.max(...ys) || 1, x0 = points[0][0], x1 = points.at(-1)[0];
+    const path = document.createElementNS(ns, 'polyline');
+    path.setAttribute('points', points.map(([x, y]) => `${((x - x0) / (x1 - x0 || 1) * 118 + 1).toFixed(1)},${(31 - (y - lo) / (hi - lo || 1) * 30).toFixed(1)}`).join(' '));
+    svg.append(path);
+  }
+  return svg;
+}
+async function loadMetrics() {
+  say(t('demo.loading'));
+  try {
+    const m = await api('demo/metrics');
+    $('metrics-grid').replaceChildren(...Object.entries(m.series).map(([key, points]) => {
+      const card = el('article', undefined, 'metric');
+      const last = points && points.length ? points.at(-1)[1] : null;
+      card.append(el('h3', t(METRIC_LABELS[key])), el('strong', last === null ? t('demo.noData') : Number(last.toFixed(2)).toLocaleString(NUMBER_LOCALE)));
+      if (points && points.length) card.append(sparkline(points));
+      card.append(el('code', m.queries[key], 'small'));
+      return card;
+    }));
+    say(m.prometheus ? '' : t('demo.noPrometheus'));
+  } catch (err) { say(err.message); }
+}
+$('metrics-reload').onclick = loadMetrics;
+
+loadFlowOptions().catch(err => say(err.message));
+flowButtons();

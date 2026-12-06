@@ -9,3 +9,16 @@ header nav+.lang{margin-left:0}
 .method{margin:0 0 24px;color:#4f6b78;font-size:14px}.method summary{cursor:pointer;color:#176066}
 th.num,td.num{text-align:right;font-variant-numeric:tabular-nums}
 @media(max-width:850px){.lang{order:2}}
+
+/* Demo page */
+.tabs{display:flex;flex-wrap:wrap;gap:.4rem;margin:1rem 0}
+.tabs button{background:transparent;color:inherit;border:1px solid currentColor;opacity:.75}
+.tabs button[aria-selected="true"]{opacity:1;font-weight:600;background:var(--accent,#0b6e4f);color:#fff;border-color:transparent}
+.steps{list-style:none;padding:0;display:flex;gap:.5rem;flex-wrap:wrap}
+textarea.code{width:100%;font-family:ui-monospace,monospace;font-size:.9rem;margin:.5rem 0}
+.metric-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));gap:.75rem}
+.metric{border:1px solid rgba(127,127,127,.3);border-radius:8px;padding:.75rem}
+.metric h3{font-size:.9rem;margin:0 0 .25rem}.metric strong{font-size:1.6rem;display:block}
+.metric code{display:block;opacity:.6;margin-top:.25rem;word-break:break-all}
+.spark{width:100%;height:2.2rem}.spark polyline{fill:none;stroke:currentColor;stroke-width:1.5}
+.kpi-line{font-weight:600}.facts{display:grid;grid-template-columns:max-content 1fr;gap:.25rem 1rem}

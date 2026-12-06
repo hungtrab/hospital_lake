@@ -1,5 +1,6 @@
 FROM python:3.12-slim
-RUN pip install --no-cache-dir kafka-python==2.2.15
+# pyarrow + PyYAML: the Demo page generates its example batch with generators/batch_generator.
+RUN pip install --no-cache-dir kafka-python==2.2.15 pyarrow==26.0.0 PyYAML==6.0.3
 WORKDIR /app
 ENV PYTHONPATH=/app PYTHONUNBUFFERED=1
 RUN useradd --uid 10001 --create-home hospital && mkdir /state && chown hospital /state
