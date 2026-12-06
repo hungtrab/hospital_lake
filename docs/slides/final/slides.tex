@@ -39,7 +39,7 @@
 
 \title{HospitalLake}
 \subtitle{Batch and streaming hospital data on a lakehouse\\IT4931 / IT4043E, Group 22}
-\author{\texorpdfstring{Tran Quang Hung 20235502 \quad Vu Thuong Tin 20230081\\Chu Anh Duc 20230081 \quad Dinh Quoc Bao 20235478\\Lecturer: Dr.\ Tran Viet Trung}{Group 22}}
+\author{\texorpdfstring{Tran Quang Hung 20235502 \quad Vu Thuong Tin 20230091\\Chu Anh Duc 20230081 \quad Dinh Quoc Bao 20235478\\Lecturer: Dr.\ Tran Viet Trung}{Group 22}}
 \institute{}
 
 \begin{document}
@@ -61,21 +61,12 @@
 \end{frame}
 
 \begin{frame}{Dataset: MIMIC-IV Clinical Database Demo}
-  \centering
-  \begin{tikzpicture}
-    \foreach \name/\rows/\x in {Patients/100/0, Encounters/275/2.35, Bed events/927/4.7,
-                               Lab results/14{,}540/7.05, Medications/17{,}077/9.4, Vital signs/872/11.75}
-      \node[box=cStream, minimum width=2.15cm, minimum height=1.3cm] at (\x,0)
-        {{\large\bfseries \rows}\\[2pt]\name};
-    \node[note, text width=13cm] at (5.875,-1.0)
-      {Real ICU patients of a US teaching hospital, published by PhysioNet under an open licence, mapped onto our six entities};
-    \node[box=cBad, text width=12.6cm] at (5.875,-2.1)
-      {\textbf{Dates are shifted per patient} into 2110 to 2201.\\
-       Durations and order inside one stay are real; timing between different patients is not.};
-    \node[box, text width=12.6cm] at (5.875,-3.3)
-      {Care units $\to$ 5 departments \quad$\cdot$\quad no bed numbers: a bed ID names the care unit\\
-       Records the contract cannot express (e.g.\ a dose ``1--10'') are counted, not dropped silently};
-  \end{tikzpicture}
+  \begin{itemize}
+    \item \textbf{100 real ICU patients, 275 admissions}, deidentified, published by PhysioNet
+    \item Six entities: 14{,}540 lab results, 17{,}077 medications, 927 bed events, 872 vital signs
+    \item \textbf{Dates shifted per patient}: order inside a stay is real, timing across patients is not
+    \item The same records are also replayed into Kafka: \textbf{34{,}066 events}
+  \end{itemize}
 \end{frame}
 
 % ======================================================================
@@ -236,38 +227,20 @@
 \section{Streaming Path}
 
 \begin{frame}[fragile]{Hospital Events and Replay}
-  \begin{columns}[T]
-    \begin{column}{0.44\textwidth}
-      \scriptsize\textbf{One event (envelope)}
-      \tiny
+  \scriptsize
 \begin{verbatim}
 key: MIMIC-P10023771
-{"event_id": "705a1a00-67d4-...-68c9bc38ec52",
- "event_type": "ADMISSION",
- "event_time": "<replay clock>",
- "source": "mimic-iv-demo-replay",
- "version": 1,
- "payload": {"patient_id": "MIMIC-P10023771",
-   "encounter_id": "MIMIC-E20044587",
-   "department": "ICU",
-   "source_time": "2113-08-25T07:14:59Z"}}
+{"event_id": "705a1a00-67d4-...-68c9bc38ec52",  "event_type": "ADMISSION",
+ "event_time": "<replay clock>",  "source": "mimic-iv-demo-replay",  "version": 1,
+ "payload": {"patient_id": "MIMIC-P10023771", "encounter_id": "MIMIC-E20044587",
+             "department": "ICU", "source_time": "2113-08-25T07:14:59Z"}}
 \end{verbatim}
-      \scriptsize\texttt{event\_id} is a UUID5 of the source record: a resent event keeps its ID.
-    \end{column}
-    \begin{column}{0.54\textwidth}
-      \centering
-      \begin{tikzpicture}
-        \node[note, anchor=west] at (0,1.5) {\scriptsize\textbf{Recorded}: each stay at its own shifted date};
-        \foreach \y/\a/\b in {1.05/0.2/2.6, 0.7/3.4/5.2, 0.35/1.3/4.6}
-          \fill[cStream!45] (\a,\y) rectangle (\b,\y+0.2);
-        \node[note, anchor=west] at (0,-0.25) {\scriptsize\textbf{Replayed}: stays start 0.4\,s apart, inner spacing $\div$ 360{,}000};
-        \foreach \y/\a/\b in {-0.7/0.2/1.3, -1.05/0.6/1.4, -1.4/1.0/2.5}
-          \fill[cStream!80] (\a,\y) rectangle (\b,\y+0.2);
-        \node[box=cStream, text width=6.6cm] at (3.3,-2.4)
-          {Every admission, transfer, lab result, medication order, vital sign and discharge becomes one event: 34{,}066 events for 275 stays};
-      \end{tikzpicture}
-    \end{column}
-  \end{columns}
+  \small
+  \begin{itemize}
+    \item Every admission, transfer, lab result, medication, vital sign and discharge becomes one event
+    \item \texttt{event\_id} is a UUID5 of the source record: a resent event keeps the same ID
+    \item Replay: stays start 0.4\,s apart; time inside a stay is compressed 360{,}000 times
+  \end{itemize}
 \end{frame}
 
 \begin{frame}{Inside Kafka: Topic, Partitions, Replicas}
@@ -336,57 +309,36 @@ key: MIMIC-P10023771
   the latest lifecycle event per encounter. State starts empty, not seeded from batch data.}
 \end{frame}
 
-\begin{frame}{Inside ClickHouse: Versioned Snapshots}
-  \centering
-  \begin{tikzpicture}
-    \node[box=cStream, text width=2.2cm] (sp) at (0,0) {\textbf{Spark}\\one micro-batch\\version $v$};
-    \node[box=cServe, text width=3.1cm] (t1) at (4.1,1.2) {hospital\_snapshots ($v$)};
-    \node[box=cServe, text width=3.1cm] (t2) at (4.1,0) {department\_snapshots ($v$)};
-    \node[box=cServe, text width=3.1cm] (t3) at (4.1,-1.2) {lab\_snapshots ($v$)};
-    \node[box=cServe, text width=2.5cm] (pub) at (7.9,0) {\textbf{then}\\insert $v$ into\\published\_snapshots};
-    \node[box=cServe, text width=2.6cm] (view) at (11.3,0) {\textbf{Views}\\read only the highest published $v$};
-    \draw[arr] (sp) -- (t1.west); \draw[arr] (sp) -- (t2.west); \draw[arr] (sp) -- (t3.west);
-    \draw[arr] (t1.east) -- (pub); \draw[arr] (t2.east) -- (pub); \draw[arr] (t3.east) -- (pub);
-    \draw[arr] (pub) -- (view);
-    \node[note, below=0.1cm of view] {$\to$ website, Grafana};
-    \node[box, text width=12.8cm] at (5.65,-2.7)
-      {A version is visible only after all its tables are written: a dashboard never shows half a batch.\\
-       Column store (ReplacingMergeTree). Small tables for frequent polling; never the source of truth, rebuilt from the stream.};
-  \end{tikzpicture}
+\begin{frame}{ClickHouse: Serving the Current State}
+  \begin{itemize}
+    \item Each micro-batch writes \textbf{version $v$} of three small snapshot tables
+    \item Then $v$ is published; views read only the latest published version
+    \item So the website and Grafana \textbf{never see half a batch}
+    \item A fast cache for polling, rebuilt from the stream; Iceberg stays the source of truth
+  \end{itemize}
 \end{frame}
 
 % ======================================================================
 \section{Deployment and Results}
 
-\begin{frame}{Inside Kubernetes on GKE}
-  \centering
-  \begin{tikzpicture}
-    \foreach \n in {1,...,4} {
-      \node[zone=cStore, minimum width=2.85cm, minimum height=2.1cm, label={[note]above:VM \n\ (2 vCPU, 8\,GB)}] at (\n*3.15-3.15,0.25) {};
-      \node[chip, minimum width=2.3cm, font=\scriptsize] at (\n*3.15-3.15,0.85) {MinIO drive \n};
-      \node[chip=cBatch, minimum width=2.3cm, font=\scriptsize, dashed] at (\n*3.15-3.15,-0.35) {Spark pods (any node)};
-    }
-    \foreach \n in {1,2,3}
-      \node[chip=cStream, minimum width=2.3cm, font=\scriptsize] at (\n*3.15-3.15,0.25) {Kafka broker \n};
-    \node[chip=cServe, minimum width=2.3cm, font=\scriptsize] at (9.45,0.25) {single services};
-    \node[note, text width=12.4cm] at (4.7,-1.15) {Trino, ClickHouse, Iceberg REST catalog, Grafana and the website are single pods placed by the scheduler};
-    \node[box=cStream, text width=3.9cm] at (0.6,-2.4) {\textbf{Operators}\\Strimzi runs Kafka from YAML;\\Spark Operator runs Spark jobs};
-    \node[box, text width=3.9cm] at (4.75,-2.4) {\textbf{MinIO: 4 drives, EC:2}\\each object = 2 data + 2 parity parts; reads survive 2 lost drives, writes 1};
-    \node[box=cBatch, text width=3.9cm] at (8.9,-2.4) {\textbf{CronJobs}\\Gold every hour;\\snapshot expiry every 6\,h};
-  \end{tikzpicture}
-  \slidenote{\texttt{make gke-up} deploys everything; \texttt{make gke-pause} scales to zero VMs and keeps the disks.\\
-  The autoscaler adds a VM (up to 6) when Spark pods find no room.}
+\begin{frame}{Deployment on Kubernetes (GKE)}
+  \begin{itemize}
+    \item \textbf{4 VMs} (2 vCPU, 8\,GB); the autoscaler adds up to 6 when Spark pods find no room
+    \item \textbf{MinIO}: 4 pods, one disk each, erasure coding: survives a lost drive
+    \item \textbf{Kafka}: 3 brokers run by Strimzi; \textbf{Spark} jobs run by the Spark Operator
+    \item Single pods: Trino, ClickHouse, Iceberg catalog, Grafana, website
+    \item CronJobs: Gold every hour, snapshot expiry every 6\,h
+  \end{itemize}
 \end{frame}
 
 \begin{frame}{Streaming Stress Test (single host)}
-  \centering
-  \stat{cStream}{180{,}000}{messages at 100 per second for 30 minutes}\hspace{0.15cm}%
-  \stat{cServe}{0 / 0}{lost / duplicated in Bronze, checked by Kafka offset}\hspace{0.15cm}%
-  \stat{cBatch}{33\,s}{until both queries ran again after a restart at minute 15}\hspace{0.15cm}%
-  \stat{cStream}{20\,s}{largest p95 of a batch, Kafka to ClickHouse}\hspace{0.15cm}%
-  \stat{cStore}{2.75\,GiB}{peak Spark memory}
-  \slidenote{Scope: exactly once is shown for the Bronze ledger in this scenario, not for the whole pipeline.\\
-  Three earlier runs failed (Trino memory, catalog lock, probe timeout); each was fixed and rerun.}
+  \begin{itemize}
+    \item \textbf{180{,}000 messages} at 100 per second for 30 minutes; Spark restarted at minute 15
+    \item Bronze: \textbf{0 lost, 0 duplicated}, checked by Kafka offset
+    \item Both queries running again \textbf{33\,s} after the restart
+    \item Largest p95 per batch, Kafka to ClickHouse: \textbf{20\,s}; peak Spark memory 2.75\,GiB
+    \item Exactly once shown for the Bronze ledger only; three earlier failed runs were fixed
+  \end{itemize}
 \end{frame}
 
 \begin{frame}{Batch Scaling Grid on GKE}
@@ -404,20 +356,12 @@ key: MIMIC-P10023771
 \end{frame}
 
 \begin{frame}{Large Scale Ingestion into Bronze}
-  \centering
-  \stat{cBatch}{4.7\,M}{distinct generated patients}\hspace{0.15cm}%
-  \stat{cBatch}{202.7\,M}{Bronze rows (one 1\,M batch repeated)}\hspace{0.15cm}%
-  \stat{cBatch}{21.8 min}{3.7\,M patients generated and loaded}\hspace{0.15cm}%
-  \stat{cStore}{4.59\,GB}{Iceberg data files}
-  \vspace{0.6em}
-
-  \begin{tikzpicture}
-    \foreach \k in {0,...,7}
-      \node[chip=cBatch, minimum width=0.85cm, minimum height=0.45cm] at (\k*0.95,0) {50k};
-    \node[note, anchor=west] at (7.3,0) {\scriptsize $\cdots$ 74 shards of 50k patients, one Spark task each};
-    \node[note] at (6.0,-0.55) {\scriptsize each task generates its shard with its own seed and ID range and uploads 6 Parquet files; then Bronze loads them};
-  \end{tikzpicture}
-  \slidenote{5 executors (1 core, 2\,GiB) on 4 VMs. Silver and Gold were not rebuilt at this size:\\the complete pipeline is measured up to 30{,}000 patients.}
+  \begin{itemize}
+    \item 74 shards of 50k patients, \textbf{one Spark task each}: generate, upload, load
+    \item \textbf{3.7\,M patients} generated and loaded in \textbf{21.8 min} (5 executors, 1 core, 2\,GiB each)
+    \item In total \textbf{4.7\,M patients, 202.7\,M Bronze rows}, 4.59\,GB of Iceberg files
+    \item Silver and Gold measured only up to 30{,}000 patients
+  \end{itemize}
 \end{frame}
 
 \begin{frame}{Node Failure Recovery}
@@ -439,51 +383,36 @@ key: MIMIC-P10023771
 \section{Conclusion}
 
 \begin{frame}{Conclusion and Limitations}
-  \centering
-  \begin{tikzpicture}
-    \node[box=cBatch, text width=3.9cm, minimum height=2.3cm] at (0,0)
-      {\textbf{Batch path}\\[3pt]Bronze $\to$ Silver $\to$ Gold\\1{,}144 bad MIMIC rows quarantined with reasons\\202.7\,M rows in Bronze};
-    \node[box=cStream, text width=3.9cm, minimum height=2.3cm] at (4.6,0)
-      {\textbf{Streaming path}\\[3pt]Kafka $\to$ Spark $\to$ ClickHouse\\p95 20\,s per batch\\no loss or duplicate in Bronze after a restart};
-    \node[box=cServe, text width=3.9cm, minimum height=2.3cm] at (9.2,0)
-      {\textbf{On Kubernetes}\\[3pt]4 VMs on GKE\\recovered from losing one VM under load in 302\,s};
-    \node[box=cBad, text width=12.6cm] at (4.6,-2.15)
-      {\textbf{Limits}: Trino, ClickHouse and the catalog are single pods\\
-       full pipeline measured up to 30{,}000 patients \;$\cdot$\; stream tested up to 100 events/s\\
-       exactly once shown for Bronze only \;$\cdot$\; batch and stream are not reconciled};
-  \end{tikzpicture}
+  \begin{itemize}
+    \item \textbf{Batch}: Bronze $\to$ Silver $\to$ Gold; 1{,}144 bad MIMIC rows quarantined with reasons
+    \item \textbf{Streaming}: Kafka $\to$ Spark $\to$ ClickHouse; p95 20\,s; no loss or duplicate in Bronze
+    \item \textbf{Kubernetes}: recovered from losing one VM under load in 302\,s
+    \item \textbf{Limits}: single serving pods; tested up to 30{,}000 patients and 100 events/s
+    \item Batch and stream results are not reconciled
+  \end{itemize}
 \end{frame}
 
 \begin{frame}{Team Contributions}
-  \centering
-  \begin{tikzpicture}
-    \node[box=cBatch, text width=5.9cm, minimum height=1.55cm] at (0,0)
-      {\textbf{Tran Quang Hung} (20235502)\\generator and simulator, realtime state, MIMIC import and replay, GKE, experiments, website, Spark ML};
-    \node[box=cStream, text width=5.9cm, minimum height=1.55cm] at (6.5,0)
-      {\textbf{Vu Thuong Tin} (20230081)\\Bronze tables and contracts, Silver clinical rules, local Kafka, clinical aggregations on event time};
-    \node[box=cServe, text width=5.9cm, minimum height=1.55cm] at (0,-1.85)
-      {\textbf{Chu Anh Duc} (20230081)\\Bronze ingestion and retries, data quality metrics, Kafka reader and validation, ClickHouse sink};
-    \node[box, text width=5.9cm, minimum height=1.55cm] at (6.5,-1.85)
-      {\textbf{Dinh Quoc Bao} (20235478)\\Trino setup and checks, Gold metrics, Kafka to Bronze writer, Grafana, observability on Kubernetes};
-  \end{tikzpicture}
+  \small
+  \begin{tabularx}{\textwidth}{@{}llX@{}}
+    \toprule
+    Member & ID & Main work \\ \midrule
+    Tran Quang Hung & 20235502 & generator and simulator, realtime state, MIMIC import and replay, GKE, experiments, website, Spark ML \\
+    Vu Thuong Tin & 20230091 & Bronze tables and contracts, Silver clinical rules, local Kafka, clinical aggregations on event time \\
+    Chu Anh Duc & 20230081 & Bronze ingestion and retries, data quality metrics, Kafka reader and validation, ClickHouse sink \\
+    Dinh Quoc Bao & 20235478 & Trino setup and checks, Gold metrics, Kafka to Bronze writer, Grafana, observability \\
+    \bottomrule
+  \end{tabularx}
 \end{frame}
 
 \begin{frame}{Demo}
-  \begin{columns}[T]
-    \begin{column}{0.5\textwidth}
-      \includegraphics[width=\textwidth, trim=0 330 0 0, clip]{website-dashboard.png}
-    \end{column}
-    \begin{column}{0.48\textwidth}
-      \small
-      \begin{enumerate}
-        \item Pods spread over the 4 nodes
-        \item Admit, transfer, discharge a patient
-        \item Import a batch; Silver checks in SQL
-        \item Live stream: watch the census
-        \item SQL console on Trino and ClickHouse; Grafana
-      \end{enumerate}
-    \end{column}
-  \end{columns}
+  \begin{enumerate}
+    \item Pods spread over the 4 nodes
+    \item Admit, transfer and discharge a patient on the website
+    \item Import a batch; Silver checks in SQL
+    \item Live stream: watch the census change
+    \item SQL console on Trino and ClickHouse; Grafana
+  \end{enumerate}
 \end{frame}
 
 \hustthankyou
