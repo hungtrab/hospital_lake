@@ -1,0 +1,249 @@
+\documentclass[t, aspectratio=169]{beamer}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,booktabs,tabularx,amsmath}
+\def\slideContentLeftMargin{0.5cm}
+\def\slideContentRightMargin{1cm}
+\def\hustHeaderHeight{1cm}
+\def\slideContentBotMargin{3.5cm}
+\usepackage[blue, 169]{beamerthemeHUST}
+\renewcommand{\titlePageTitleX}{-0.5cm}
+\renewcommand{\titlePageTitleY}{-0.5cm}
+\renewcommand{\hustTitleAlign}{\alignLeft}
+\renewcommand{\hustSubtitleAlign}{\alignLeft}
+\renewcommand{\hustAuthorAlign}{\alignLeft}
+\renewcommand{\hustInstAlign}{\alignLeft}
+\graphicspath{{figures/}{images/}}
+\newcommand{\code}[1]{\texttt{\small #1}}
+
+\title{HospitalLake}
+\subtitle{Batch and streaming hospital data on a lakehouse\\IT4931 / IT4043E --- Group 22}
+\author{\texorpdfstring{Tran Quang Hung \quad Vu Thuong Tin \quad Chu Anh Duc \quad Dinh Quoc Bao\\Student IDs: [to be added] \quad Lecturer: [to be added]}{Group 22}}
+\institute{}
+
+\begin{document}
+\husttitlepage
+
+\begin{frame}{Contents}
+  \begin{columns}[T]\begin{column}{0.45\textwidth}\tableofcontents[sections={1-4},hideallsubsections]\end{column}\begin{column}{0.45\textwidth}\tableofcontents[sections={5-7},hideallsubsections]\end{column}\end{columns}
+\end{frame}
+
+\resetPageCount
+\showPageNumber
+\useStyleHustFull
+\useThinBar
+
+\section{Problem and scope}
+
+\begin{frame}{What we built}
+  \begin{itemize}
+    \item A lakehouse that takes hospital data on two paths:
+      \begin{itemize}
+        \item \textbf{batch}: historical files $\to$ Spark $\to$ Iceberg Bronze/Silver/Gold $\to$ Trino
+        \item \textbf{stream}: events $\to$ Kafka $\to$ Structured Streaming $\to$ Iceberg and ClickHouse
+      \end{itemize}
+    \item Both feed Grafana and a website; the system is explained as a Lambda architecture
+    \item Runs on Docker Compose, kind, a 4-node GKE cluster, and a VPS that has run a live simulation since 19 November (11-day stop after its disk filled)
+  \end{itemize}
+  \vspace{0.6em}
+  \textbf{Not in scope:} real patients, diagnosis, clinical advice. Every record is synthetic.
+\end{frame}
+
+\begin{frame}{Data}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{Batch generator}
+      \begin{itemize}
+        \item Six entities: patients, encounters, lab results, medications, vitals, bed events
+        \item Fixed seed, so runs repeat exactly
+        \item Injects duplicates, missing fields and out-of-range values on purpose
+        \item 1{,}000 patients $\approx$ 36{,}000 rows; 30{,}000 patients $\approx$ 1.07 million rows
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf{Live simulator}
+      \begin{itemize}
+        \item Calibrated on Bach Mai Hospital: 5{,}315 visits/day on average
+        \item Arrivals from a time-varying Poisson process
+        \item Registration, consultation, admission, transfer, labs, vitals, discharge
+        \item Every event kept in an outbox with the Kafka offset that acknowledged it
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\section{Architecture}
+
+\begin{frame}{Two paths into one catalog}
+  \centering
+  \includegraphics[width=0.97\textwidth]{fig-architecture.pdf}
+  \vspace{0.3em}
+
+  \small ClickHouse holds only what dashboards read with low latency. Iceberg is the source of truth.
+\end{frame}
+
+\section{Batch layer}
+
+\begin{frame}{Bronze, Silver, Gold: what each layer guarantees}
+  \begin{description}[Bronze]
+    \item[Bronze] Raw rows plus \code{\_source}, \code{\_ingested\_at}, \code{\_batch\_id}. A committed batch ID is compared as a multiset and skipped, so reruns cannot duplicate data.
+    \item[Silver] Types, timestamps and department names normalised; duplicates removed; every rejected row goes to \code{silver.quarantine} with a reason.
+    \item[Gold] Hourly hospital metrics, daily department metrics, lab metrics, ICU occupancy. Recomputed from Silver with a full overwrite; a rerun gave the same result.
+  \end{description}
+  \vspace{0.5em}
+  \textbf{Recorded check:} 36 deliberately broken scenarios $\to$ 39 source rows, 11 Silver rows, 27 quarantined, 1 merged duplicate.
+\end{frame}
+
+\section{Speed layer}
+
+\begin{frame}{One Kafka source, two streaming queries}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{Bronze ledger}
+      \begin{itemize}
+        \item MERGE keyed on (topic, partition, offset)
+        \item A replayed micro-batch inserts only missing positions
+        \item Malformed messages $\to$ quarantine table
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf{Silver and serving}
+      \begin{itemize}
+        \item Dedup by \code{event\_id} under a watermark
+        \item Encounter rules, e.g.\ events after discharge rejected
+        \item Versioned ClickHouse snapshot, published atomically
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \vspace{0.8em}
+  \textbf{Result:} 100 events/s for 30 min with a restart at 15 min $\to$ all 180{,}000 offsets exactly once in Bronze.
+  \vspace{0.3em}
+
+  \small Three earlier runs failed (Trino out of memory, SQLite catalog lock, probes under memory pressure). They stay recorded; the fixes are in the code.
+\end{frame}
+
+\section{Deployment}
+
+\begin{frame}{From one host to four machines}
+  \small
+  \begin{tabularx}{\textwidth}{@{}lXX@{}}
+    \toprule
+    & kind (1 host) & GKE (4 VMs, autoscale to 6) \\ \midrule
+    MinIO & 1 pod, 1 volume & 4 pods on 4 nodes, one erasure set \\
+    Kafka & 1 broker, RF 1 & 3 brokers on 3 nodes, RF 3, min ISR 2 \\
+    Spark state & shared node-local volume & checkpoints and landing zone on MinIO (S3A) \\
+    Website & Cloudflare Worker (VPS) & nginx gateway + Google HTTPS load balancer \\
+    Scheduled jobs & (VPS: loop container) & CronJobs: hourly Gold, 6-hourly snapshot expiry \\
+    \bottomrule
+  \end{tabularx}
+  \vspace{0.6em}
+
+  On one host every Spark pod can share a ReadWriteOnce volume; across machines it cannot, so Spark state moved to MinIO.
+\end{frame}
+
+\begin{frame}{Serving: the website reads the pipeline}
+  \centering
+  \includegraphics[height=0.66\textheight, trim=0 330 0 0, clip]{website-dashboard.png}
+
+  \small Hourly arrivals, waits and conditions come from Trino over Silver; current census from ClickHouse. English and Vietnamese.
+\end{frame}
+
+\section{Evaluation}
+
+\begin{frame}{Losing a whole machine under load}
+  \begin{columns}[T]
+    \begin{column}{0.6\textwidth}
+      \includegraphics[width=\textwidth]{fig-node-failure.pdf}
+    \end{column}
+    \begin{column}{0.38\textwidth}
+      \footnotesize
+      \begin{itemize}
+        \item Deleted VM: a broker, a MinIO drive, an executor
+        \item Kafka still accepted writes (8{,}421 offsets)
+        \item MinIO kept write quorum with 3 of 4 drives
+        \item 9 more serving batches committed
+        \item All drives, brokers, executors ready after 302\,s
+        \item 16{,}797 events once in Bronze
+      \end{itemize}
+      \vspace{0.3em}
+      \scriptsize The script first said FAIL: its check also counted later events. Both results are kept.
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Batch grid: where the time goes}
+  \begin{columns}[T]
+    \begin{column}{0.62\textwidth}
+      \includegraphics[width=\textwidth]{fig-batch-phases.pdf}
+    \end{column}
+    \begin{column}{0.36\textwidth}
+      \small
+      \begin{itemize}
+        \item Silver dominates every run
+        \item 2 $\to$ 4 executors: Silver $-$21--25\,\%, total about $-$10\,\%
+        \item 3$\times$ the data: only about 7\,\% longer, so fixed costs dominate
+        \item One run per cell; nothing above 30k patients
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{A full disk, and what caused it}
+  \centering
+  \includegraphics[width=0.64\textwidth]{fig-vps-disk.pdf}
+  \vspace{0.4em}
+
+  \raggedright\small
+  \begin{itemize}
+    \item One stream commit per minute writes one \code{metadata.json}, each holding the full snapshot history
+    \item Fix: snapshot expiry, orphan metadata removal with before/after row checks, bounded ClickHouse logs
+    \item 76\,GB reclaimed; the warehouse itself needs 0.67\,GB; 4 events Kafka had already deleted were replayed from the outbox
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Spark beyond the core pipeline}
+  \small
+  \begin{tabularx}{\textwidth}{@{}lX@{}}
+    \toprule
+    Feature & What it showed \\ \midrule
+    MLlib, length of stay & $R^2 = 0.7425$; the generator caps $R^2$ near 0.74, so the model learned the rule. Random forest 0.722. \\
+    Pivot / unpivot & Department $\times$ local hour; unpivoted total equals admissions read \\
+    pandas UDAF & Exact p90 length of stay; at most 0.2\,\% from \code{percentile\_approx} \\
+    Bucketed join & Iceberg \code{bucket(16, encounter\_id)}: both shuffle exchanges removed, same result; no speed-up at 12k rows \\
+    \bottomrule
+  \end{tabularx}
+\end{frame}
+
+\section{Lessons and limits}
+
+\begin{frame}{Lessons learned}
+  \begin{enumerate}
+    \item A lakehouse needs maintenance from the first commit
+    \item Choose keys that carry retry semantics: Kafka coordinates for Bronze, event IDs for Silver
+    \item Measure the probe as well as the system; several failures were in our tools
+    \item A single-host cluster hides distribution problems
+    \item Keep failed results next to the re-checks
+  \end{enumerate}
+\end{frame}
+
+\begin{frame}{What we did not show}
+  \begin{itemize}
+    \item ClickHouse, the Iceberg REST catalog and Trino are single replicas
+    \item Batch tests stop at 30{,}000 patients, one run per configuration
+    \item Streaming tested at 100 events/s on one host and 50 events/s on GKE; neither is a limit
+    \item No automatic scaling from Kafka lag
+    \item Hospital layout, staff and patients are invented
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Demo}
+  \begin{enumerate}
+    \item \code{kubectl get pods -n hospital-lake}: MinIO and Kafka spread over the nodes
+    \item Trino: Bronze, Silver and Gold of a batch run
+    \item Website: enable the simulation, follow one visit from registration to discharge
+    \item Raise the load; watch Kafka lag in Grafana
+    \item Delete a node; the stream keeps committing and the pods come back
+  \end{enumerate}
+\end{frame}
+
+\hustthankyou
+\end{document}

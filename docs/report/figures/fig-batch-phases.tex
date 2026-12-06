@@ -1,0 +1,30 @@
+% Where batch time goes on GKE: one stacked bar per benchmark cell.
+% Data: batch-phases.csv, exported from artifacts/gke/batch-benchmark.json.
+\documentclass[tikz,border=2pt]{standalone}
+\input{preamble.tex}
+\usepgfplotslibrary{groupplots}
+\begin{document}
+\pgfplotsset{table/col sep=comma}
+\begin{tikzpicture}
+\begin{axis}[
+  xbar stacked, bar width=10pt, width=12cm, height=5.2cm,
+  xlabel={Wall time (s)}, xmin=0, xmax=1100, xtick={0,200,400,600,800,1000},
+  ytick=data, yticklabels from table={batch-phases.csv}{label},
+  y dir=reverse, enlarge y limits=0.18,
+  legend style={at={(0.5,1.03)}, anchor=south, legend columns=5, draw=none, font=\footnotesize},
+  grid=none, xmajorgrids=true, axis y line*=left, axis x line*=bottom,
+  ylabel={Patients / executors},
+]
+\addplot[fill=cbSky, draw=none]       table[x=generate, y expr=\coordindex, col sep=comma]{batch-phases.csv};
+\addplot[fill=cbYellow, draw=none]    table[x=landing,  y expr=\coordindex, col sep=comma]{batch-phases.csv};
+\addplot[fill=cbOrange, draw=none]    table[x=bronze,   y expr=\coordindex, col sep=comma]{batch-phases.csv};
+\addplot[fill=cbBlue, draw=none]      table[x=silver,   y expr=\coordindex, col sep=comma]{batch-phases.csv};
+\addplot[fill=cbGreen, draw=none]     table[x=gold,     y expr=\coordindex, col sep=comma]{batch-phases.csv};
+\legend{Generate, Session + landing, Bronze, Silver, Gold}
+\node[anchor=west, font=\scriptsize] at (axis cs:895,0) {424 rows/s};
+\node[anchor=west, font=\scriptsize] at (axis cs:800,1) {486 rows/s};
+\node[anchor=west, font=\scriptsize] at (axis cs:952,2) {1{,}197};
+\node[anchor=west, font=\scriptsize] at (axis cs:864,3) {1{,}359};
+\end{axis}
+\end{tikzpicture}
+\end{document}
