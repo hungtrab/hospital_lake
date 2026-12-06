@@ -6,6 +6,7 @@
 \def\hustHeaderHeight{1cm}
 \def\slideContentBotMargin{3.5cm}
 \usepackage[blue, 169]{beamerthemeHUST}
+\newcommand{\pending}[1]{\textcolor{red}{#1}}
 \renewcommand{\titlePageTitleX}{-0.5cm}
 \renewcommand{\titlePageTitleY}{-0.5cm}
 \renewcommand{\hustTitleAlign}{\alignLeft}
@@ -177,7 +178,7 @@
   \includegraphics[height=0.6\textheight, trim=0 330 0 0, clip]{website-dashboard.png}
 
   \raggedright\small
-  Pages: overview, operations dashboard, room map, visit search with journeys, manual admission. English and Vietnamese. Grafana has the same figures for operators.
+  Pages: overview, operations dashboard, room map, visit search with journeys, manual admission, platform demo. English and Vietnamese. Grafana has the same figures for operators.
 \end{frame}
 
 \section{Our setup}
@@ -220,7 +221,8 @@
       \small
       \begin{itemize}
         \item Continuous event feed on the server, used as a long-running load test
-        \item Batch: 10{,}000 and 30{,}000 patients, 0.36 and 1.07 million rows
+        \item Batch grid: 10{,}000 and 30{,}000 patients, 0.36 and 1.07 million rows
+        \item Large batch: 4.7 million patients, 202.7 million Bronze rows, 4.59\,GB of Iceberg files
       \end{itemize}
     \end{column}
   \end{columns}
@@ -255,6 +257,28 @@
       \end{itemize}
     \end{column}
   \end{columns}
+\end{frame}
+
+\begin{frame}{Large batch: 4.7 million patients}
+  \small
+  Generation split into shards of 50{,}000 patients; each Spark task writes its shard to MinIO, then Bronze loads it.
+  \vspace{0.5em}
+
+  \begin{tabular}{@{}lrrrrr@{}}
+    \toprule
+    Batch & Patients & Rows & Generate & Bronze & Total \\ \midrule
+    \texttt{scale-3700k} & 3.7\,M & 131.6\,M & 9.2 min & 11.9 min & 21.8 min \\
+    \texttt{scale-1m-b} & 1.0\,M & 35.6\,M & 4.2 min & 4.7 min & 9.8 min \\
+    Silver + Gold & 4.7\,M & 202.7\,M & \multicolumn{2}{c}{\pending{[duration]}} & \pending{[total]} \\
+    \bottomrule
+  \end{tabular}
+  \vspace{0.5em}
+
+  \begin{itemize}
+    \item 5 executors (1 core, 2\,GiB), 4 VMs; one run each
+    \item Shards carry their own seed and ID prefix, so IDs never collide
+    \item Iceberg data files after loading: 4.59\,GB
+  \end{itemize}
 \end{frame}
 
 \begin{frame}{Losing a machine under load}
@@ -292,7 +316,8 @@
 \begin{frame}{Limits}
   \begin{itemize}
     \item ClickHouse, Trino and the Iceberg catalog run as single copies
-    \item Batch tested up to 30{,}000 patients; streaming up to 100 events/s
+    \item Silver/Gold timed in a grid up to 30{,}000 patients; the 4.7\,M-patient run is a single measurement
+    \item Streaming tested up to 100 events/s
     \item No automatic scaling from Kafka lag; executors are changed by hand
     \item Real data has only 100 patients; the feed is a replay, not a live hospital link
   \end{itemize}
@@ -302,12 +327,12 @@
 
 \begin{frame}{Demo}
   \begin{enumerate}
-    \item Kubernetes: services spread over the nodes
-    \item Trino: Bronze, Silver and Gold of the imported MIMIC-IV data
-    \item Replay the MIMIC-IV feed; the census and ICU count change
-    \item Website: admit a demo patient, follow it on the room map
-    \item Transfer the patient to ICU; the ICU count changes
-    \item Dashboard: Kafka acknowledgements and the latest ClickHouse update
+    \item Kubernetes: services spread over the nodes (\texttt{kubectl get pods -o wide})
+    \item Demo page, patient flow: admit, transfer to ICU, discharge; journey read back from Silver
+    \item Batch import: an example batch into Bronze, Silver quality checks on it
+    \item Stored data: rows, files and size of every Iceberg and ClickHouse table
+    \item Live stream: start, watch the census, flush
+    \item SQL console on Trino and ClickHouse; Prometheus metrics; Grafana
   \end{enumerate}
 \end{frame}
 
