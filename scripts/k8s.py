@@ -282,6 +282,7 @@ def main():
     parser.add_argument('--shard-patients',type=int,default=0,help='batch: distributed generation, patients per shard')
     parser.add_argument('--stop-after',choices=['bronze','gold'],default='gold',help='batch: stop after Bronze')
     parser.add_argument('--shuffle-partitions',type=int,default=0,help='batch: spark.sql.shuffle.partitions')
+    parser.add_argument('--silver-entities',nargs='+',default=[],choices=['patients','encounters','lab_results','bed_events','medications','vitals'],help='batch: rebuild only these Silver tables, then Gold')
     parser.add_argument('--executor-cores',type=int,help='batch: cores per executor (GKE requests the same)')
     parser.add_argument('--executor-memory',help='batch: executor heap, e.g. 6g')
     parser.add_argument('--node-pool',help='batch: schedule driver and executors on this GKE node pool')
@@ -294,6 +295,8 @@ def main():
         parser.error('patients, executors and rate must be positive')
     if args.start_at=='silver' and args.stop_after=='bronze':
         parser.error('--start-at silver with --stop-after bronze leaves nothing to run')
+    if args.silver_entities and args.stop_after=='bronze':
+        parser.error('--silver-entities needs Silver to run; drop --stop-after bronze')
     if args.batch_id is not None and not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', args.batch_id):
         parser.error('batch-id must contain only letters, digits, underscores or hyphens')
     if not all((BIN/name).is_file() for name in ['kind','kubectl','helm']):
@@ -335,6 +338,8 @@ def main():
                 obj['spec']['arguments']+=['--stop-after','bronze']
             if args.shuffle_partitions:
                 obj['spec']['arguments']+=['--shuffle-partitions',str(args.shuffle_partitions)]
+            if args.silver_entities:
+                obj['spec']['arguments']+=['--silver-entities',*args.silver_entities]
             executor=obj['spec']['executor']
             if args.executor_cores:
                 executor['cores']=args.executor_cores
