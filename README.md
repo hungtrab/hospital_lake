@@ -447,6 +447,8 @@ Bronze DDL.
 For the actual REST/MinIO pipeline, generate immutable Parquet inputs with
 `make generate-data`, start the stack with `make up`, then run
 `make bootstrap-bronze` to create the existing source-controlled table contracts.
+A catalog created before the synthetic patient identity columns needs
+`make migrate-patient-identity` once (adds and backfills `full_name`/`national_id`).
 Export the settings from `.env`
 as shown above; host-side jobs need reachable endpoints (for example,
 `http://localhost:9000` and `http://localhost:8181` if those ports are published).

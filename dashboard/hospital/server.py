@@ -190,7 +190,7 @@ class Application:
                 FROM visits WHERE {where} ORDER BY updated DESC,encounter_id
                 OFFSET {(int(page)-1)*size} ROWS LIMIT {size+int(paged)}""")
             keys = ['patient_id','encounter_id','department','last_event','event_time','status']
-            items = [dict(zip(keys,row), **identity(row[0])) for row in rows[:size] if row[0]]
+            items = [dict(zip(keys,row), **(identity(row[0]) if row[0] else {})) for row in rows[:size]]
             return dict(items=items, more=len(rows)>size, as_of=as_of) if paged else items
 
         if not conditions and page == '1' and 'as_of' not in filters:

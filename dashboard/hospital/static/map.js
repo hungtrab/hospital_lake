@@ -153,7 +153,10 @@ function draw() {
   }
   for (const p of chosen.patients) {
     const card = el('article', undefined, 'occupant');
-    card.append(el('strong', p.full_name || p.patient), el('p', [p.full_name ? p.patient : null, p.national_id ? t('common.nationalId', {id: p.national_id}) : null].filter(Boolean).join(' · ')), el('p', term(p.status) + ' · ' + dateTime(p.since)), el('p', t('map.visit', {id: p.encounter})));
+    const ids = [p.full_name ? p.patient : null, p.national_id ? t('common.nationalId', {id: p.national_id}) : null].filter(Boolean);
+    card.append(el('strong', p.full_name || p.patient));
+    if (ids.length) card.append(el('p', ids.join(' · ')));
+    card.append(el('p', term(p.status) + ' · ' + dateTime(p.since)), el('p', t('map.visit', {id: p.encounter})));
     if (p.bed) card.append(el('p', t('map.bed', {id: p.bed})));
     if (p.specialty) card.append(el('p', term(p.specialty)));
     // Simulated names carry the Vietnamese title "BS." (doctor); the English label already says Doctor.

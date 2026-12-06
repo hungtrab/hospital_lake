@@ -5,11 +5,12 @@ citizen-ID number from the patient ID alone, so one patient looks the same
 everywhere and no identity table has to be stored or joined.
 
 The values are fake on purpose:
-- names are random combinations of common surnames, middle and given names;
-  middle and given names are unisex so the name never contradicts ``gender``;
+- names are random combinations of common surnames, middle and given names; they
+  ignore ``gender``, so some names read as the other gender;
 - the 12-digit number has the shape of a Vietnamese citizen ID (CCCD) but starts
   with province code ``000``, which is not assigned to any province, so it can
-  never be the number of a real person.
+  never be the number of a real person. It is not a key: about 1 in 2,000
+  numbers repeats at a million patients.
 """
 
 from __future__ import annotations
