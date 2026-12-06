@@ -92,7 +92,7 @@ gke-watch:
 gke-resize:
 	$(GKE_SH) gcloud container clusters resize $(GKE_POOL) --num-nodes $(NODES) --quiet
 gke-scale:
-	$(GKE_KUBECTL) scale $(if $(filter clickhouse minio,$(SERVICE)),statefulset,deploy)/$(SERVICE) --replicas=$(REPLICAS)
+	$(GKE_KUBECTL) scale $(if $(filter clickhouse minio iceberg-rest,$(SERVICE)),statefulset,deploy)/$(SERVICE) --replicas=$(REPLICAS)
 gke-stop-stream:
 	$(GKE_KUBECTL) delete sparkapplication hospital-stream --ignore-not-found
 gke-stop-producer:

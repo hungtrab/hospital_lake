@@ -6,10 +6,8 @@
 <nav class="tabs" role="tablist" aria-label="Demo sections">
 <button role="tab" data-tab="flow" aria-selected="true" data-i18n="demo.tabFlow">1 · Patient flow</button>
 <button role="tab" data-tab="batch" data-i18n="demo.tabBatch">2 · Batch import</button>
-<button role="tab" data-tab="storage" data-i18n="demo.tabStorage">3 · Stored data</button>
-<button role="tab" data-tab="stream" data-i18n="demo.tabStream">4 · Live stream</button>
-<button role="tab" data-tab="sql" data-i18n="demo.tabSql">5 · SQL</button>
-<button role="tab" data-tab="metrics" data-i18n="demo.tabMetrics">6 · Prometheus</button></nav>
+<button role="tab" data-tab="data" data-i18n="demo.tabData">3 · Data &amp; SQL</button>
+<button role="tab" data-tab="live" data-i18n="demo.tabLive">4 · Realtime</button></nav>
 <p id="demo-message" class="notice" role="status" hidden></p>
 
 <section class="panel" data-panel="flow"><h2 data-i18n="demo.flowTitle">One synthetic patient from admission to discharge</h2>
@@ -33,26 +31,26 @@
 <button type="button" id="batch-run" data-i18n="demo.batchRun">Import example batch</button>
 <div id="batch-result"></div></section>
 
-<section class="panel" data-panel="storage" hidden><div class="section-title"><h2 data-i18n="demo.storageTitle">Data stored in MinIO (Iceberg) and ClickHouse</h2><button type="button" id="storage-reload" class="secondary" data-i18n="common.refresh">Refresh</button></div>
+<section class="panel" data-panel="data" hidden><div class="section-title"><h2 data-i18n="demo.storageTitle">Data stored in MinIO (Iceberg) and ClickHouse</h2><button type="button" id="storage-reload" class="secondary" data-i18n="common.refresh">Refresh</button></div>
 <p id="storage-total" class="kpi-line"></p>
 <div class="table-wrap"><table><thead><tr><th data-i18n="demo.thTable">Table</th><th class="num" data-i18n="demo.thRows">Rows</th><th class="num" data-i18n="demo.thFiles">Files</th><th class="num" data-i18n="demo.thSize">Size</th><th></th></tr></thead><tbody id="storage-rows"></tbody></table></div>
 <h3 data-i18n="demo.clickhouseTitle">ClickHouse serving tables</h3>
 <div class="table-wrap"><table><thead><tr><th data-i18n="demo.thTable">Table</th><th class="num" data-i18n="demo.thRows">Rows</th><th class="num" data-i18n="demo.thSize">Size</th></tr></thead><tbody id="clickhouse-rows"></tbody></table></div>
 <div id="preview"></div></section>
 
-<section class="panel" data-panel="stream" hidden><h2 data-i18n="demo.streamTitle">Live event stream</h2>
+<section class="panel" data-panel="live" hidden><h2 data-i18n="demo.streamTitle">Live event stream</h2>
 <p class="muted small" data-i18n="demo.streamLead">Start or pause the live event generator. Flush also discharges the patients admitted on this site.</p>
 <div class="filter-bar"><button type="button" id="stream-start" data-i18n="demo.streamStart">Start stream</button><button type="button" id="stream-pause" class="secondary" data-i18n="demo.streamPause">Pause</button><button type="button" id="stream-flush" class="secondary" data-i18n="demo.streamFlush">Flush</button></div>
 <dl id="stream-status" class="facts"></dl></section>
 
-<section class="panel" data-panel="sql" hidden><h2 data-i18n="demo.sqlTitle">SQL console (read-only)</h2>
+<section class="panel" data-panel="data" hidden><h2 data-i18n="demo.sqlTitle">SQL console (read-only)</h2>
 <form id="sql-form"><div class="filter-bar"><label><span data-i18n="demo.engine">Engine</span><select id="sql-engine"><option value="trino">Trino · Iceberg lakehouse</option><option value="clickhouse">ClickHouse · serving</option></select></label>
 <label><span data-i18n="demo.examples">Examples</span><select id="sql-example"></select></label></div>
 <textarea id="sql-text" rows="6" spellcheck="false" maxlength="4000" class="code"></textarea>
 <button type="submit" data-i18n="demo.sqlRun">Run</button> <span id="sql-meta" class="muted small"></span></form>
 <div id="sql-result" class="table-wrap"></div></section>
 
-<section class="panel" data-panel="metrics" hidden><div class="section-title"><h2 data-i18n="demo.metricsTitle">Prometheus: streaming health, last 30 minutes</h2><button type="button" id="metrics-reload" class="secondary" data-i18n="common.refresh">Refresh</button></div>
+<section class="panel" data-panel="live" hidden><div class="section-title"><h2 data-i18n="demo.metricsTitle">Prometheus: streaming health, last 30 minutes</h2><button type="button" id="metrics-reload" class="secondary" data-i18n="common.refresh">Refresh</button></div>
 <div id="metrics-grid" class="metric-grid"></div><p class="muted small" data-i18n="demo.metricsNote">Live from Prometheus.</p></section>
 </main>
 <script defer src="/i18n.js"></script><script defer src="/shared.js"></script><script defer src="/demo.js"></script></body></html>

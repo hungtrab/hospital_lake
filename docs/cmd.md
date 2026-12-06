@@ -12,11 +12,11 @@ needed. Website steps (click by click) are in [demo-guide.md](demo-guide.md).
 | Turn it back on | `make gke-resume` then `make gke-stream` |
 | Check everything works | `make gke-smoke` |
 | Stop one service | `make gke-scale SERVICE=trino REPLICAS=0` |
-| Start it again | `make gke-scale SERVICE=trino REPLICAS=1` |
+| Start it again | `make gke-scale SERVICE=trino REPLICAS=1` (`web` normally runs 2) |
 | Stop / start the stream job | `make gke-stop-stream` / `make gke-stream` |
 
-`SERVICE` can be `trino`, `grafana`, `prometheus`, `hospital-api`, `web`,
-`clickhouse` or `minio`.
+`SERVICE` can be `trino`, `grafana`, `prometheus`, `hospital-api`, `web` or
+`clickhouse`. Do not scale MinIO: its four pods form one storage set.
 
 ## Add a machine
 
@@ -26,7 +26,8 @@ needed. Website steps (click by click) are in [demo-guide.md](demo-guide.md).
 | Go to 5 machines | `make gke-resize NODES=5` |
 | Back to 4 | `make gke-resize NODES=4` |
 
-The cluster also adds machines by itself (up to 6) when pods do not fit.
+The cluster also adds machines by itself (up to 6) when pods do not fit, and
+removes idle ones down to 4, so a manual resize to 5 may not stay.
 
 ## Run each part by hand
 
@@ -71,12 +72,12 @@ Open a second terminal with `make gke-watch` to see pods stop and come back
 | Scenario | Command | What happens |
 |---|---|---|
 | Kill a Spark executor | `make gke-kill-executor` | a new executor starts, the stream continues |
-| Kill the stream driver | `make gke-kill-driver` | the job restarts from its checkpoint, no duplicates |
+| Kill the stream driver | `make gke-kill-driver` | the job restarts from its checkpoint; `event_id` deduplication prevents double counting |
 | Kill a Kafka broker | `make gke-kill-broker` | the other 2 brokers keep accepting events |
 | Kill a MinIO drive | `make gke-kill-minio` | storage keeps working on 3 of 4 drives |
 | Restart ClickHouse | `make gke-kill-clickhouse` | comes back with the same data |
 | Heavy load | `make gke-produce K8S_RATE=300` | Kafka backlog rises on the Demo → Prometheus tab |
-| Then scale out | `make gke-stream K8S_EXECUTORS=4` | the backlog goes down |
+| Then scale out | `make gke-stream K8S_EXECUTORS=4` | the stream restarts with 4 executors; watch whether the backlog shrinks (not measured at this rate) |
 
 Losing a whole machine was measured once (report section 8.4); it takes several
 minutes, so it is not part of the live demo.
@@ -86,5 +87,5 @@ minutes, so it is not part of the live demo.
 | You see | Run |
 |---|---|
 | A pod stuck in `Pending` or restarting | `make gke-logs POD=<name>`; usually not enough CPU: wait or stop an unused service |
-| The website shows old numbers | `make gke-status` → if `hospital-stream` is missing: `make gke-stream` |
+| The website shows old numbers | `make gke-status` → if `hospital-stream` is missing: `make gke-stream`; if it is `FAILED`: `make gke-stop-stream` then `make gke-stream` |
 | Commands ask for a Google login | `gcloud auth login` |
