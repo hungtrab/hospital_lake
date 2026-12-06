@@ -49,7 +49,7 @@ def main():
                              '(needs --landing-uri); 0 keeps single-process generation on the driver')
     parser.add_argument('--first-shard', type=int, default=0,
                         help='distributed generation: start at this shard number so a follow-up batch '
-                             'adds new patient IDs (previous batch patients / shard size)')
+                             'adds new patient IDs (the previous batch's shard count: its patients / shard size, rounded up)')
     parser.add_argument('--start-at', choices=('generate', 'silver'), default='generate',
                         help='silver: skip generation and Bronze; rebuild Silver/Gold from all Bronze batches')
     parser.add_argument('--stop-after', choices=('bronze', 'gold'), default='gold',
