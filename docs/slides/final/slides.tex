@@ -137,6 +137,233 @@
   \textbf{On real data:} 1{,}144 rows quarantined with a reason: 1{,}138 prescriptions (721 ending before they start, 428 with a zero dose, 11 both) and 6 lab results without a value. All other rows reached Silver.
 \end{frame}
 
+\section{Data Processing in Detail}
+
+\begin{frame}{Bronze: Six Raw Tables}
+  \scriptsize
+  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}Xl@{}}
+    \toprule
+    Table & Source fields (all nullable, stored as received) & Partition \\ \midrule
+    \texttt{patients\_raw} & patient\_id, gender, birth\_year, city, full\_name, national\_id, created\_at & none \\
+    \texttt{encounters\_raw} & encounter\_id, patient\_id, encounter\_type, department, admission\_time, discharge\_time, status & day of admission\_time \\
+    \texttt{lab\_results\_raw} & lab\_result\_id, patient\_id, encounter\_id, test\_code, test\_name, result\_value, unit, reference\_low, reference\_high, is\_abnormal, measured\_at & day of measured\_at \\
+    \texttt{medications\_raw} & medication\_id, patient\_id, encounter\_id, drug\_name, dose, dose\_unit, route, start\_time, end\_time & day of start\_time \\
+    \texttt{vitals\_raw} & measurement\_id, patient\_id, encounter\_id, heart\_rate, spo2, systolic\_bp, diastolic\_bp, temperature, measured\_at & day of measured\_at \\
+    \texttt{bed\_events\_raw} & event\_id, patient\_id, encounter\_id, department, bed\_id, event\_type, event\_time & day of event\_time \\
+    \bottomrule
+  \end{tabularx}
+  \vspace{0.5em}
+
+  \scriptsize\textbf{Metadata on every row:} \texttt{\_source} (input file), \texttt{\_ingested\_at}, \texttt{\_batch\_id} (e.g.\ \texttt{mimic-iv-demo-2-2}), \texttt{\_schema\_version} = 1; \texttt{\_event\_id} only when the source has an \texttt{event\_id} (bed events).\\
+  Iceberg v2, Parquet files of about 128\,MB. Nullable fields keep bad rows for Silver to judge. Bootstrap checks schema, partitions and properties against the DDL; it never rewrites a table.
+\end{frame}
+
+\begin{frame}{Bronze: How Rows Are Loaded}
+  \begin{columns}[T]
+    \begin{column}{0.5\textwidth}
+      \small\textbf{Batch files}\\[0.2em]
+      \scriptsize
+      \begin{enumerate}
+        \item Read the six Parquet files of one batch; record the file path in \texttt{\_source}
+        \item Batch ID already in Bronze: compare old and new rows as multisets (both directions of \texttt{exceptAll})
+          \begin{itemize}
+            \item equal: skip, nothing is added
+            \item different: fail, a changed file needs a new batch ID
+          \end{itemize}
+        \item New batch ID: append with \texttt{\_ingested\_at}, \texttt{\_batch\_id}, \texttt{\_event\_id}, \texttt{\_schema\_version}; writes clustered by partition
+        \item \texttt{make verify-bronze}: row counts and ID checksums against the source files
+      \end{enumerate}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \small\textbf{Event stream}\\[0.2em]
+      \scriptsize
+      \texttt{bronze.stream\_events\_raw}: \texttt{\_kafka\_topic}, \texttt{\_kafka\_partition}, \texttt{\_kafka\_offset}, \texttt{\_kafka\_timestamp}, \texttt{raw\_payload} (original bytes), \texttt{\_source}, \texttt{\_ingested\_at}, \texttt{\_batch\_id}, \texttt{\_event\_id}, \texttt{\_schema\_version}, \texttt{event\_time}
+      \begin{itemize}
+        \item \texttt{MERGE} on (topic, partition, offset): a batch processed again after a crash inserts only missing offsets
+        \item Invalid JSON, wrong envelope or invalid payload: same columns plus \texttt{error\_reason} in \texttt{stream\_events\_quarantine}
+        \item Duplicate event IDs are kept here; they are removed in Silver
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Silver: Tables and Fields}
+  \scriptsize
+  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}Xl@{}}
+    \toprule
+    Silver table & Change from Bronze & Partition \\ \midrule
+    \texttt{patients} & gender in upper case (M, F, O); empty city becomes null & none \\
+    \texttt{encounters} & encounter\_type and status in lower case; canonical department; \textbf{+ length\_of\_stay\_hours} & month of admission\_time \\
+    \texttt{lab\_results} & test\_code in upper case; test\_name and unit taken from the lab dictionary; \textbf{is\_abnormal recomputed} & month of measured\_at \\
+    \texttt{medications} & route in lower case; drug\_name and dose\_unit trimmed & month of start\_time \\
+    \texttt{vitals} & values unchanged, only validated & month of measured\_at \\
+    \texttt{bed\_events} & canonical department; event\_type in lower case & month of event\_time \\
+    \texttt{quarantine} & \texttt{entity}, \texttt{record\_key}, \texttt{reason\_codes} (array), \texttt{raw\_record} (the Bronze row as JSON) & entity \\
+    \bottomrule
+  \end{tabularx}
+  \vspace{0.5em}
+
+  Ingestion metadata is replaced by lineage: \texttt{\_bronze\_batch\_id} (earliest Bronze batch that holds the record) and \texttt{\_processed\_at}.\\[0.3em]
+  Department spellings such as \texttt{ER}, \texttt{ED}, \texttt{Intensive Care}, \texttt{CARDIO}, \texttt{IM}, \texttt{SURG} map to five canonical names; an unknown spelling stays null and is quarantined, never guessed.\\[0.3em]
+  Monthly partitions: daily partitions would create many tiny files at this data size.
+\end{frame}
+
+\begin{frame}{Silver: Processing Steps for Each Entity}
+  \small
+  \begin{enumerate}
+    \item \textbf{Collapse exact duplicates:} rows with identical source columns (e.g.\ one file loaded under two batch IDs) become one row; the earliest \texttt{\_batch\_id} is kept
+    \item \textbf{Prepare:} join Silver tables already built for foreign keys (encounters $\to$ patients; clinical entities $\to$ encounters) and compute canonical values
+    \item \textbf{Required fields:} a missing value gives \texttt{MISSING\_<FIELD>}
+    \item \textbf{Entity rules:} each failed rule adds a reason code (next slide)
+    \item \textbf{Duplicate keys:} rows that share a key but differ in content are all quarantined with \texttt{DUPLICATE\_KEY}; none is chosen
+    \item \textbf{Write:} valid rows overwrite \texttt{silver.<entity>}; rejected rows overwrite the partition of this entity in \texttt{silver.quarantine}
+  \end{enumerate}
+  \vspace{0.3em}
+  \scriptsize Order: patients $\to$ encounters $\to$ lab results, bed events, medications, vitals. Each run rebuilds Silver from all of Bronze, so a rerun gives the same rows; row counts of every step are logged.
+\end{frame}
+
+\begin{frame}{Silver: Validation Rules}
+  \scriptsize
+  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    Entity & Reason codes \\ \midrule
+    Patients & \texttt{INVALID\_GENDER} (not M, F, O); \texttt{IMPLAUSIBLE\_BIRTH\_YEAR} (before 1900 or after the record date) \\
+    Encounters & \texttt{UNKNOWN\_PATIENT}; \texttt{UNKNOWN\_DEPARTMENT}; \texttt{INVALID\_ENCOUNTER\_TYPE}; \texttt{INVALID\_STATUS}; \texttt{DISCHARGE\_BEFORE\_ADMISSION}; \texttt{STATUS\_DISCHARGE\_MISMATCH} (discharged without a discharge time, or admitted with one) \\
+    All clinical entities & \texttt{UNKNOWN\_ENCOUNTER}; \texttt{ENCOUNTER\_PATIENT\_MISMATCH} (patient differs from the patient of the encounter) \\
+    Lab results & \texttt{UNKNOWN\_LAB\_TEST}; \texttt{LAB\_TEST\_NAME\_MISMATCH}; \texttt{UNSUPPORTED\_LAB\_UNIT}; \texttt{INVALID\_LAB\_VALUE} (null, NaN, infinite); \texttt{INVALID\_REFERENCE\_RANGE} (low $>$ high) \\
+    Medications & \texttt{INVALID\_DOSE} (not finite or $\le 0$); \texttt{END\_BEFORE\_START} \\
+    Vital signs & \texttt{INVALID\_HEART\_RATE} ($\le 0$); \texttt{INVALID\_SPO2} (outside 0 to 100); \texttt{INVALID\_BLOOD\_PRESSURE} ($\le 0$ or systolic $<$ diastolic); \texttt{INVALID\_TEMPERATURE} (outside 25 to 45\,\textdegree C) \\
+    Bed events & \texttt{UNKNOWN\_DEPARTMENT}; \texttt{INVALID\_BED\_EVENT\_TYPE} (not assigned, transferred, released) \\
+    \bottomrule
+  \end{tabularx}
+  \vspace{0.5em}
+
+  Every entity can also get \texttt{MISSING\_<FIELD>} and \texttt{DUPLICATE\_KEY}. A row keeps all its codes: 11 MIMIC prescriptions carry both \texttt{END\_BEFORE\_START} and \texttt{INVALID\_DOSE}. Bounds on vital signs are data quality limits, not clinical advice.
+\end{frame}
+
+\begin{frame}{Gold: Tables and How They Are Computed}
+  \scriptsize
+  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}p{4.3cm}>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    Gold table & Fields & Computation from Silver \\ \midrule
+    \texttt{hospital\_hourly\_metrics} & hour, current\_patients, admissions, discharges, transfers, active\_icu\_patients, abnormal\_lab\_results & One row for every UTC hour from the first admission to the cutoff; current\_patients = running sum of admissions $-$ discharges; transfers from bed events \\
+    \texttt{department\_daily\_metrics} & date, department, admissions, discharges, unique\_patients, avg\_length\_of\_stay\_hours, bed\_utilization & Each stay is split into days; bed\_utilization = occupied hours / (capacity $\times$ 24); length of stay counted on the discharge date \\
+    \texttt{lab\_daily\_metrics} & date, test\_name, total\_tests, abnormal\_tests, abnormal\_rate & abnormal\_rate = abnormal\_tests / total\_tests \\
+    \texttt{icu\_occupancy} & timestamp, occupied\_beds, total\_beds, available\_beds, occupancy\_rate & occupied\_beds = active ICU stays in the hour; occupancy\_rate = occupied / ICU capacity \\
+    \bottomrule
+  \end{tabularx}
+  \vspace{0.5em}
+
+  Full overwrite from Silver on each run. A cutoff (\texttt{GOLD\_AS\_OF}) closes open stays, so a rerun gives the same output. Capacities come from configuration (\texttt{GOLD\_BED\_CAPACITIES}, default ICU = 20) and are never inferred from events. The job fails if Silver has a duplicate encounter ID or a department without a capacity.
+\end{frame}
+
+\begin{frame}{Example: One ICU Admission from MIMIC-IV in Bronze}
+  \tiny
+  \textbf{\texttt{encounters\_raw}} \hfill partition \texttt{admission\_time\_day=2113-08-25}\\
+  \begin{tabularx}{\textwidth}{@{}lllllll@{}}
+    \toprule
+    encounter\_id & patient\_id & encounter\_type & department & admission\_time & discharge\_time & status \\ \midrule
+    \texttt{MIMIC-E20044587} & \texttt{MIMIC-P10023771} & inpatient & ICU & 2113-08-25 07:15 & 2113-08-30 14:15 & discharged \\
+    \bottomrule
+  \end{tabularx}\\[0.4em]
+  \textbf{\texttt{bed\_events\_raw}} (3 rows)\\
+  \begin{tabularx}{\textwidth}{@{}llllX@{}}
+    \toprule
+    event\_id & department & bed\_id & event\_type & event\_time \\ \midrule
+    \texttt{MIMIC-B33177122} & ICU & \texttt{ICU-CardiacVascularI} & transferred & 2113-08-25 09:32 \\
+    \texttt{MIMIC-B32853830} & CARDIOLOGY & \texttt{CARDIOLOGY-CardiacSurgery} & transferred & 2113-08-27 16:27 \\
+    \texttt{MIMIC-B32553923} & CARDIOLOGY & \texttt{CARDIOLOGY-CardiacSurgery} & released & 2113-08-30 14:19 \\
+    \bottomrule
+  \end{tabularx}\\[0.4em]
+  \textbf{\texttt{lab\_results\_raw}} (2 of 48) and \textbf{\texttt{medications\_raw}} (3 of 83)\\
+  \begin{tabularx}{\textwidth}{@{}lllllX@{}}
+    \toprule
+    ID & item & value & unit / route & range or time & flag in source \\ \midrule
+    \texttt{MIMIC-L279862} & GLU, Glucose & 111.0 & mg/dL & 70 to 100 & is\_abnormal = true \\
+    \texttt{MIMIC-L279865} & NA, Sodium & 141.0 & mmol/L & 133 to 145 & is\_abnormal = false \\
+    \texttt{\ldots-96632482-13920} & Metoprolol Tartrate & 37.5 mg & po/ng & start 08-26 20:00, end 08-26 09:00 & \\
+    \texttt{\ldots-21364120-108} & Insulin & 0.0 UNIT & sc & 08-27 17:00 to 08-30 18:00 & \\
+    \texttt{\ldots-68522790-522} & Amlodipine & 5.0 mg & po & 08-29 10:00 to 08-30 18:00 & \\
+    \bottomrule
+  \end{tabularx}\\[0.4em]
+  \scriptsize Every row also carries \texttt{\_source} (path of its Parquet file), \texttt{\_batch\_id} = \texttt{mimic-iv-demo-2-2}, \texttt{\_schema\_version} = 1, \texttt{\_ingested\_at}; \texttt{\_event\_id} is set only on the bed events. All rows are stored, including the two invalid prescriptions.
+\end{frame}
+
+\begin{frame}{Example: Bronze to Silver}
+  \scriptsize
+  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    Record & Checks & Result \\ \midrule
+    Encounter \texttt{E20044587} & patient known; ICU is canonical; discharge after admission; status discharged with a discharge time & \texttt{silver.encounters}, with length\_of\_stay\_hours = 127.0 \\
+    Lab Glucose 111 & code GLU known; unit mg/dL expected; values finite; range valid & Silver; is\_abnormal recomputed: 111 $>$ 100 $\to$ true \\
+    Lab Sodium 141 & code NA $\to$ Sodium, unit mmol/L & Silver; 133 $\le$ 141 $\le$ 145 $\to$ false (range ends count as normal) \\
+    Metoprolol & end 09:00 is before start 20:00 & \texttt{silver.quarantine}, [\texttt{END\_BEFORE\_START}] \\
+    Insulin, dose 0 & dose must be $> 0$ & \texttt{silver.quarantine}, [\texttt{INVALID\_DOSE}] \\
+    Amlodipine 5 mg & all rules pass & \texttt{silver.medications}, route \texttt{po} \\
+    3 bed events & encounter known; departments canonical; types valid & \texttt{silver.bed\_events} \\
+    \bottomrule
+  \end{tabularx}
+  \vspace{0.4em}
+
+  \textbf{Quarantine row:} \texttt{entity} = medications, \texttt{record\_key} = \texttt{MIMIC-M10023771-96632482-13920}, \texttt{reason\_codes} = [END\_BEFORE\_START], \texttt{raw\_record} = the complete Bronze row as JSON, \texttt{\_bronze\_batch\_id} = \texttt{mimic-iv-demo-2-2}.\\[0.3em]
+  \textbf{This admission:} 48 lab results $\to$ 48 in Silver (14 abnormal); 83 prescriptions $\to$ 81 in Silver and 2 in quarantine.
+\end{frame}
+
+\begin{frame}{Example: Silver to Gold}
+  \scriptsize
+  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    Gold table & Contribution of encounter \texttt{E20044587} \\ \midrule
+    \texttt{hospital\_hourly\_metrics} & admissions +1 in hour 2113-08-25 07:00; transfers +1 in hours 08-25 09:00 and 08-27 16:00; discharges +1 in hour 08-30 14:00; current\_patients and active\_icu\_patients +1 from hour 08-25 07:00 to hour 08-30 13:00; abnormal\_lab\_results +1 in the hour of each of the 14 abnormal labs \\
+    \texttt{department\_daily\_metrics} (ICU) & admissions +1 on 08-25; unique\_patients +1 on each day from 08-25 to 08-30; occupied hours 16.75, 24, 24, 24, 24, 14.25, so bed\_utilization +16.75 / (20 $\times$ 24) = +0.035 on 08-25; discharges +1 and a stay of 127.0\,h in avg\_length\_of\_stay\_hours on 08-30 \\
+    \texttt{lab\_daily\_metrics} & 2113-08-26, Glucose: total\_tests +1, abnormal\_tests +1 (Sodium: total\_tests +1 only) \\
+    \texttt{icu\_occupancy} & occupied\_beds +1 in every hour of the stay; total\_beds = 20 \\
+    \bottomrule
+  \end{tabularx}
+  \vspace{0.5em}
+
+  \textbf{Observation:} Gold assigns the whole stay to the department of the encounter (ICU), although the bed events show a move to Cardiology on 08-27; the move appears only in \texttt{transfers}. The speed layer follows the transfer (next slide). On MIMIC data these occupancy figures only demonstrate the pipeline, because dates are shifted per patient.
+\end{frame}
+
+\begin{frame}[fragile]{Example: The Same Admission as Events}
+  \begin{columns}[T]
+    \begin{column}{0.37\textwidth}
+      \tiny
+\begin{verbatim}
+key: MIMIC-P10023771
+{"event_id":
+  "705a1a00-67d4-5759-a90f-68c9bc38ec52",
+ "event_type": "ADMISSION",
+ "event_time": "<replay clock>",
+ "source": "mimic-iv-demo-replay",
+ "version": 1,
+ "payload": {
+   "patient_id": "MIMIC-P10023771",
+   "encounter_id": "MIMIC-E20044587",
+   "encounter_type": "inpatient",
+   "department": "ICU",
+   "source_time": "2113-08-25T07:14:59Z"}}
+\end{verbatim}
+      Key = patient: all events of this patient go to one Kafka partition, in order. \texttt{event\_id} is a UUID5 of the source record, so a resent event keeps its ID.\\[0.4em]
+      ClickHouse \texttt{hospital\_snapshots}: snapshot\_version, event\_time, current\_patients, icu\_occupancy, total\_icu\_beds, processed\_events, invalid\_events; visible once \texttt{published\_snapshots} lists the version.
+    \end{column}
+    \begin{column}{0.61\textwidth}
+      \tiny
+      \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.3cm}>{\raggedright\arraybackslash}X@{}}
+        \toprule
+        Event & Processing in the speed layer \\ \midrule
+        ADMISSION (ICU) & Bronze ledger, then \texttt{silver.realtime\_events}; \texttt{realtime\_encounters} holds department ICU: current\_patients +1, icu\_occupancy +1 \\
+        LAB\_RESULT $\times$ 48 & is\_abnormal recomputed; abnormal results counted in buckets of one second in \texttt{lab\_snapshots} \\
+        MEDICATION\_ORDER, Insulin dose 0 & \texttt{stream\_events\_quarantine} with \texttt{INVALID\_MEDICATION} \\
+        MEDICATION\_ORDER, Metoprolol & accepted: the event has no end time, so \texttt{END\_BEFORE\_START} cannot be checked \\
+        BED\_ASSIGNED, TRANSFER, BED\_RELEASED & the first bed event becomes BED\_ASSIGNED; TRANSFER to CARDIOLOGY updates the encounter: icu\_occupancy $-1$ \\
+        DISCHARGE & encounter closed: current\_patients $-1$; a later ADMISSION or TRANSFER with this ID goes to \texttt{realtime\_rejected} (\texttt{EVENT\_AFTER\_DISCHARGE}) \\
+        \bottomrule
+      \end{tabularx}
+    \end{column}
+  \end{columns}
+\end{frame}
+
 \begin{frame}{Historical Analytics on MIMIC-IV}
   \begin{columns}[T]
     \begin{column}{0.44\textwidth}
