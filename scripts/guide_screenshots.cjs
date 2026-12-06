@@ -44,9 +44,10 @@ async function mark(page, targets) {
       node.dataset.guide = '1'; node.style.outline = '3px solid #d62828'; node.style.outlineOffset = '3px';
       const r = node.getBoundingClientRect(), b = document.createElement('span');
       b.className = 'guide-badge'; b.textContent = label;
-      Object.assign(b.style, {position: 'absolute', left: (r.left + window.scrollX - 14) + 'px', top: (r.top + window.scrollY - 14) + 'px', zIndex: 9999,
+      const inDialog = !!node.closest('dialog');
+      Object.assign(b.style, {position: inDialog ? 'fixed' : 'absolute', left: (r.left + (inDialog ? 0 : window.scrollX) - 14) + 'px', top: (r.top + (inDialog ? 0 : window.scrollY) - 14) + 'px', zIndex: 9999,
         background: '#d62828', color: '#fff', font: '700 14px system-ui', borderRadius: '50%', width: '24px', height: '24px', display: 'grid', placeItems: 'center'});
-      document.body.append(b);
+      (node.closest('dialog') ?? document.body).append(b);
     });
   }, targets);
 }
@@ -86,7 +87,7 @@ async function mark(page, targets) {
   await p.keyboard.press('Escape');
   await p.locator('#reports').scrollIntoViewIfNeeded();
   const rep = await p.locator('#reports').boundingBox();
-  await mark(p, [['#history', '1'], ['#weekly', '2']]);
+  await mark(p, [['#history', '1'], ['#reports .panel:last-child table', '2']]);
   await shot(p, '04-bao-cao.png', {x: 0, y: rep.y - 10, width: 1440, height: Math.min(rep.height + 30, 900)});
   await p.close();
 
@@ -101,10 +102,11 @@ async function mark(page, targets) {
   await mark(p, [['#visit', '1'], ['#track-form button', '2'], ['#tracked-events', '3'], ['#untrack', '4']]);
   const tr = await p.locator('#tracking').boundingBox();
   await shot(p, '06-theo-doi-luot-kham.png', {x: 0, y: tr.y - 10, width: 1440, height: Math.min(tr.height + 30, 900)});
-  await p.locator('.processing').scrollIntoViewIfNeeded();
+  const sec = p.locator('.processing').locator('xpath=ancestor::section');
+  await sec.evaluate(n => window.scrollTo(0, n.getBoundingClientRect().top + window.scrollY - 90));
   await mark(p, [['.processing', '1'], ['.data-path summary', '2']]);
-  const dp = await p.locator('.processing').locator('xpath=ancestor::section').boundingBox();
-  await shot(p, '07-duong-di-du-lieu.png', {x: 0, y: dp.y - 10, width: 1440, height: Math.min(dp.height + 30, 900)});
+  const dp = await sec.boundingBox();
+  await shot(p, '07-duong-di-du-lieu.png', {x: dp.x - 10, y: dp.y - 10, width: dp.width + 20, height: Math.min(dp.height + 30, 800)});
   await p.close();
 
   // 5. Bản đồ buồng.

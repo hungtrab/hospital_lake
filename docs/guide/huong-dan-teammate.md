@@ -20,7 +20,7 @@ HospitalLake nhận dữ liệu bệnh viện theo **hai đường**:
    nghiệm, xuất viện) → Kafka → Spark Structured Streaming → ghi vào Iceberg **và** ClickHouse.
 
 Grafana và website đọc cả hai: số liệu lịch sử qua Trino, số liệu "ngay lúc này" qua ClickHouse. Đây
-chính là **kiến trúc Lambda**: một lớp batch (chính xác, chậm) + một lớp tốc độ (nhanh, gần đúng
+chính là **kiến trúc Lambda**: một lớp batch (chính xác, chậm) + một lớp tốc độ (nhanh, gần
 thời gian thực), gặp nhau ở lớp phục vụ.
 
 ## 2. Sơ đồ luồng dữ liệu
@@ -88,7 +88,7 @@ Ví dụ: bệnh nhân `P-VISIT-0412` được **nhập viện vào khoa Tim m�
 | Lớp | Chứa gì | Cam kết |
 |---|---|---|
 | **Bronze** | Dữ liệu thô + `_source`, `_ingested_at`, `_batch_id` | Không sửa, không xoá; chạy lại không nhân đôi |
-| **Silver** | Đã đổi kiểu, chuẩn hoá giờ (UTC), tên khoa, bỏ trùng | Mọi dòng bị loại vào `silver.quarantine` kèm lý do |
+| **Silver** | Đã đổi kiểu, chuẩn hoá giờ (UTC), tên khoa, bỏ trùng | Mọi dòng bị loại có lý do: batch vào `silver.quarantine`, streaming vào `silver.realtime_rejected` |
 | **Gold** | Chỉ số: theo giờ toàn viện, theo ngày theo khoa, xét nghiệm, công suất ICU | Tính lại toàn bộ từ Silver (ghi đè) |
 
 ### 2.3 Hệ thống chạy ở đâu
@@ -97,8 +97,8 @@ Ví dụ: bệnh nhân `P-VISIT-0412` được **nhập viện vào khoa Tim m�
 |---|---|---|
 | Docker Compose (máy cá nhân) | Phát triển | `make up`, `make batch`, `make query` |
 | kind (Kubernetes 1 máy) | Kiểm tra manifest K8s | Không thể hiện được mất máy |
-| **GKE** (4 VM, tự tăng tới 6) | Demo phân tán | MinIO 4 ổ trên 4 node, Kafka 3 broker, chạy được khi mất 1 VM |
-| VPS trường | Mô phỏng chạy liên tục từ 19/11 | Dừng 11 ngày do đầy ổ, đã sửa ngày 6/12 |
+| **GKE** (4 VM, tự tăng tới 6) | Demo phân tán | MinIO 4 ổ trên 4 node, Kafka 3 broker; Kafka, MinIO và stream chịu được mất 1 VM (đo 1 lần); ClickHouse, Trino, catalog vẫn 1 bản sao |
+| VPS trường | Mô phỏng chạy từ 19/11 | Dừng 11 ngày do đầy ổ, đã sửa ngày 6/12 |
 
 ## 3. Cách dùng website
 
@@ -160,9 +160,9 @@ Cuộn xuống để theo dõi một lượt khám:
 3. Danh sách sự kiện của lượt khám, mới nhất ở trên, tự cập nhật.
 4. **Bỏ theo dõi.** Lựa chọn được nhớ trong trình duyệt.
 
-Ô **Đường đi dữ liệu** cho thấy pipeline có đang chạy không:
+Ô **Đường đi của dữ liệu** cho thấy pipeline có đang chạy không:
 
-![Đường đi dữ liệu](images/07-duong-di-du-lieu.png)
+![Đường đi của dữ liệu](images/07-duong-di-du-lieu.png)
 
 1. Mô phỏng tự động bật/tắt, số sự kiện **Kafka đã xác nhận**, lần gửi cuối, số sự kiện trong
    **lô Spark gần nhất**, **độ trễ p95** của lô, lần **cập nhật ClickHouse** gần nhất. Nếu "Lần gửi
@@ -189,7 +189,7 @@ Dùng để tạo một bệnh nhân demo và nhìn nó đi qua cả pipeline.
 1. Nhập **mã bệnh nhân demo** (chữ in hoa, số, dấu gạch ngang; ví dụ `DEMO-23`).
 2. Chọn **khoa nhập viện** (tuổi và nhóm bệnh không bắt buộc).
 3. Bấm **Nhập viện**. Sự kiện được ghi ngay; bản đồ và hành trình cập nhật sau khi Spark xử lý
-   (thường dưới một phút).
+   (thường khoảng 1–2 phút: stream commit mỗi phút, trang làm mới mỗi 20 giây).
 4. Hoặc bấm **Chọn** ở một lượt nhập tay có sẵn.
 
 ![Nhập tay: chuyển khoa, xuất viện](images/10-chuyen-khoa-xuat-vien.png)
@@ -203,9 +203,9 @@ Dùng để tạo một bệnh nhân demo và nhìn nó đi qua cả pipeline.
 
 1. Mở Tổng quan, bấm **Bật mô phỏng**; chỉ vào bốn con số.
 2. Vào **Nhập tay**, nhập viện `DEMO-xx` vào Tim mạch.
-3. Chờ khoảng 30–60 giây, mở **Bản đồ**, tìm `DEMO-xx` → thấy giường.
+3. Chờ khoảng 1–2 phút, mở **Bản đồ**, tìm `DEMO-xx` → thấy giường.
 4. **Chuyển khoa** sang Hồi sức tích cực → "Đang ở ICU" trên Tổng quan tăng 1.
-5. Mở **Dashboard → Đường đi dữ liệu**: Kafka đã xác nhận tăng, ClickHouse vừa cập nhật.
+5. Mở **Dashboard → Đường đi của dữ liệu**: Kafka đã xác nhận tăng, ClickHouse vừa cập nhật.
 6. Kết thúc: **Tạm dừng mô phỏng**.
 
 ## 4. Các con số bạn sẽ bị hỏi
@@ -213,16 +213,16 @@ Dùng để tạo một bệnh nhân demo và nhìn nó đi qua cả pipeline.
 | Câu hỏi | Trả lời ngắn | Nguồn |
 |---|---|---|
 | Có mất hay nhân đôi sự kiện không? | 100 sự kiện/s trong 30 phút, khởi động lại stream ở phút 15: cả 180.000 offset có đúng một lần trong Bronze. | report §6.1, `docs/benchmark.md` |
-| Mất một máy thì sao? | Xoá hẳn 1 VM GKE (có 1 broker, 1 ổ MinIO, 1 executor): Kafka vẫn nhận ghi (8.421 offset), MinIO đủ quorum 3/4, stream commit thêm 9 lô; 302 s sau mọi thành phần sẵn sàng lại. | report §6.2, `artifacts/gke/node-failure.json` |
+| Mất một máy thì sao? | Xoá hẳn 1 VM GKE (có 1 broker, 1 ổ MinIO, 1 executor): Kafka vẫn nhận ghi (8.421 offset), MinIO đủ quorum 3/4, stream commit thêm 9 lô; 302 s sau mọi ổ MinIO, broker Kafka và executor Spark sẵn sàng lại. Lưu ý: script tự chấm FAIL 1/6 kiểm tra (truy vấn đếm cả sự kiện sau thí nghiệm); chạy lại truy vấn đúng cửa sổ offset thì đủ 16.797 sự kiện, mỗi cái một lần. Report giữ cả hai kết quả. | report §6.2, `artifacts/gke/node-failure.json` |
 | Tăng executor có nhanh hơn không? | 2 → 4 executor: lớp Silver nhanh hơn 21–25 %, tổng khoảng 10 %. Dữ liệu gấp 3 chỉ chậm hơn khoảng 7 % → chi phí cố định chiếm phần lớn ở cỡ này. | report §6.3 |
 | Sao ổ VPS bị đầy? | Mỗi commit Iceberg (1 phút/lần) ghi 1 `metadata.json` chứa toàn bộ lịch sử snapshot → 59 GB metadata, cộng 16,7 GB log ClickHouse. Đã thu hồi 76 GB; warehouse thật chỉ 0,67 GB. | report §6.4, `docs/live-deployment.md` |
-| Có "exactly-once" không? | **Không khẳng định** exactly-once nói chung. Chỉ nói: trong các lần đo, mỗi sự kiện xuất hiện đúng một lần, nhờ khoá MERGE theo offset Kafka và khử trùng lặp theo `event_id`. | report §4, §8 |
+| Có "exactly-once" không? | **Không khẳng định** exactly-once nói chung. Chỉ nói: trong các lần đo, mỗi sự kiện xuất hiện đúng một lần, nhờ khoá MERGE theo offset Kafka và khử trùng lặp theo `event_id`. | report §4, §6.1 |
 | Có ML không? | Có một mô hình hồi quy dự đoán thời gian nằm viện (R² 0,7425), dùng để minh hoạ Spark MLlib; không dùng cho chẩn đoán. | report §6.5, `docs/ml.md` |
 
 Những gì **không** được nói quá: ClickHouse, Iceberg REST catalog và Trino đều chỉ có 1 bản sao
-(không HA); chưa thử quá 30.000 bệnh nhân; không có tự động scale theo Kafka lag.
+(không HA); batch chưa thử quá 30.000 bệnh nhân; không có tự động scale theo Kafka lag.
 
-## 5. Phiếu đánh giá report và slide
+## 5. Phiếu đánh giá report, slide và website
 
 Đánh giá report, slide và website (cách dùng, nội dung, trình bày); **không đánh giá code**. Mỗi tiêu chí
 chấm 1–5 và ghi chú cụ thể (số trang/slide + câu cần sửa). Gửi lại cho Hùng hoặc comment trực tiếp
@@ -275,8 +275,8 @@ Làm lần lượt các bước ở mục 3, ở **cả hai ngôn ngữ**, trên
 | W4 | Tra cứu lượt khám | Tìm theo mã, lọc trạng thái/khoa, mở hành trình: kết quả đúng, không hiện "null"/"undefined"? | | |
 | W5 | Dashboard | Biểu đồ theo giờ, thời gian chờ, tuổi, nhóm bệnh đọc được không? Bấm cột có hiện chi tiết? Theo dõi một lượt khám có tự cập nhật? | | |
 | W6 | Bản đồ phòng | Tìm bệnh nhân, đổi khu/tầng, bấm phòng: thông tin giường, bác sĩ hiện đúng? | | |
-| W7 | Nhập tay | Nhập viện → chuyển khoa → xuất viện một mã `DEMO-…`: thông báo lỗi/thành công dễ hiểu? Sau khoảng 1 phút có thấy trên bản đồ và hành trình? | | |
-| W8 | Số liệu khớp nhau | Số "Đang nằm viện"/"Đang ở ICU" ở Tổng quan và Dashboard có khớp nhau? "Đường đi dữ liệu" có cho thấy pipeline đang chạy? | | |
+| W7 | Nhập tay | Nhập viện → chuyển khoa → xuất viện một mã `DEMO-…`: thông báo lỗi/thành công dễ hiểu? Sau khoảng 1–2 phút có thấy trên bản đồ và hành trình? | | |
+| W8 | Số liệu khớp nhau | Số "Đang nằm viện"/"Đang ở ICU" ở Tổng quan và Dashboard có khớp nhau? "Đường đi của dữ liệu" có cho thấy pipeline đang chạy? | | |
 | W9 | Tốc độ và lỗi | Trang tải chậm, treo, hay báo lỗi kết nối ở đâu? Thông báo lỗi có nói cần làm gì? | | |
 | W10 | Điện thoại | Mở trên điện thoại: bảng, biểu đồ, bản đồ có tràn màn hình hoặc nút quá nhỏ? | | |
 | W11 | Giao diện | Màu, cỡ chữ, khoảng cách nhất quán? Có chỗ rối mắt hoặc kiểu "quảng cáo"? | | |
