@@ -47,6 +47,11 @@ def main():
     parser.add_argument('--shard-patients', type=int, default=0,
                         help='generate in parallel on executors, this many patients per shard '
                              '(needs --landing-uri); 0 keeps single-process generation on the driver')
+    parser.add_argument('--first-shard', type=int, default=0,
+                        help='distributed generation: start at this shard number so a follow-up batch '
+                             'adds new patient IDs (previous batch patients / shard size)')
+    parser.add_argument('--stop-after', choices=('bronze', 'gold'), default='gold',
+                        help='bronze: load landing + Bronze only (Silver/Gold run later)')
     parser.add_argument('--shuffle-partitions', type=int, default=0, help='override spark.sql.shuffle.partitions')
     args = parser.parse_args()
     if args.shard_patients and not args.landing_uri:
@@ -74,7 +79,8 @@ def main():
         if args.shard_patients:
             mark = phase('session_seconds', mark)
             generated = generate_distributed(spark, patients=args.patients, shard_patients=args.shard_patients,
-                                             seed=args.seed, landing_uri=args.landing_uri, batch_id=args.batch_id)
+                                             seed=args.seed, landing_uri=args.landing_uri, batch_id=args.batch_id,
+                                             first_shard=args.first_shard)
             source = generated['target']
             phases['landing_bytes'] = generated['bytes']
             mark = phase('distributed_generate_seconds', mark)
@@ -83,6 +89,12 @@ def main():
             mark = phase('session_and_landing_seconds', mark)
         bronze = ingest_bronze(spark, source, args.batch_id)
         mark = phase('bronze_seconds', mark)
+        if args.stop_after == 'bronze':
+            input_rows = sum(r['input_rows'] for r in bronze)
+            print(json.dumps(dict(job='batch_pipeline', status='PASS', stopped_after='bronze', batch_id=args.batch_id,
+                                  patients=args.patients, input_rows=input_rows,
+                                  duration_seconds=round(time.monotonic()-start, 3), **phases)), flush=True)
+            return
         silver(spark)
         mark = phase('silver_seconds', mark)
         executors = max(len(spark.sparkContext._jsc.sc().statusTracker().getExecutorInfos()) - 1, 0)

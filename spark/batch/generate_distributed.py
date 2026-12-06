@@ -23,15 +23,18 @@ from pathlib import Path
 ENTITIES = ("patients", "encounters", "lab_results", "medications", "vitals", "bed_events")
 
 
-def shard_plan(total_patients: int, shard_patients: int, seed: int) -> list[dict]:
-    if total_patients < 1 or shard_patients < 1:
-        raise ValueError("patients and shard size must be positive")
+def shard_plan(total_patients: int, shard_patients: int, seed: int, first_shard: int = 0) -> list[dict]:
+    """first_shard > 0 continues an earlier batch: shard g covers patients g*shard_patients+1 ...
+    so a follow-up batch with the same seed and shard size adds new patients instead of
+    regenerating the first ones."""
+    if total_patients < 1 or shard_patients < 1 or first_shard < 0:
+        raise ValueError("patients and shard size must be positive, first shard non-negative")
     shards = (total_patients + shard_patients - 1) // shard_patients
-    if shards > 9999:
+    if first_shard + shards > 9999:
         raise ValueError("at most 9,999 shards (4-digit ID prefix)")
-    return [dict(shard=k, offset=k * shard_patients,
+    return [dict(shard=k, offset=(first_shard + k) * shard_patients,
                  patients=min(shard_patients, total_patients - k * shard_patients),
-                 seed=seed * 10_007 + k, prefix=f"{k:04d}") for k in range(shards)]
+                 seed=seed * 10_007 + first_shard + k, prefix=f"{first_shard + k:04d}") for k in range(shards)]
 
 
 def _object_store():
@@ -69,14 +72,14 @@ def write_shard(task: dict, target: str) -> dict:
 
 
 def generate_distributed(spark, *, patients: int, shard_patients: int, seed: int,
-                         landing_uri: str, batch_id: str) -> dict:
+                         landing_uri: str, batch_id: str, first_shard: int = 0) -> dict:
     target = f"{landing_uri.rstrip('/')}/{batch_id}"
     jvm = spark.sparkContext._jvm
     path = jvm.org.apache.hadoop.fs.Path(target)
     filesystem = path.getFileSystem(spark.sparkContext._jsc.hadoopConfiguration())
     if filesystem.exists(path):
         filesystem.delete(path, True)  # same arguments regenerate identical shards
-    plan = shard_plan(patients, shard_patients, seed)
+    plan = shard_plan(patients, shard_patients, seed, first_shard)
     results = (spark.sparkContext.parallelize(plan, len(plan))
                .map(lambda task: write_shard(task, target)).collect())
     summary = dict(job="batch_pipeline", phase="distributed_generate", target=target, shards=len(plan),

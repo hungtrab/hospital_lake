@@ -274,7 +274,9 @@ def main():
     parser.add_argument('--executors',type=int,default=2)
     parser.add_argument('--rate',type=int,default=100)
     parser.add_argument('--batch-id',help='batch action: Bronze batch id (default k8s-demo-<patients>-42)')
+    parser.add_argument('--first-shard',type=int,default=0,help='batch: continue patient IDs after an earlier sharded batch')
     parser.add_argument('--shard-patients',type=int,default=0,help='batch: distributed generation, patients per shard')
+    parser.add_argument('--stop-after',choices=['bronze','gold'],default='gold',help='batch: stop after Bronze')
     parser.add_argument('--shuffle-partitions',type=int,default=0,help='batch: spark.sql.shuffle.partitions')
     parser.add_argument('--executor-cores',type=int,help='batch: cores per executor (GKE requests the same)')
     parser.add_argument('--executor-memory',help='batch: executor heap, e.g. 6g')
@@ -319,6 +321,10 @@ def main():
                 obj['spec']['arguments']+=['--input-root','/tmp/generated']
             if args.shard_patients:
                 obj['spec']['arguments']+=['--shard-patients',str(args.shard_patients)]
+                if args.first_shard:
+                    obj['spec']['arguments']+=['--first-shard',str(args.first_shard)]
+            if args.stop_after=='bronze':
+                obj['spec']['arguments']+=['--stop-after','bronze']
             if args.shuffle_partitions:
                 obj['spec']['arguments']+=['--shuffle-partitions',str(args.shuffle_partitions)]
             executor=obj['spec']['executor']

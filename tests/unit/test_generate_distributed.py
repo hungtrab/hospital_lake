@@ -29,3 +29,13 @@ def test_shards_do_not_collide(tmp_path):
         shard0 = {i for i in ids[entity] if i[1:5] == "0000"}
         shard1 = {i for i in ids[entity] if i[1:5] == "0001"}
         assert shard0 and shard1 and not shard0 & shard1
+
+
+def test_follow_up_batch_continues_patient_ids():
+    first = shard_plan(100_000, 50_000, 42)
+    later = shard_plan(100_000, 50_000, 42, first_shard=2)
+    assert [t["offset"] for t in later] == [100_000, 150_000]
+    assert {t["prefix"] for t in later}.isdisjoint(t["prefix"] for t in first)
+    assert {t["seed"] for t in later}.isdisjoint(t["seed"] for t in first)
+    with pytest.raises(ValueError):
+        shard_plan(100, 10, 1, first_shard=9_995)
