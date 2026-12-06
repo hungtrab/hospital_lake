@@ -9,6 +9,8 @@ CREATE TABLE IF NOT EXISTS iceberg.silver.patients (
     gender STRING,
     birth_year INT,
     city STRING,
+    full_name STRING,
+    national_id STRING,
     created_at TIMESTAMP_LTZ,
     _bronze_batch_id STRING,
     _processed_at TIMESTAMP_LTZ

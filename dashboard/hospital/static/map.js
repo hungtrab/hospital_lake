@@ -17,7 +17,7 @@ function matchedPatient(room, tokens) {
   const matches = text => tokens.every(token => text.includes(token));
   if (matches(common)) return {label: ''};
   for (const person of room.patients) {
-    const text = [person.patient, person.encounter, person.bed, person.doctor, person.specialty, person.status,
+    const text = [person.patient, person.full_name, person.national_id, person.encounter, person.bed, person.doctor, person.specialty, person.status,
                   term(person.specialty), term(person.status)].join(' ');
     if (matches(common + ' ' + normalized(text))) return {label:person.patient};
   }
@@ -153,7 +153,7 @@ function draw() {
   }
   for (const p of chosen.patients) {
     const card = el('article', undefined, 'occupant');
-    card.append(el('strong', p.patient), el('p', term(p.status) + ' · ' + dateTime(p.since)), el('p', t('map.visit', {id: p.encounter})));
+    card.append(el('strong', p.full_name || p.patient), el('p', [p.full_name ? p.patient : null, p.national_id ? t('common.nationalId', {id: p.national_id}) : null].filter(Boolean).join(' · ')), el('p', term(p.status) + ' · ' + dateTime(p.since)), el('p', t('map.visit', {id: p.encounter})));
     if (p.bed) card.append(el('p', t('map.bed', {id: p.bed})));
     if (p.specialty) card.append(el('p', term(p.specialty)));
     // Simulated names carry the Vietnamese title "BS." (doctor); the English label already says Doctor.

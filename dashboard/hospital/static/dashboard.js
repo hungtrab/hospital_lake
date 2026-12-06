@@ -140,7 +140,7 @@ function renderStatus(data) {
 function renderRecent(data) {
   const rows = data.items.slice(0,6).map(row => {
     const card = el('div',undefined,'recent-row'), info = el('div');
-    info.append(el('strong',row.patient_id),el('small',(events[row.last_event] || row.last_event)+' · '+dateTime(row.event_time)));
+    info.append(el('strong',row.full_name ? row.full_name + ' · ' + row.patient_id : row.patient_id),el('small',(events[row.last_event] || row.last_event)+' · '+dateTime(row.event_time)));
     const button = el('button',t('dash.follow'),'secondary');
     button.type = 'button'; button.setAttribute('aria-label',t('dash.followVisit', {id: row.encounter_id}));
     button.onclick = () => selectVisit(row.encounter_id);

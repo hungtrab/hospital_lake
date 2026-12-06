@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 import random
 
+from generators.identity import identity
 from generators.stream_generator import hanoi_mix
 
 LOCAL = timezone(timedelta(hours=7))
@@ -224,7 +225,7 @@ def journey(visit, arrival, seed, free, profile=PROFILE, *, blocked_beds=()):
             )
         )
 
-    add("PATIENT_REGISTERED", arrival)
+    add("PATIENT_REGISTERED", arrival, **identity(base["patient_id"]))
     add(
         "VITAL_MEASUREMENT",
         triage,

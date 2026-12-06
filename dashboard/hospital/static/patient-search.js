@@ -13,8 +13,10 @@ function displayVisits(rows) {
   if (!rows.length) return empty(body, t('index.noVisits'), 5);
   for (const visit of rows) {
     const tr = el('tr');
-    const id = el('td', visit.patient_id.replace('P-VISIT-', 'BN-'), 'code');
-    id.append(el('small', visit.encounter_id, 'sub-id'));
+    const id = el('td', visit.full_name || visit.patient_id.replace('P-VISIT-', 'BN-'));
+    if (visit.full_name) id.append(el('small', visit.patient_id.replace('P-VISIT-', 'BN-'), 'sub-id code'));
+    if (visit.national_id) id.append(el('small', t('common.nationalId', {id: visit.national_id}), 'sub-id'));
+    id.append(el('small', visit.encounter_id, 'sub-id code'));
     tr.append(id, el('td', departments[visit.department] || term(visit.department) || t('index.outpatientArea')));
     const state = el('td');
     state.append(el('span', stateName(visit.status), 'badge' + (visit.status === 'discharged' ? ' closed' : '')));

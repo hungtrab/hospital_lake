@@ -29,7 +29,7 @@ python -m generators.mimic_demo.replay --bootstrap-servers localhost:9092 \
 
 | Our entity | MIMIC source | Rule |
 |---|---|---|
-| patients | `patients` | `birth_year = anchor_year - anchor_age`; first admission time as `created_at` |
+| patients | `patients` | `birth_year = anchor_year - anchor_age`; first admission time as `created_at`; `full_name`, `national_id` are synthetic (derived from the patient ID, not from MIMIC, which has no names) |
 | encounters | `admissions` | `EMER` admission types → `emergency`, others `inpatient`; department = first ward after the emergency department |
 | bed_events | `transfers` | admit / transfer / discharge → assigned / transferred / released; care unit → department; `bed_id` identifies the care unit (MIMIC has no bed numbers), so 135 moves inside one unit have equal from/to IDs |
 | lab_results | `labevents` | glucose, haemoglobin, WBC, sodium, potassium, creatinine, lactate; units equal ours (K/uL = 10^9/L, mEq/L = mmol/L for Na/K) |

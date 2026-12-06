@@ -24,6 +24,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from generators.batch_generator.schemas import ENTITY_SCHEMAS
+from generators.identity import full_name, national_id
 
 SOURCE = "mimic-iv-demo-2.2"
 FILES = {
@@ -84,6 +85,8 @@ def convert(tables: dict[str, pd.DataFrame]) -> tuple[dict[str, pd.DataFrame], d
         "gender": pat.gender,
         "birth_year": (pat.anchor_year - pat.anchor_age).astype("int32"),
         "city": None,
+        "full_name": pat.subject_id.map(lambda s: full_name(_pid(s))),
+        "national_id": pat.subject_id.map(lambda s: national_id(_pid(s))),
         "created_at": pat.subject_id.map(first_seen),
     })
 

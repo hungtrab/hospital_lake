@@ -98,6 +98,8 @@ def _patients_output(frame):
         F.upper(F.trim("gender")).alias("gender"),
         F.col("birth_year"),
         F.when(city != "", city).alias("city"),
+        F.col("full_name"),
+        F.col("national_id"),
         F.col("created_at"),
     ]
 

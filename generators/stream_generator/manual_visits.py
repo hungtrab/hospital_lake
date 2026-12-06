@@ -5,6 +5,7 @@ import json
 import re
 from uuid import UUID
 
+from generators.identity import identity
 from generators.stream_generator import hanoi_mix
 from generators.stream_generator.provincial import HOSPITALS
 
@@ -109,7 +110,7 @@ def submit(service, body, now=None):
         else:
             bed = choose_bed(db, hospital, ward, now)
             if action == 'admit':
-                changes = [('PATIENT_REGISTERED', dict(registration_time=at)),
+                changes = [('PATIENT_REGISTERED', dict(registration_time=at, **identity(patient))),
                            ('ADMISSION', dict(encounter_type='icu' if ward == 'ICU' else 'inpatient')),
                            ('BED_ASSIGNED', dict(bed_id=bed))]
             else:

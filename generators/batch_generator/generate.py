@@ -31,6 +31,7 @@ import yaml
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from generators.identity import identity
 from generators.batch_generator.schemas import (
     BED_EVENT_SCHEMA,
     CITIES,
@@ -178,6 +179,7 @@ def generate_clean(cfg: GeneratorConfig) -> dict[str, dict[str, list[Any]]]:
             birth_year=rng.randint(min(1930, max(1, created_at.year - 95)),
                                    min(2024, created_at.year)),
             city=rng.choice(CITIES),
+            **identity(patient_id),
             created_at=created_at,
         )
 
