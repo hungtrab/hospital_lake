@@ -268,6 +268,7 @@
     \toprule
     Batch & Patients & Rows & Generate & Bronze & Total \\ \midrule
     \texttt{scale-3700k} & 3.7\,M & 131.6\,M & 9.2 min & 11.9 min & 21.8 min \\
+    \texttt{scale-1m} & 1.0\,M & 35.6\,M & \multicolumn{3}{c}{repeat of the first 20 shards} \\
     \texttt{scale-1m-b} & 1.0\,M & 35.6\,M & 4.2 min & 4.7 min & 9.8 min \\
     Silver + Gold & 4.7\,M & 202.7\,M & \multicolumn{2}{c}{\pending{[duration]}} & \pending{[total]} \\
     \bottomrule
@@ -276,7 +277,7 @@
 
   \begin{itemize}
     \item 5 executors (1 core, 2\,GiB), 4 VMs; one run each
-    \item Shards carry their own seed and ID prefix, so IDs never collide
+    \item Follow-up batches start at a later shard, so patient IDs continue the range
     \item Iceberg data files after loading: 4.59\,GB
   \end{itemize}
 \end{frame}
@@ -316,7 +317,7 @@
 \begin{frame}{Limits}
   \begin{itemize}
     \item ClickHouse, Trino and the Iceberg catalog run as single copies
-    \item Silver/Gold timed in a grid up to 30{,}000 patients; the 4.7\,M-patient run is a single measurement
+    \item Silver/Gold timed in a grid up to 30{,}000 patients; the 4.7\,M-patient Bronze load is a single run
     \item Streaming tested up to 100 events/s
     \item No automatic scaling from Kafka lag; executors are changed by hand
     \item Real data has only 100 patients; the feed is a replay, not a live hospital link
@@ -329,7 +330,7 @@
   \begin{enumerate}
     \item Kubernetes: services spread over the nodes (\texttt{kubectl get pods -o wide})
     \item Demo page, patient flow: admit, transfer to ICU, discharge; journey read back from Silver
-    \item Batch import: an example batch into Bronze, Silver quality checks on it
+    \item Batch import: an example batch into Bronze, SQL versions of the Silver checks
     \item Stored data: rows, files and size of every Iceberg and ClickHouse table
     \item Live stream: start, watch the census, flush
     \item SQL console on Trino and ClickHouse; Prometheus metrics; Grafana

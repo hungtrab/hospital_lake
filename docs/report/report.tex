@@ -262,10 +262,10 @@ landing zone live in MinIO so that executors on any node can reach them.
 disks keep the data, and \texttt{make gke-resume} brings it back. Deployments
 restart crashed stateless services, StatefulSets with volume claims keep
 MinIO and ClickHouse data across restarts, and Strimzi and the Spark Operator
-run Kafka and Spark from YAML. A \emph{Demo} page on the website drives the
-whole platform without a terminal: one synthetic patient from admission
+run Kafka and Spark from YAML. A \emph{Demo} page on the website shows the
+platform from the browser: one synthetic patient from admission
 through an ICU transfer to discharge, an example batch written to Bronze with
-the Silver quality checks run on it, per-table sizes in Iceberg and ClickHouse,
+SQL versions of the Silver quality checks run on it, per-table sizes in Iceberg and ClickHouse,
 starting, pausing and flushing the event feed, a read-only SQL console for
 Trino and ClickHouse, and the Prometheus streaming metrics.
 
@@ -276,7 +276,7 @@ Between 19 and 24 November the server's event feed ran continuously and stored
 the busiest day). For the batch layer, generated datasets of 10{,}000 and 30{,}000
 patients had 357{,}913 and 1{,}067{,}029 rows. For the final demo the batch
 layer was filled with 4.7 million distinct generated patients: 202.7 million
-Bronze rows, 4.59\,GB of Iceberg data files (Section~\ref{sec:large}).
+Bronze rows (including one repeated 1\,M-patient batch), 4.59\,GB of Iceberg data files (Section~\ref{sec:large}).
 
 \section{Experiments and benchmarks}
 Every number below was measured by a script and kept with its raw output. The
@@ -319,7 +319,8 @@ Figure~\ref{fig:batch} shows each phase of a full batch run. Silver takes most o
 the time in every cell. Going from two to four executors cut Silver by
 21--25\,\% but slowed Bronze, so the total fell by about 10\,\%. Three times more
 data (357{,}913 to 1{,}067{,}029 rows) took only about 7\,\% longer, so fixed costs
-dominate at this size. Larger runs loaded Bronze only (Section~\ref{sec:large}).
+dominate at this size. Larger runs load Bronze first and rebuild Silver and Gold afterwards
+(Section~\ref{sec:large}).
 
 \subsection{Multi-gigabyte batch}\label{sec:large}
 Generating data on the driver, as in the grid above, holds a whole dataset in
@@ -334,6 +335,7 @@ reads. Five executors (1 core, 2\,GiB each) on the four-VM cluster:
 \toprule
 Batch & Patients & Rows & Generate & Bronze & Total \\ \midrule
 \texttt{scale-3700k} & 3{,}700{,}000 & 131.6\,M & 553\,s & 716\,s & 1{,}306\,s \\
+\texttt{scale-1m} & 1{,}000{,}000 & 35.6\,M & \multicolumn{3}{c}{repeat of the first 20 shards} \\
 \texttt{scale-1m-b} & 1{,}000{,}000 & 35.6\,M & 250\,s & 280\,s & 585\,s \\
 \bottomrule
 \end{tabular}
@@ -347,7 +349,7 @@ that their IDs continue the range. After the three loads the Iceberg data files
 total 4.59\,GB; one MinIO drive holds 4.7\,GB including the landing files, and
 MinIO adds erasure-coding parity across the four drives.
 Rebuilding Silver and Gold from all Bronze batches (\texttt{-{}-start-at silver},
-four executors) took \pending{[duration]}; Silver then held \pending{[patients]}
+\pending{[executors]} executors) took \pending{[duration]}; Silver then held \pending{[patients]}
 patients and \pending{[encounters]} encounters, with \pending{[rows]} rows in
 quarantine.
 
@@ -401,8 +403,8 @@ inputs had to move to object storage.
 
 \section{Limitations}
 ClickHouse, the Iceberg REST catalog and Trino are single replicas. Silver and Gold are
-measured up to 30{,}000 patients in the grid; the 4.7\,M-patient load and its
-Silver/Gold rebuild are single runs. Streaming is tested up to 100 events/s. Executors are scaled by
+measured up to 30{,}000 patients in the grid; the 4.7\,M-patient Bronze load is a
+single run. Streaming is tested up to 100 events/s. Executors are scaled by
 hand, not from Kafka lag. The real dataset has only 100 patients, so its Gold
 numbers describe that sample, not a hospital; MIMIC dates are shifted, so
 seasonal or weekday patterns cannot be read from it. The event feed is a replay of
