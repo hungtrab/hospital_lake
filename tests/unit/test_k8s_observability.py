@@ -51,7 +51,10 @@ def test_clickhouse_has_persistent_stateful_storage_and_health_probes():
     }
     assert 'from_env="CLICKHOUSE_GRAFANA_PASSWORD"' in config["data"]["grafana-reader.xml"]
     assert "<readonly>1</readonly>" in config["data"]["grafana-reader.xml"]
-    assert "<max_execution_time><changeable_in_readonly/></max_execution_time>" in config["data"]["grafana-reader.xml"]
+    # Grafana's plugin sends queryTimeout + 4 (64 s); the website console relies on the ceiling.
+    assert ("<max_execution_time><min>1</min><max>120</max><changeable_in_readonly/></max_execution_time>"
+            in config["data"]["grafana-reader.xml"])
+    assert "<max_memory_usage>500000000</max_memory_usage>" in config["data"]["grafana-reader.xml"]
     assert "<port>9363</port>" in config["data"]["metrics.xml"]
 
 
