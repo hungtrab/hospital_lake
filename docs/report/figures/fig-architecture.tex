@@ -7,8 +7,8 @@
   store/.style={box, fill=cbSky!18}, serve/.style={box, fill=cbGreen!15}, src/.style={box, fill=black!5},
   flow/.style={->, thick, black!70}, lbl/.style={font=\scriptsize, black!70, align=center}]
 % sources
-\node[src] (gen) {Batch generator\\\scriptsize Parquet, seed};
-\node[src, below=22mm of gen] (sim) {Hospital simulator\\\scriptsize outbox, Poisson arrivals};
+\node[src] (gen) {Hospital data import\\\scriptsize MIMIC-IV files, Parquet};
+\node[src, below=22mm of gen] (sim) {Hospital event feed\\\scriptsize MIMIC-IV replay, website};
 % batch layer
 \node[box, right=of gen] (sb) {Spark batch\\\scriptsize Bronze$\to$Silver$\to$Gold};
 % speed layer

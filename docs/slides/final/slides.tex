@@ -40,7 +40,7 @@
   We built one platform that answers both from one copy of the data: \textbf{HospitalLake}.
   \vspace{0.5em}
 
-  \small All patients, staff and rooms are synthetic. Nothing is used for diagnosis.
+  \small Data: real, public, de-identified patient records (MIMIC-IV demo). Nothing is used for diagnosis.
 \end{frame}
 
 \begin{frame}{The whole process}
@@ -49,28 +49,60 @@
   \vspace{0.2em}
 
   \raggedright\small
-  \textbf{Batch path} for history (Spark, every run recomputes) and \textbf{streaming path} for the current state (Kafka + Spark Structured Streaming). Both write the same Iceberg tables on MinIO; Trino reads history, ClickHouse serves the current state, the website and Grafana read both.
+  \textbf{Batch path} imports hospital files for history (Spark, every run recomputes) and the \textbf{streaming path} takes the hospital's event feed for the current state (Kafka + Spark Structured Streaming). Both write the same Iceberg tables on MinIO; Trino reads history, ClickHouse serves the current state, the website and Grafana read both.
 \end{frame}
 
-\begin{frame}{Where the data comes from}
+\begin{frame}{Where the data comes from: real records}
+  \begin{columns}[T]
+    \begin{column}{0.5\textwidth}
+      \textbf{MIMIC-IV Clinical Database Demo}
+      \begin{itemize}
+        \item Real patients of a US teaching hospital, de-identified, published by PhysioNet
+        \item Open licence (ODbL), no account needed
+        \item 100 ICU patients, 275 admissions
+        \item Dates shifted to 2110--2201; durations and order are real
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \small
+      \begin{tabular}{@{}lr@{}}
+        \toprule
+        Imported into & Rows \\ \midrule
+        Patients & 100 \\
+        Encounters & 275 \\
+        Bed events (transfers) & 927 \\
+        Lab results (7 tests) & 14{,}540 \\
+        Medications & 17{,}077 \\
+        Vital signs & 872 \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+  \end{columns}
+  \vspace{0.4em}
+  \small Care units $\to$ 5 departments. Records that do not fit (e.g.\ a dose ``1--10'') are counted, not dropped silently.
+\end{frame}
+
+\begin{frame}{Two ways in: import and event feed}
   \begin{columns}[T]
     \begin{column}{0.48\textwidth}
-      \textbf{Historical files (batch)}
+      \textbf{Import (batch)}
       \begin{itemize}
-        \item Generator with a fixed seed: patients, encounters, lab results, medications, vitals, bed events
-        \item 1{,}000 patients $\to$ about 36{,}000 rows; 30{,}000 patients $\to$ 1.07 million rows
-        \item Duplicates, missing fields and impossible values added on purpose
+        \item Hospital exports are mapped to six entities: patients, encounters, labs, medications, vitals, bed events
+        \item Any source that fits this contract can be loaded
+        \item Loading the same export twice adds nothing
       \end{itemize}
     \end{column}
     \begin{column}{0.48\textwidth}
-      \textbf{Live events (streaming)}
+      \textbf{Event feed (streaming)}
       \begin{itemize}
-        \item Simulator calibrated on Bach Mai Hospital: 5{,}315 visits a day on average, busier in the morning
-        \item 11 event types: registration, consultation, vitals, lab result, admission, bed, transfer, discharge, \dots
-        \item Staff can also admit, transfer and discharge a patient by hand on the website
+        \item A hospital system sends an event when something happens: admission, transfer, lab result, discharge
+        \item We replay MIMIC-IV as that feed: each admission in real order and spacing, 1 hour per second
+        \item Staff can also admit, transfer and discharge on the website
       \end{itemize}
     \end{column}
   \end{columns}
+  \vspace{0.5em}
+  \small For load tests (100 patients are too few) a generator writes data in the same contract at any size.
 \end{frame}
 
 \section{How a record moves}
@@ -80,10 +112,10 @@
   \begin{tabularx}{\textwidth}{@{}clX@{}}
     \toprule
     & Component & What happens \\ \midrule
-    1 & Simulator & Creates \code{ADMISSION} with an \code{event\_id}, \code{event\_time}, schema \code{version}; keeps a copy in its outbox \\
-    2 & Kafka & Topic \code{hospital.events}; acknowledged by all in-sync replicas before the simulator moves on \\
+    1 & Event feed & Sends the admission with its identifier, event time and schema version \\
+    2 & Kafka & Hospital events topic; acknowledged by all in-sync replicas before the sender moves on \\
     3 & Bronze & Stored as received, keyed by Kafka partition and offset; malformed messages go to a quarantine table \\
-    4 & Silver & Duplicates removed by \code{event\_id}; checked against the visit (e.g.\ no events after discharge) \\
+    4 & Silver & Duplicates removed by identifier; checked against the visit (e.g.\ no events after discharge) \\
     5 & ClickHouse & New current-state snapshot: census, ICU occupancy, per-department counts \\
     6 & Website & ``In hospital now'' from ClickHouse; journeys and hourly charts from Trino over Silver \\
     7 & Gold & Hourly job recomputes daily department metrics for the history pages \\
@@ -91,7 +123,7 @@
   \end{tabularx}
   \vspace{0.4em}
 
-  \small Step 1 to the website: about 1--2 minutes on the VPS (one streaming commit per minute).
+  \small Step 1 to the website: about 1--2 minutes on the server (one streaming commit per minute).
 \end{frame}
 
 \begin{frame}{Bronze, Silver, Gold}
@@ -101,7 +133,43 @@
     \item[Gold] Tables that answer questions: hourly hospital metrics, daily department metrics, lab metrics, ICU occupancy. Recomputed from Silver.
   \end{description}
   \vspace{0.5em}
-  \textbf{Example:} 36 deliberately broken test cases $\to$ 39 source rows, 11 kept in Silver, 27 quarantined with a reason, 1 duplicate merged.
+  \textbf{On real data:} 1{,}144 rows quarantined with a reason --- 1{,}138 prescriptions (721 ending before they start, 428 with a zero dose, 11 both) and 6 lab results without a value. All other rows reached Silver.
+\end{frame}
+
+\begin{frame}{What Gold shows on the real data}
+  \begin{columns}[T]
+    \begin{column}{0.44\textwidth}
+      \small
+      \begin{tabular}{@{}lrr@{}}
+        \toprule
+        Department & Admissions & Stay (days) \\ \midrule
+        ICU & 83 & 8.2 \\
+        Internal med. & 68 & 7.9 \\
+        Surgery & 67 & 7.0 \\
+        Cardiology & 34 & 5.5 \\
+        Emergency & 23 & 0.8 \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+    \begin{column}{0.52\textwidth}
+      \small
+      \begin{tabular}{@{}lr@{}}
+        \toprule
+        Lab test & Abnormal \\ \midrule
+        Haemoglobin & 90.8\,\% \\
+        Glucose & 76.7\,\% \\
+        White cells & 52.1\,\% \\
+        Creatinine & 44.8\,\% \\
+        Lactate & 41.5\,\% \\
+        Sodium & 22.4\,\% \\
+        Potassium & 9.7\,\% \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+  \end{columns}
+  \vspace{0.5em}
+  \small Mean of 6.9 days per stay. High abnormal rates are expected for ICU patients.
+  Replayed as a feed: 34{,}066 events, all reached Kafka; the stream quarantined the same 434 defects.
 \end{frame}
 
 \begin{frame}{What people see}
@@ -118,8 +186,8 @@
   \small
   \begin{tabularx}{\textwidth}{@{}lXX@{}}
     \toprule
-    & University VPS (live) & Google Kubernetes Engine (distributed) \\ \midrule
-    Machines & 1 server: 16 vCPU, 15\,GB RAM, 226\,GB disk & 4 VMs \code{e2-standard-2} (2 vCPU, 8\,GB), autoscaling to 6 \\
+    & University server & Google Kubernetes Engine (distributed) \\ \midrule
+    Machines & 1 server: 16 vCPU, 15\,GB RAM, 226\,GB disk & 4 VMs (2 vCPU, 8\,GB), autoscaling to 6 \\
     Runs with & Docker Compose, 11 containers & Kubernetes: Strimzi, Spark Operator \\
     Storage & MinIO, 1 drive & MinIO on 4 nodes (one erasure set) \\
     Kafka & 1 broker & 3 brokers on 3 nodes, every message on 3 \\
@@ -129,10 +197,10 @@
   \end{tabularx}
   \vspace{0.5em}
 
-  Development on laptops with the same Compose file; \code{kind} to test the Kubernetes manifests on one machine.
+  Development on laptops with the same Compose setup; kind to test the Kubernetes manifests on one machine.
 \end{frame}
 
-\begin{frame}{Data in the live system}
+\begin{frame}{Data at scale (generated, same contract)}
   \begin{columns}[T]
     \begin{column}{0.5\textwidth}
       \small
@@ -151,8 +219,8 @@
     \begin{column}{0.46\textwidth}
       \small
       \begin{itemize}
-        \item Most events are outpatient: registration, consultation, vitals
-        \item Only 1 in 7 visits becomes an admission, as in the real hospital profile
+        \item Continuous event feed on the server, used as a long-running load test
+        \item Batch: 10{,}000 and 30{,}000 patients, 0.36 and 1.07 million rows
       \end{itemize}
     \end{column}
   \end{columns}
@@ -215,8 +283,8 @@
     Feature & Result \\ \midrule
     MLlib, length of stay & $R^2 = 0.7425$ (generator caps it near 0.74); random forest 0.722 \\
     Pivot / unpivot & Department $\times$ local hour; unpivoted total equals admissions read \\
-    pandas UDAF & Exact p90 length of stay; at most 0.2\,\% from \code{percentile\_approx} \\
-    Bucketed join & \code{bucket(16, encounter\_id)}: both shuffles removed, same result; no speed-up at this size \\
+    pandas UDAF & Exact p90 length of stay; at most 0.2\,\% from the approximate percentile \\
+    Bucketed join & 16 buckets on encounter: both shuffles removed, same result; no speed-up at this size \\
     \bottomrule
   \end{tabularx}
 \end{frame}
@@ -226,7 +294,7 @@
     \item ClickHouse, Trino and the Iceberg catalog run as single copies
     \item Batch tested up to 30{,}000 patients; streaming up to 100 events/s
     \item No automatic scaling from Kafka lag; executors are changed by hand
-    \item Hospital layout, staff and patients are invented
+    \item Real data has only 100 patients; the feed is a replay, not a live hospital link
   \end{itemize}
 \end{frame}
 
@@ -234,9 +302,10 @@
 
 \begin{frame}{Demo}
   \begin{enumerate}
-    \item \code{kubectl get pods -n hospital-lake}: services spread over the nodes
-    \item Trino: Bronze, Silver and Gold tables of a batch run
-    \item Website: start the simulation, admit a demo patient, follow it on the room map
+    \item Kubernetes: services spread over the nodes
+    \item Trino: Bronze, Silver and Gold of the imported MIMIC-IV data
+    \item Replay the MIMIC-IV feed; the census and ICU count change
+    \item Website: admit a demo patient, follow it on the room map
     \item Transfer the patient to ICU; the ICU count changes
     \item Dashboard: Kafka acknowledgements and the latest ClickHouse update
   \end{enumerate}

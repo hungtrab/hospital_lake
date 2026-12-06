@@ -151,6 +151,7 @@ raw overrides and separate expected outcomes, covering all six entities.
 | Path | Planned files | Responsibility | Wk |
 |---|---|---|---|
 | `batch_generator/` | `generate.py`, `config.yaml`, `schemas.py` | Synthetic patients, encounters, labs, medications, vitals, bed_events → Parquet. Deterministic seed, configurable scale (1k → 1M). | 1–2 |
+| `mimic_demo/` | `convert.py`, `replay.py` | Real public data: maps the MIMIC-IV Clinical Database Demo (ODbL) onto the six batch entities (`make mimic-download mimic-convert mimic-batch`) and replays it into Kafka as hospital events. Tests: `tests/unit/test_mimic_demo_convert.py`. Doc: `docs/mimic.md`. | 9 |
 | `stream_generator/` | `producer.py`, `event_models.py`, `config.yaml` | **Implemented (TV1, W4).** Deterministic journey simulator (no patient has two open encounters) + Kafka producer: shared envelope accepted by `spark/streaming/kafka_reader.py`, `--rate`, key = `patient_id`, configurable late (> 10 min watermark) / duplicate / invalid events. `make produce`, `make produce-dry-run`. Uses `kafka-python`. | 4, 7 |
 
 Batch source contract: `patients`, `encounters`, `lab_results` files use the
@@ -335,7 +336,7 @@ checks probe failure/order behavior, partition input validation and profile isol
 |---|---|---|
 | `dashboard/hospital/` | Python read API, Cloudflare Worker, static website and Worker tests; real Trino/ClickHouse consumers | VPS demo |
 | `infra/deploy/` | API image and persistent Compose live overlay, private tunnel | VPS demo |
-| `generators/stream_generator/provincial.py` | Poisson arrivals, clinic queues and ward beds calibrated to Bạch Mai, Hanoi | P1 |
+| `generators/stream_generator/provincial.py` | Poisson arrivals, clinic queues and ward beds calibrated to published figures of a large Hanoi general hospital | P1 |
 | `docs/hospital-profile.md` | Hospital statistics and simulation assumptions | VPS demo |
 | `generators/stream_generator/daily_service.py` | Persistent daily synthetic journeys and Kafka outbox | P1 |
 | `spark/batch/live_daily_gold.py` | Hourly historical department totals from the Silver event ledger | P0/P1 |

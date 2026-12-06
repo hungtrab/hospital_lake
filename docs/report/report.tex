@@ -17,42 +17,77 @@
 \maketitle
 
 \begin{abstract}
-HospitalLake is a data platform for a simulated hospital. It answers two kinds of
-questions from one copy of the data: historical ones (admissions, length of stay,
-lab trends) and current ones (who is in the hospital now, how full the ICU is).
-Historical files go through Apache Spark into Apache Iceberg tables on MinIO,
-organised as Bronze, Silver and Gold layers and queried with Trino. Live hospital
-events go through Apache Kafka and Spark Structured Streaming into the same tables
-and into ClickHouse for the current state. Grafana and a bilingual website read
-both. We run it on a university VPS with Docker Compose and on a four-node Google
-Kubernetes Engine (GKE) cluster. This report describes the process, our setup, the
-data it has handled and the main measurements. All patient data is synthetic.
+HospitalLake is a data platform for hospital records. It imports real, public,
+de-identified clinical data --- the MIMIC-IV Clinical Database Demo, 100 intensive
+care patients with 275 hospital admissions --- and answers two kinds of questions
+from one copy of the data: historical ones (admissions, length of stay, abnormal
+lab rates) and current ones (who is in the hospital now, how full the ICU is).
+Imported files go through Apache Spark into Apache Iceberg tables on MinIO,
+organised as Bronze, Silver and Gold layers and queried with Trino. The same
+records, replayed as a live feed of hospital events, go through Apache Kafka and
+Spark Structured Streaming into the same tables and into ClickHouse for the
+current state. Grafana and a bilingual website read both. We run it with Docker
+Compose on a university server and on a four-node Google Kubernetes Engine (GKE)
+cluster. This report describes the process, the data, our setup and the main
+measurements.
 \end{abstract}
 
 \section{Scope}
-The project goal, set in \code{plan.md}, is a technically credible lakehouse that
-handles both historical recomputation and low-latency metrics, and that can be
-explained as a Lambda architecture. It is not a clinical system: the data is
-generated, nothing is used for diagnosis, and model outputs are reported only as
-pipeline outputs.
+The goal is a technically credible lakehouse that handles both historical
+recomputation and low-latency metrics, and that can be explained as a Lambda
+architecture. It is not a clinical system: nothing is used for diagnosis, and
+results are reported only as pipeline outputs.
 
-The data follows six entities: patients, encounters, lab results, medications,
-vital measurements and bed events. Batch data is generated with a fixed seed so
-that runs are reproducible. Streaming events come from a simulator calibrated on
-public figures for Bach Mai Hospital in Hanoi (about 1.94 million visits and
-over 263{,}000 inpatient stays in 2025), averaging 5{,}315 visits per
-day with arrivals drawn from a time-varying Poisson process.
+A hospital does not send data in one format, so the platform defines its own
+input contract: six entities --- patients, encounters (visits and admissions),
+lab results, medications, vital measurements and bed events --- each with a stable
+identifier. Any source that can be mapped to these entities can be imported. The
+first and main source is real data (Section~\ref{sec:data}). For load tests,
+where a fixed dataset of 100 patients is too small, a generator produces data
+in the same contract at any size.
+
+\section{The data: MIMIC-IV Clinical Database Demo}\label{sec:data}
+MIMIC-IV is a database of real patients of an American teaching hospital,
+de-identified and published by PhysioNet. Its demo version is open to anyone
+under the Open Database License, without credentials. Names are removed and every
+patient's dates are shifted into the years 2110--2201, so calendar dates are not
+real but durations and the order of events are.
+
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}lXr@{}}
+\toprule
+Our entity & Taken from & Rows \\ \midrule
+Patients & patient table; birth year from the anchor age & 100 \\
+Encounters & admissions; department = first ward after the emergency department & 275 \\
+Bed events & transfers between care units & 927 \\
+Lab results & 7 tests: glucose, haemoglobin, white cells, sodium, potassium, creatinine, lactate & 14{,}540 \\
+Medications & prescriptions with a single numeric dose & 17{,}077 \\
+Vital signs & ICU charting: heart rate, SpO$_2$, blood pressure, temperature (\textdegree F$\to$\textdegree C) & 872 \\
+\bottomrule
+\end{tabularx}
+\caption{How MIMIC-IV maps onto the six entities.}\label{tab:mapping}
+\end{table}
+
+Care units are mapped to five departments: intensive care units to ICU, the
+emergency department to Emergency, cardiac units to Cardiology, surgical, trauma
+and transplant units to Surgery, and all other wards to Internal Medicine.
+Records that the contract cannot express are counted, not dropped silently:
+3{,}508 lab results taken outside an admission, 1{,}010 prescriptions with a dose
+range such as ``1--10'' or no route, 18{,}398 vital timestamps where one of the five
+measures was missing, and 27 bed movements without a unit.
 
 \section{Architecture}
 \begin{figure}[t]
   \centering\includegraphics[width=\linewidth]{fig-architecture.pdf}
-  \caption{Record paths. Historical data goes through the batch layer; events go
+  \caption{Record paths. Imported files go through the batch layer; events go
   through Kafka and Structured Streaming, which writes Bronze and Silver into the
   same Iceberg catalog and publishes serving snapshots to ClickHouse.}
   \label{fig:architecture}
 \end{figure}
 
-Figure~\ref{fig:architecture} shows the two paths. Both write Iceberg tables
+Figure~\ref{fig:architecture} shows the two paths: imported files feed the
+batch layer and the event feed feeds the speed layer. Both write Iceberg tables
 through one REST catalog, so Trino sees batch and streaming data with the same
 SQL. ClickHouse holds only what the dashboards need with sub-second latency: the
 current hospital state, recent windows per department and lab counts. It is
@@ -66,7 +101,7 @@ Concern & Choice \\ \midrule
 Storage & MinIO (S3 API); 4 drives in one erasure set on GKE \\
 Table format & Apache Iceberg 1.9, format v2, REST catalog \\
 Batch and streaming compute & Apache Spark 3.5.5, Structured Streaming \\
-Transport & Apache Kafka (KRaft); 3 brokers, replication factor 3, \code{min.insync.replicas}=2 on GKE \\
+Transport & Apache Kafka (KRaft); 3 brokers, 3 replicas per partition on GKE \\
 Historical queries & Trino \\
 Realtime serving & ClickHouse \\
 Visualisation & Grafana dashboards generated from code; a website with an API \\
@@ -77,17 +112,19 @@ Platform & Docker Compose, kind, GKE with Strimzi and the Spark Operator; Promet
 \end{table}
 
 \section{Batch layer}
-\paragraph{Bronze.} Files are read as they are and stored with ingestion
-metadata (\code{\_source}, \code{\_ingested\_at}, \code{\_batch\_id}). Ingestion is
+\paragraph{Import and Bronze.} Imported files are read as they are and stored
+with ingestion metadata (source, ingestion time, batch identifier). Ingestion is
 idempotent per batch: a batch ID that is already committed is compared as a
 multiset and skipped, so a rerun cannot duplicate rows, and a changed file under
 an old batch ID is rejected instead of silently accepted.
 
 \paragraph{Silver.} Silver normalises types, timestamps and department names,
 removes exact duplicates, checks required fields and domain ranges, and writes
-every rejected row to \code{silver.quarantine} with a reason code. In the recorded
-run, 36 deliberately broken scenarios produced the expected split (39 source
-rows, 11 Silver rows, 27 quarantined rows and one merged duplicate).
+every rejected row to a quarantine table with a reason code. Real data needed
+these checks: of the 17{,}077 imported prescriptions, 721 ended before they
+started and 428 had a zero dose (11 had both, so 1{,}138 rows), and 6 lab results had no numeric
+value. These 1{,}144 rows were quarantined with their reasons; everything else
+reached Silver (Table~\ref{tab:import}).
 
 \paragraph{Gold.} Four tables answer the questions behind the dashboards:
 hourly hospital metrics, daily department metrics (admissions, discharges,
@@ -96,34 +133,86 @@ recomputed from Silver with a full overwrite; a recorded rerun produced the
 same result. Checksums are compared for Bronze (IDs against the source files)
 and for Silver after a rebuild.
 
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}lrrl@{}}
+\toprule
+Entity & Imported & Silver & Quarantined (reason) \\ \midrule
+Patients & 100 & 100 & -- \\
+Encounters & 275 & 275 & -- \\
+Bed events & 927 & 927 & -- \\
+Lab results & 14{,}540 & 14{,}534 & 6 (invalid value) \\
+Medications & 17{,}077 & 15{,}939 & 1{,}138 (end before start, zero dose) \\
+Vital signs & 872 & 872 & -- \\
+\bottomrule
+\end{tabular}
+\caption{Importing MIMIC-IV through the batch layer, from empty tables.
+Bronze row counts and identifier checksums matched the imported files.}\label{tab:import}
+\end{table}
+
+\paragraph{What Gold shows.} Table~\ref{tab:gold} is read from Gold with Trino.
+ICU stays are the longest and emergency stays the shortest. The abnormal lab
+rates are high, as expected for intensive care patients: haemoglobin was outside
+its reference range in 90.8\,\% of tests, glucose in 76.7\,\%, white cells in
+52.1\,\%, creatinine in 44.8\,\%, lactate in 41.5\,\%, sodium in 22.4\,\% and
+potassium in 9.7\,\%.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Department & Admissions & Mean stay (days) \\ \midrule
+ICU & 83 & 8.2 \\
+Internal medicine & 68 & 7.9 \\
+Surgery & 67 & 7.0 \\
+Cardiology & 34 & 5.5 \\
+Emergency & 23 & 0.8 \\
+\bottomrule
+\end{tabular}
+\caption{Gold: admissions and length of stay per department, MIMIC-IV demo.}\label{tab:gold}
+\end{table}
+
 
 \section{Speed layer}
-Every event uses one envelope: \code{event\_id}, \code{event\_type},
-\code{event\_time}, \code{source}, \code{version} and \code{payload}. The streaming
-job runs two queries on the same Kafka source.
+In a hospital, the information system sends an event whenever something
+happens: a patient is admitted or moved, a lab result is ready, a drug is ordered.
+We have no live hospital feed, so we replay the recorded one: every MIMIC-IV
+admission, transfer, lab result, medication order, vital measurement and
+discharge becomes an event, each admission with its real order and spacing,
+compressed in time (for example one hour of hospital time per second). Admissions are started a fixed interval apart, because MIMIC shifts every
+patient to a different year. Each event keeps its original time as well as the
+replay time, and its identifier is derived from the source record, so a resent
+event is dropped within the ten-minute watermark; Bronze keeps every Kafka
+message as received.
+
+Every event uses one envelope: identifier, type, event time, source, schema
+version and payload. The streaming job runs two queries on the same Kafka
+source.
 
 \begin{itemize}
 \item \textbf{Bronze ledger.} Raw bytes are merged into
-\code{bronze.stream\_events\_raw} keyed by Kafka topic, partition and offset.
+the Bronze event table, keyed by Kafka topic, partition and offset.
 Because the key is the Kafka coordinate, a micro-batch replayed after a crash
 inserts only positions not yet present and leaves existing rows unchanged. Messages that are not valid
-JSON or do not match the envelope go to \code{bronze.stream\_events\_quarantine}.
+JSON or do not match the envelope go to a quarantine table.
 \item \textbf{Silver and serving.} Valid events are deduplicated by
-\code{event\_id} under a watermark, checked against encounter state (for example,
-an event after discharge is rejected with \code{EVENT\_AFTER\_DISCHARGE}), merged
+identifier under a watermark, checked against encounter state (for example,
+an event after discharge is rejected with a reason), merged
 into the Silver event and encounter tables, and
 summarised into a versioned ClickHouse snapshot. Each snapshot version is
 published atomically, so a dashboard never reads half of a batch.
 \end{itemize}
 
-The simulator keeps every event in a SQLite outbox with the Kafka partition and
-offset that acknowledged it. An ambiguous acknowledgement is retried with the
-same event ID, so an event that Kafka has lost can be replayed with its original
-identity.
+\paragraph{Replaying MIMIC-IV.} We replayed all 275 admissions, 34{,}066 events,
+into a clean stack. Kafka received all 34{,}066 with no send failure. The stream
+stored 33{,}632 in Bronze and quarantined 434 --- 428 medication orders with a zero
+dose and 6 lab results without a value, the same defects the batch path found.
+Silver held all 275 encounters, and once the last patient was discharged the
+current census in ClickHouse returned to zero.
 
 \section{Following one admission}
-Table~\ref{tab:trace} follows a single \code{ADMISSION} event through the system.
-On the VPS the whole path takes about one to two minutes, because the stream
+Table~\ref{tab:trace} follows a single admission event through the system.
+On the server the whole path takes about one to two minutes, because the stream
 commits once a minute and the website refreshes every 20 seconds.
 
 \begin{table}[h]
@@ -131,13 +220,13 @@ commits once a minute and the website refreshes every 20 seconds.
 \begin{tabularx}{\linewidth}{@{}clX@{}}
 \toprule
 & Component & What happens \\ \midrule
-1 & Simulator & Creates the event with \code{event\_id}, \code{event\_time} and schema \code{version}; stores it in its outbox \\
-2 & Kafka & Writes it to topic \code{hospital.events}; acknowledged by all in-sync replicas \\
+1 & Event source & Sends the admission with its identifier, event time and schema version \\
+2 & Kafka & Writes it to the hospital events topic; acknowledged by all in-sync replicas \\
 3 & Bronze & Stores it as received, keyed by Kafka partition and offset \\
-4 & Silver & Removes duplicates by \code{event\_id}, checks it against the visit, updates the encounter \\
+4 & Silver & Removes duplicates by identifier, checks it against the visit, updates the encounter \\
 5 & ClickHouse & Publishes a new current-state snapshot (census, ICU, departments) \\
 6 & Website & Shows the census from ClickHouse and the journey from Trino over Silver \\
-7 & Gold & The hourly job recomputes \code{gold.live\_department\_daily\_metrics} \\
+7 & Gold & The hourly job recomputes the daily department metrics \\
 \bottomrule
 \end{tabularx}
 \caption{One admission, end to end.}\label{tab:trace}
@@ -148,11 +237,11 @@ commits once a minute and the website refreshes every 20 seconds.
 \centering\small
 \begin{tabularx}{\linewidth}{@{}lXX@{}}
 \toprule
-& University VPS (live) & GKE (distributed) \\ \midrule
-Machines & 1 server: 16 vCPU, 15\,GB RAM, 226\,GB disk & 4 VMs \code{e2-standard-2} (2 vCPU, 8\,GB each), autoscaling to 6 \\
+& University server & GKE (distributed) \\ \midrule
+Machines & 1 server: 16 vCPU, 15\,GB RAM, 226\,GB disk & 4 VMs (2 vCPU, 8\,GB each), autoscaling to 6 \\
 Orchestration & Docker Compose, 11 containers & Kubernetes with Strimzi and the Spark Operator \\
 Object storage & MinIO, one drive & MinIO on 4 nodes, one erasure set \\
-Kafka & 1 broker & 3 brokers on 3 nodes, replication factor 3, \code{min.insync.replicas}=2 \\
+Kafka & 1 broker & 3 brokers on 3 nodes, 3 replicas, writes need 2 \\
 Scheduled jobs & Gold every hour, snapshot expiry every 6 hours & the same, as CronJobs \\
 Website & behind a Cloudflare Worker (login, API allow-list) & behind an nginx gateway with the same rules and a Google HTTPS load balancer \\
 \bottomrule
@@ -160,23 +249,21 @@ Website & behind a Cloudflare Worker (login, API allow-list) & behind an nginx g
 \caption{Where HospitalLake runs.}\label{tab:setup}
 \end{table}
 
-Development uses the same Compose file on laptops, and \code{kind} tests the
+Development uses the same Compose setup on laptops, and kind tests the
 Kubernetes manifests on one machine. On GKE, Spark checkpoints and the batch
 landing zone live in MinIO so that executors on any node can reach them.
 
-\paragraph{Data handled by the live system.} Between 19 and 24 November the VPS
-simulation produced 89{,}653 events in Bronze: 19{,}976 visits, 2{,}681
-admissions, and 23{,}667 events on the busiest day. One message was malformed and
-went to quarantine; no event was rejected by the Silver checks. About one visit in
-seven became an admission, close to Bach Mai's published ratio.
-
-\paragraph{Batch scale.} The batch generator produced 357{,}913 rows for 10{,}000
-patients and 1{,}067{,}029 rows for 30{,}000 patients.
+\paragraph{Data volumes.} The real dataset is small: 100 patients and about
+34{,}000 events. To test scale we used generated data in the same contract.
+Between 19 and 24 November the server's event feed ran continuously and stored
+89{,}653 events in Bronze (19{,}976 visits, 2{,}681 admissions; 23{,}667 events on
+the busiest day). For the batch layer, generated datasets of 10{,}000 and 30{,}000
+patients had 357{,}913 and 1{,}067{,}029 rows.
 
 \section{Experiments and benchmarks}
-All numbers come from scripts in the repository; the raw results are kept in
-\code{artifacts/} and \code{docs/benchmark.md}. Each is one run, on a single host or a small
-cluster, not a capacity claim. Table~\ref{tab:results} summarises them.
+Every number below was measured by a script and kept with its raw output. The
+load tests use generated data, because 100 real patients are too few. Each is
+one run, on a single host or a small cluster, not a capacity claim. Table~\ref{tab:results} summarises them.
 
 \begin{table}[h]
 \centering\small
@@ -198,8 +285,8 @@ restarted on purpose. All 180{,}000 Kafka messages appeared exactly once in
 Bronze and both streaming queries had completed new batches by the next sample, 33\,s after the restart request.
 The largest per-batch p95 latency from Kafka arrival to ClickHouse publication
 was 20\,s. Three earlier attempts failed (Trino out of memory, a catalog lock
-after restart, probes timing out under memory pressure) and are recorded in
-\code{docs/benchmark.md}; their fixes are part of the code.
+after restart, probes timing out under memory pressure); each was fixed and the
+test repeated.
 
 \subsection{Batch scaling grid}
 \begin{figure}[h]
@@ -226,7 +313,7 @@ dominate at this size. Larger sizes were not run.
 
 We deleted a GKE VM that ran one Kafka broker, one MinIO drive and one Spark
 executor while 50 events/s were flowing (Figure~\ref{fig:node}). Kafka kept
-acknowledging writes with \code{acks=all} (8{,}421 offsets after the outage was first observed),
+acknowledging writes from all in-sync replicas (8{,}421 offsets after the outage was first observed),
 MinIO kept write quorum with three of four drives, and the stream committed nine
 more serving batches. The VM was recreated automatically; 302\,s after the delete
 every drive, broker and executor was ready again, and the Silver census (418
@@ -244,8 +331,8 @@ only.
 Feature & Result \\ \midrule
 MLlib length of stay & Linear regression: test $R^2=0.7425$, RMSE 35.9\,h (mean-only baseline 71.0\,h). The generator caps $R^2$ near 0.74. A random forest scored 0.722. \\
 Pivot / unpivot & Admissions by department and local hour; the unpivoted total equals the admissions read (3{,}058 for 1{,}000 patients). \\
-pandas UDAF & Exact p90 length of stay per department; at most 0.2\,\% from \code{percentile\_approx}. \\
-Bucketed join & With \code{bucket(16, encounter\_id)} the join plan drops both shuffles and returns the same 38{,}462 pairs; no measurable speed-up at this size. \\
+pandas UDAF & Exact p90 length of stay per department; at most 0.2\,\% from Spark's approximate percentile. \\
+Bucketed join & With 16 buckets on the encounter identifier the join plan drops both shuffles and returns the same 38{,}462 pairs; no measurable speed-up at this size. \\
 \bottomrule
 \end{tabularx}
 \caption{Spark features beyond the core pipeline.}\label{tab:spark}
@@ -266,19 +353,18 @@ inputs had to move to object storage.
 \section{Limitations}
 ClickHouse, the Iceberg REST catalog and Trino are single replicas. Batch is tested
 up to 30{,}000 patients and streaming up to 100 events/s. Executors are scaled by
-hand, not from Kafka lag. The hospital layout, staff and patients are invented.
+hand, not from Kafka lag. The real dataset has only 100 patients, so its Gold
+numbers describe that sample, not a hospital; MIMIC dates are shifted, so
+seasonal or weekday patterns cannot be read from it. The event feed is a replay of
+recorded data, not a connection to a live hospital system.
 
 \section{Team contributions}
 [To be completed by the team: contributions per member, following the weekly
-allocation in \code{works.md} and the commit history.]
+allocation and the commit history.]
 
-\section*{Reproducing the results}
-\begin{tabular}{@{}ll@{}}
-Batch path & \code{make batch PATIENTS=1000}, \code{make query} \\
-Streaming check & \code{make realtime-smoke} \\
-GKE deployment & \code{make gke-up}, \code{make gke-smoke} \\
-Batch grid & \code{make gke-benchmark} \\
-Machine loss & \code{make gke-node-failure} \\
-\end{tabular}
+\section*{Data source}
+Johnson, A., Bulgarelli, L., Pollard, T., Horng, S., Celi, L.\,A., Mark, R.
+MIMIC-IV Clinical Database Demo (version 2.2). PhysioNet, 2023.
+Open Database License v1.0.
 
 \end{document}
