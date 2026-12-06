@@ -1,21 +1,62 @@
 {
   "catalogs": [
-    {"user": "hospital-demo-console", "catalog": "system", "allow": "read-only"},
-    {"user": "hospital-demo-console", "catalog": "iceberg", "allow": "read-only"},
-    {"user": "hospital-demo-console", "allow": "none"},
-    {"allow": "all"}
+    {
+      "user": "hospital-demo-console",
+      "catalog": "lakehouse",
+      "allow": "read-only"
+    },
+    {
+      "user": "hospital-demo-console",
+      "catalog": "system",
+      "allow": "read-only"
+    },
+    {
+      "user": "hospital-demo-console",
+      "allow": "none"
+    },
+    {
+      "allow": "all"
+    }
   ],
   "queries": [
-    {"user": "hospital-demo-console", "queryOwner": "hospital-demo-console", "allow": ["view", "kill"]},
-    {"user": "hospital-demo-console", "allow": ["execute"]},
-    {"allow": ["execute", "kill", "view"]}
+    {
+      "user": "hospital-demo-console",
+      "queryOwner": "hospital-demo-console",
+      "allow": [
+        "view",
+        "kill"
+      ]
+    },
+    {
+      "user": "hospital-demo-console",
+      "allow": [
+        "execute"
+      ]
+    },
+    {
+      "allow": [
+        "execute",
+        "kill",
+        "view"
+      ]
+    }
   ],
   "system_session_properties": [
-    {"user": "hospital-demo-console", "allow": false},
-    {"allow": true}
+    {
+      "user": "hospital-demo-console",
+      "allow": false
+    },
+    {
+      "allow": true
+    }
   ],
   "catalog_session_properties": [
-    {"user": "hospital-demo-console", "allow": false},
-    {"allow": true}
+    {
+      "user": "hospital-demo-console",
+      "allow": false
+    },
+    {
+      "allow": true
+    }
   ]
 }

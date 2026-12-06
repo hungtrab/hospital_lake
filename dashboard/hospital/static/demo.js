@@ -132,10 +132,10 @@ setInterval(() => { if (!document.querySelector('[data-panel="stream"]').hidden)
 // --- 5. SQL ---------------------------------------------------------------------------------
 const EXAMPLES = {
   trino: [
-    ['Admissions per department (Gold)', 'SELECT department, sum(admissions) AS admissions, round(avg(avg_length_of_stay_hours)/24, 1) AS avg_stay_days\nFROM iceberg.gold.department_daily_metrics GROUP BY department ORDER BY admissions DESC'],
-    ['Quarantine reasons (Silver)', 'SELECT entity, reason, count(*) AS rows\nFROM iceberg.silver.quarantine CROSS JOIN UNNEST(reason_codes) AS r(reason)\nGROUP BY entity, reason ORDER BY rows DESC'],
-    ['Rows per Bronze batch', 'SELECT _batch_id, count(*) AS patients\nFROM iceberg.bronze.patients_raw GROUP BY _batch_id ORDER BY patients DESC'],
-    ['Live events today', "SELECT event_type, count(*) AS events\nFROM iceberg.silver.realtime_events\nWHERE event_time > current_timestamp - INTERVAL '1' DAY GROUP BY event_type ORDER BY events DESC"],
+    ['Admissions per department (Gold)', 'SELECT department, sum(admissions) AS admissions, round(avg(avg_length_of_stay_hours)/24, 1) AS avg_stay_days\nFROM lakehouse.gold.department_daily_metrics GROUP BY department ORDER BY admissions DESC'],
+    ['Quarantine reasons (Silver)', 'SELECT entity, reason, count(*) AS rows\nFROM lakehouse.silver.quarantine CROSS JOIN UNNEST(reason_codes) AS r(reason)\nGROUP BY entity, reason ORDER BY rows DESC'],
+    ['Rows per Bronze batch', 'SELECT _batch_id, count(*) AS patients\nFROM lakehouse.bronze.patients_raw GROUP BY _batch_id ORDER BY patients DESC'],
+    ['Live events today', "SELECT event_type, count(*) AS events\nFROM lakehouse.silver.realtime_events\nWHERE event_time > current_timestamp - INTERVAL '1' DAY GROUP BY event_type ORDER BY events DESC"],
   ],
   clickhouse: [
     ['Current hospital state', 'SELECT * FROM hospital.realtime_hospital_state'],

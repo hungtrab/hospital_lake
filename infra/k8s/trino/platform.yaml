@@ -61,6 +61,9 @@ spec:
         - name: trino-config
           mountPath: /etc/trino/catalog/iceberg.properties
           subPath: iceberg.properties
+        - name: trino-config
+          mountPath: /etc/trino/catalog/lakehouse.properties
+          subPath: lakehouse.properties
         readinessProbe:
           httpGet:
             path: /v1/info

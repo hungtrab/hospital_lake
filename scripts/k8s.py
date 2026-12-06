@@ -119,7 +119,8 @@ def configure(settings):
                               'jvm.config':(trino/'jvm.config').read_text(),
                               'access-control.properties':(trino/'access-control.properties').read_text(),
                               'rules.json':(trino/'rules.json').read_text(),
-                              'iceberg.properties':(trino/'catalog/iceberg.properties').read_text()})
+                              'iceberg.properties':(trino/'catalog/iceberg.properties').read_text(),
+                              'lakehouse.properties':(trino/'catalog/lakehouse.properties').read_text()})
     grafana=ROOT/'dashboard/grafana'
     configmap('grafana-datasources', {'hospital.yaml':(grafana/'provisioning/datasources/hospital.yaml').read_text()})
     configmap('grafana-provider', {'hospital.yaml':(grafana/'provisioning/dashboards/hospital.yaml').read_text()})

@@ -82,7 +82,7 @@ Then the six tabs of the website's **Demo** page (`/demo.html`):
 2. **Batch import**: *Import example batch* writes 15 synthetic patients (with deliberate defects) into Bronze under a new batch ID and shows the Silver quality checks on it.
 3. **Stored data**: sizes, files and rows of every Iceberg table on MinIO and every ClickHouse table; *View* shows 20 rows.
 4. **Live stream**: *Start stream* / *Pause* / *Flush* (pause the generator and discharge every stay opened on the Demo/Manual pages; generator patients leave at their scheduled discharge; history in Kafka and Bronze is kept).
-5. **SQL**: read-only queries on Trino (lakehouse) or ClickHouse (serving); writes are rejected.
+5. **SQL**: queries on Trino or ClickHouse. On Trino the console only sees the `lakehouse` catalog, the same Iceberg tables as `iceberg` but read-only in the connector (`lakehouse.gold.department_daily_metrics`); writes, `ALTER TABLE ... EXECUTE` and session overrides are denied by Trino. On ClickHouse it runs as the read-only Grafana user (at most 120 s, 500 MB per query).
 6. **Prometheus**: Kafka backlog, rows/s, micro-batch duration, duplicates, late events, stream up. Full dashboards: Grafana (`/grafana/`).
 
 Large batch (outside the website):

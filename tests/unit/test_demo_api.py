@@ -118,5 +118,8 @@ def test_trino_console_user_is_read_only_in_access_rules():
     rules = json.loads(pathlib.Path("infra/docker/trino/rules.json").read_text())
     console = [r for r in rules["catalogs"] if r.get("user") == "hospital-demo-console"]
     assert {r.get("allow") for r in console} <= {"read-only", "none"}
+    assert {r.get("catalog") for r in console if r.get("allow") == "read-only"} == {"lakehouse", "system"}
+    catalog = pathlib.Path("infra/docker/trino/catalog/lakehouse.properties").read_text()
+    assert "iceberg.security=read-only" in catalog
     assert rules["system_session_properties"][0] == {"user": "hospital-demo-console", "allow": False}
     assert rules["catalog_session_properties"][0] == {"user": "hospital-demo-console", "allow": False}

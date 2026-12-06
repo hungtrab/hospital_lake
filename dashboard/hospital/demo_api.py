@@ -188,7 +188,7 @@ def preview(app, name: str) -> dict:
     match = re.fullmatch(r"(bronze|silver|gold)\.([a-z_][a-z0-9_]*)", name or "")
     if not match:
         raise ValueError("Pick a table such as silver.encounters.")
-    return trino_table(app.trino, f"SELECT * FROM iceberg.{match[1]}.{match[2]} LIMIT 20")
+    return trino_table(app.trino, f"SELECT * FROM lakehouse.{match[1]}.{match[2]} LIMIT 20")
 
 
 # --- Batch example -------------------------------------------------------------
@@ -257,7 +257,7 @@ def load_batch(app) -> dict:
         UNION ALL SELECT 'DUPLICATE_LAB_RESULT', count(*) - count(DISTINCT lab_result_id) FROM iceberg.bronze.lab_results_raw WHERE _batch_id={b}""",
                         timeout=60)
     sample = trino_table(app.trino, "SELECT patient_id, full_name, national_id, gender, birth_year, city "
-                         f"FROM iceberg.bronze.patients_raw WHERE _batch_id={b} ORDER BY patient_id LIMIT 5")
+                         f"FROM lakehouse.bronze.patients_raw WHERE _batch_id={b} ORDER BY patient_id LIMIT 5")
     return dict(batch_id=batch_id, rows=written, total_rows=sum(written.values()),
                 quality=[dict(rule=r, rows=n) for r, n in checks], sample=sample,
                 seconds=round(time.monotonic() - started, 2))

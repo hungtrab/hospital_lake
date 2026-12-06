@@ -11,5 +11,5 @@ GRANT SELECT, INSERT ON hospital.* TO hospital_writer;
 CREATE USER IF NOT EXISTS grafana_reader IDENTIFIED WITH sha256_hash BY '$reader_hash';
 ALTER USER grafana_reader IDENTIFIED WITH sha256_hash BY '$reader_hash';
 GRANT SELECT ON hospital.* TO grafana_reader;
-ALTER USER grafana_reader SETTINGS readonly=1, max_execution_time = 60 MIN 1 MAX 60 CHANGEABLE_IN_READONLY;
+ALTER USER grafana_reader SETTINGS readonly=1, max_execution_time = 60 MIN 1 MAX 120 CHANGEABLE_IN_READONLY, max_memory_usage = 500000000;
 SQL
