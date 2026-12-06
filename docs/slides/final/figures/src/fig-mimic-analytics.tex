@@ -1,0 +1,28 @@
+% MIMIC-IV demo, read from Gold with Trino: (a) mean length of stay per
+% department, (b) share of lab results outside the reference range.
+% Data: los.csv and lab-abnormal.csv (from the Gold tables of the MIMIC run).
+\documentclass[tikz,border=2pt]{standalone}
+\input{preamble.tex}
+\input{slide-style.tex}
+\usepgfplotslibrary{groupplots}
+% ===== TUNABLES =============================================
+\def\panelwidth{6.0cm}
+\def\panelheight{5.0cm}
+% ============================================================
+\begin{document}
+\pgfplotsset{table/col sep=comma}
+\begin{tikzpicture}
+\begin{groupplot}[group style={group size=2 by 1, horizontal sep=3.2cm},
+  xbar, width=\panelwidth, height=\panelheight, y dir=reverse, ytick=data,
+  enlarge y limits=0.12, axis x line*=bottom, axis y line*=left, grid=none,
+  xmajorgrids=true, nodes near coords={\pgfmathprintnumber[fixed, fixed zerofill, precision=1]{\pgfplotspointmeta}}, nodes near coords style={font=\scriptsize, black},
+  every node near coord/.append style={anchor=west}]
+\nextgroupplot[title={(a) Mean length of stay}, xlabel={Days}, xmin=0, xmax=10.5,
+  yticklabels from table={los.csv}{department}, bar width=9pt]
+\addplot[fill=cbOrange, draw=none] table[x=days, y expr=\coordindex]{los.csv};
+\nextgroupplot[title={(b) Lab results outside range}, xlabel={Share of results (\%)}, xmin=0, xmax=115,
+  xtick={0,25,50,75,100}, yticklabels from table={lab-abnormal.csv}{test}, bar width=7pt]
+\addplot[fill=cbBlue, draw=none] table[x=abnormal_pct, y expr=\coordindex]{lab-abnormal.csv};
+\end{groupplot}
+\end{tikzpicture}
+\end{document}

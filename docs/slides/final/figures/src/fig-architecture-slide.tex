@@ -1,0 +1,62 @@
+% HospitalLake as a Lambda architecture, slide version of
+% docs/report/figures/fig-architecture.tex (same components and flows,
+% laid out on a grid that fits a 16:9 slide without shrinking the text).
+\documentclass[tikz,border=4pt]{standalone}
+\input{preamble.tex}
+\input{slide-style.tex}
+
+% ============================================================
+% ===== TUNABLES =============================================
+\def\colgap{3.15}   % cm between columns
+\def\rowgap{2.7}    % cm between the batch row and the speed row
+\def\boxw{2.55cm}   % box width
+\def\figfont{\small}
+% ============================================================
+
+\begin{document}
+\begin{tikzpicture}[font=\figfont, >=Stealth,
+  box/.style={draw=black!55, rounded corners=2pt, fill=white, align=center,
+              minimum height=10mm, text width=\boxw, inner sep=3pt},
+  src/.style={box, fill=black!5},
+  store/.style={box, fill=cbSky!20},
+  serve/.style={box, fill=cbGreen!15},
+  flow/.style={->, thick, black!65},
+  sub/.style={font=\scriptsize, black!70},
+  lbl/.style={font=\footnotesize\bfseries, black!65}]
+% batch row
+\node[src]   (gen)   at (0,0)                  {Batch import\\[-1pt]{\scriptsize MIMIC-IV, Parquet}};
+\node[box]   (sb)    at (1.5*\colgap,0)        {Spark batch\\[-1pt]{\scriptsize Bronze$\to$Silver$\to$Gold}};
+\node[store] (lake)  at (3*\colgap,0)          {Iceberg on MinIO\\[-1pt]{\scriptsize Bronze$\cdot$Silver$\cdot$Gold}};
+\node[serve] (trino) at (4*\colgap,0)          {Trino\\[-1pt]{\scriptsize historical SQL}};
+% speed row
+\node[src]   (sim)   at (0,-\rowgap)           {Event feed\\[-1pt]{\scriptsize MIMIC replay, website}};
+\node[box]   (kafka) at (\colgap,-\rowgap)     {Kafka\\[-1pt]{\scriptsize \texttt{hospital.events}}};
+\node[box]   (ss)    at (2*\colgap,-\rowgap)   {Structured\\[-1pt]Streaming};
+\node[store] (ch)    at (3*\colgap,-\rowgap)   {ClickHouse\\[-1pt]{\scriptsize serving snapshots}};
+\node[serve] (api)   at (4*\colgap,-\rowgap)   {Website API};
+\node[serve, text width=1.7cm] (graf) at (4*\colgap+1.95,-0.5*\rowgap) {Grafana};
+% flows
+\draw[flow] (gen) -- (sb);
+\draw[flow] (sb) -- (lake);
+\draw[flow] (lake) -- (trino);
+\draw[flow] (sim) -- (kafka);
+\draw[flow] (kafka) -- (ss);
+\draw[flow] (ss) -- (ch);
+\draw[flow] (ch) -- (api);
+\draw[flow] (ss) -- node[sub, above, sloped] {Bronze, Silver} (lake);
+\draw[flow] (trino) -- (api);
+\draw[flow] (trino.east) -| (graf.north);
+\draw[flow] (ch.south) -- ++(0,-0.4) -| (graf.south);
+% layer bands
+\begin{scope}[on background layer]
+\node[fit=(gen)(sb), fill=cbOrange!12, rounded corners, inner sep=5pt,
+      label={[lbl, anchor=south west]north west:Batch layer}] {};
+\node[fit=(sim)(kafka)(ss), fill=cbBlue!9, rounded corners, inner sep=5pt,
+      label={[lbl, anchor=north west]south west:Speed layer}] {};
+\node[fit=(lake)(ch), fill=black!4, rounded corners, inner sep=5pt,
+      label={[lbl, anchor=south]north:Storage}] {};
+\node[fit=(trino)(api)(graf), fill=cbGreen!7, rounded corners, inner sep=5pt,
+      label={[lbl, anchor=south]north:Serving}] {};
+\end{scope}
+\end{tikzpicture}
+\end{document}

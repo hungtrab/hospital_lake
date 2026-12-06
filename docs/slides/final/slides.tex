@@ -12,7 +12,7 @@
 \renewcommand{\hustSubtitleAlign}{\alignLeft}
 \renewcommand{\hustAuthorAlign}{\alignLeft}
 \renewcommand{\hustInstAlign}{\alignLeft}
-\graphicspath{{figures/}{images/}}
+\graphicspath{{figures/src/}{figures/}{images/}}
 
 % ---------------------------------------------------------------- diagrams
 \usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc,fit,backgrounds,decorations.pathreplacing}
@@ -55,7 +55,7 @@
 
 \begin{frame}{System Architecture}
   \centering
-  \includegraphics[width=0.97\textwidth]{fig-architecture.pdf}
+  \includegraphics[width=\textwidth]{fig-architecture-slide.pdf}
   \slidenote{The two paths share the Iceberg catalog and MinIO, but write separate tables.\\
   Trino answers history; ClickHouse serves the current state; the website and Grafana read both.}
 \end{frame}
@@ -197,29 +197,9 @@
 \end{frame}
 
 \begin{frame}{Historical Analytics on MIMIC-IV}
-  \begin{columns}[T]
-    \begin{column}{0.5\textwidth}
-      \centering\small\textbf{Mean length of stay (days)}\\[4pt]
-      \begin{tikzpicture}[x=0.4cm]
-        \foreach \dep/\v/\n [count=\k] in {ICU/8.2/83, Internal medicine/7.9/68, Surgery/7.0/67, Cardiology/5.5/34, Emergency/0.8/23} {
-          \fill[cBatch!80] (0,-\k*0.62) rectangle (\v,-\k*0.62+0.42);
-          \node[note, anchor=east, font=\scriptsize] at (-0.1,-\k*0.62+0.21) {\dep};
-          \node[anchor=west, font=\scriptsize] at (\v+0.05,-\k*0.62+0.21) {\v\ \textcolor{black!50}{(\n)}};
-        }
-      \end{tikzpicture}
-    \end{column}
-    \begin{column}{0.5\textwidth}
-      \centering\small\textbf{Lab results outside the reference range}\\[4pt]
-      \begin{tikzpicture}[x=0.045cm]
-        \foreach \lab/\v [count=\k] in {Haemoglobin/90.8, Glucose/76.7, White cells/52.1, Creatinine/44.8, Lactate/41.5, Sodium/22.4, Potassium/9.7} {
-          \fill[cStream!75] (0,-\k*0.45) rectangle (\v,-\k*0.45+0.32);
-          \node[note, anchor=east, font=\scriptsize] at (-1,-\k*0.45+0.16) {\lab};
-          \node[anchor=west, font=\scriptsize] at (\v+1,-\k*0.45+0.16) {\v\,\%};
-        }
-      \end{tikzpicture}
-    \end{column}
-  \end{columns}
-  \slidenote{Queried with Trino on the Gold tables; (n) = admissions. 100 ICU patients, not a hospital.\\
+  \centering
+  \includegraphics[width=0.95\textwidth]{fig-mimic-analytics.pdf}
+  \slidenote{Queried with Trino on the Gold tables. 100 ICU patients, 275 admissions: a sample, not a hospital.\\
   Occupancy over time is not interpreted: dates are shifted per patient.}
 \end{frame}
 
@@ -344,7 +324,7 @@ key: MIMIC-P10023771
 \begin{frame}{Batch Scaling Grid on GKE}
   \begin{columns}[T]
     \begin{column}{0.64\textwidth}
-      \includegraphics[width=\textwidth]{fig-batch-phases.pdf}
+      \includegraphics[width=\textwidth]{fig-batch-phases-slide.pdf}
     \end{column}
     \begin{column}{0.34\textwidth}
       \small
@@ -365,18 +345,10 @@ key: MIMIC-P10023771
 \end{frame}
 
 \begin{frame}{Node Failure Recovery}
-  \begin{columns}[T]
-    \begin{column}{0.6\textwidth}
-      \includegraphics[height=0.64\textheight]{fig-node-failure.pdf}
-    \end{column}
-    \begin{column}{0.38\textwidth}
-      \small
-      One VM deleted at 50 events/s: it held a Kafka broker, a MinIO drive and an executor.\\[0.6em]
-      \textbf{Kept working}: Kafka writes, MinIO writes (3 of 4 drives), 9 more serving batches.\\[0.6em]
-      \textbf{Recovered in 302\,s}; 16{,}797 events exactly once in Bronze.\\[0.6em]
-      \scriptsize Not observed: the 112\,s delete call. Single pods (Trino, ClickHouse, catalog) not covered.
-    \end{column}
-  \end{columns}
+  \centering
+  \includegraphics[width=0.9\textwidth]{fig-node-failure-slide.pdf}
+  \slidenote{One VM deleted at 50 events/s; Kafka and MinIO kept accepting writes.\\
+  \textbf{Recovered in 302\,s}; 16{,}797 events exactly once in Bronze.}
 \end{frame}
 
 % ======================================================================

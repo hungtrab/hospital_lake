@@ -1,0 +1,16 @@
+% slide-style.tex — retargets the shared preamble for 16:9 Beamer slides.
+% Sans-serif Latin Modern matches the HUST Beamer theme; figures are drawn
+% at about the width they are shown at, so text is not shrunk on the slide.
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\renewcommand{\familydefault}{\sfdefault}
+% print numbers in the (sans) text font instead of math mode
+\pgfkeys{/pgf/number format/assume math mode=true}
+\pgfplotsset{
+  every axis/.append style={
+    font=\footnotesize,
+    label style={font=\footnotesize},
+    title style={font=\footnotesize\bfseries},
+    tick label style={font=\scriptsize},
+  },
+}

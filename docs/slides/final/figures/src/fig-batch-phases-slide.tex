@@ -1,0 +1,30 @@
+% Where batch time goes on GKE, slide version of docs/report/figures/fig-batch-phases.tex.
+% Data: batch-phases.csv (same file as the report), exported from artifacts/gke/batch-benchmark.json.
+\documentclass[tikz,border=2pt]{standalone}
+\input{preamble.tex}
+\input{slide-style.tex}
+% ===== TUNABLES =============================================
+\def\figwidth{9.6cm}
+\def\figheight{5.6cm}
+% ============================================================
+\begin{document}
+\pgfplotsset{table/col sep=comma}
+\begin{tikzpicture}
+\begin{axis}[
+  xbar stacked, bar width=11pt, width=\figwidth, height=\figheight,
+  xlabel={Wall time (s)}, xmin=0, xmax=1150, xtick={0,200,400,600,800,1000},
+  ytick=data, yticklabels from table={batch-phases.csv}{label},
+  y dir=reverse, enlarge y limits=0.18,
+  legend style={at={(0.5,1.03)}, anchor=south, legend columns=5, draw=none, font=\scriptsize},
+  grid=none, xmajorgrids=true, axis y line*=left, axis x line*=bottom,
+  ylabel={Patients / executors},
+]
+\addplot[fill=cbSky, draw=none]    table[x=generate, y expr=\coordindex]{batch-phases.csv};
+\addplot[fill=cbYellow, draw=none] table[x=landing,  y expr=\coordindex]{batch-phases.csv};
+\addplot[fill=cbOrange, draw=none] table[x=bronze,   y expr=\coordindex]{batch-phases.csv};
+\addplot[fill=cbBlue, draw=none]   table[x=silver,   y expr=\coordindex]{batch-phases.csv};
+\addplot[fill=cbGreen, draw=none]  table[x=gold,     y expr=\coordindex]{batch-phases.csv};
+\legend{Generate, Session + landing, Bronze, Silver, Gold}
+\end{axis}
+\end{tikzpicture}
+\end{document}
