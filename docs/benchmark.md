@@ -121,7 +121,8 @@ each Spark task generates one shard and uploads its six Parquet files to
 `scale-1m` used the same seed and shard size as the first 20 shards of `scale-3700k`,
 so it repeats those patients; Silver deduplicates them. `--first-shard` was added
 afterwards so a follow-up batch continues the ID range (`scale-1m-b`: patients
-3,700,001–4,700,000). After the three runs the Iceberg data files total 4.59 GB
+3,700,001–4,700,000). Bronze then holds 202,744,014 rows from the three runs
+(131,617,632 + 35,563,388 + 35,562,994). The Iceberg data files total 4.59 GB
 (Trino `$files`), and one MinIO drive holds 4.7 GB (landing + Bronze + Silver);
 MinIO adds erasure-coding parity on top across the four drives.
 
