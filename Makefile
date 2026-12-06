@@ -3,7 +3,7 @@ CLINICAL_STATE_DIR ?= $(if $(strip $(CLINICAL_METRICS_STATE_DIR)),$(CLINICAL_MET
 CLINICAL_ARGS ?=
 COMPOSE ?= $(shell if docker compose version >/dev/null 2>&1; then printf 'docker compose'; else printf 'docker-compose'; fi)
 
-.PHONY: kafka-recovery kafka-up kafka-stop kafka-topics kafka-smoke batch batch-silver batch-silver-docker batch-bronze batch-bronze-docker test-bronze test-stream-bronze help setup up down config minio-up minio-stop bootstrap-bucket bootstrap-bronze bronze-smoke week1-smoke week1-recovery smoke-minio test-minio test trino-config trino-up trino-stop trino-smoke verify-bronze gold gold-docker stream-bronze stream-bronze-docker stream-bronze-probe produce produce-dry-run query slides slides-explained stream-gate dashboard dashboard-build dashboard-smoke
+.PHONY: migrate-patient-identity kafka-recovery kafka-up kafka-stop kafka-topics kafka-smoke batch batch-silver batch-silver-docker batch-bronze batch-bronze-docker test-bronze test-stream-bronze help setup up down config minio-up minio-stop bootstrap-bucket bootstrap-bronze bronze-smoke week1-smoke week1-recovery smoke-minio test-minio test trino-config trino-up trino-stop trino-smoke verify-bronze gold gold-docker stream-bronze stream-bronze-docker stream-bronze-probe produce produce-dry-run query slides slides-explained stream-gate dashboard dashboard-build dashboard-smoke
 .DEFAULT_GOAL := help
 .PHONY: video-setup video-voice video-timeline video-preview video slides-report
 .PHONY: quality-demo
@@ -134,6 +134,7 @@ help:
 	@printf '%s\n' 'make clickhouse-up  Start aggregate serving tables and Grafana reader account' 'make test-clickhouse  Test Spark snapshots against a running disposable ClickHouse'
 	@printf '%s\n' 'make realtime-up / realtime-smoke / realtime-recovery  Start and verify the full local realtime path' 'make monitoring  Start Prometheus for the local stream' 'make benchmark PYTHON=.venv/bin/python [BENCH_RATE=100 BENCH_DURATION=1800 BENCH_RESTART_AT=900]  Measure sustained workload and planned restart' 'make compact PYTHON=.venv/bin/python [COMPACT_TABLE=iceberg.bronze.stream_events_raw]  Measure Iceberg compaction; stop table writers first' 'make k8s-up / k8s-status / k8s-batch / k8s-stream / k8s-smoke  Isolated single-node kind profile; full integration validation pending' 'make k8s-down  Stop the kind node and preserve its data'
 	@printf '%s\n' 'make quality-web PYTHON=.venv/bin/python [QUALITY_WEB_PORT=8765]  Open local quality reports, review notes and run the real batch demo from a browser'
+	@printf '%s\n' 'make migrate-patient-identity  Add and backfill synthetic full_name/national_id on existing patient tables (run once per catalog)'
 	@printf '%s\n' 'make quality-demo PYTHON=.venv/bin/python  Run synthetic dirty-data cases through real Silver/Gold; write isolated Parquet and before/after reports'
 	@printf '%s\n' 'make slides-report  Build the minimal English Group 22 milestone report with default Beamer and pdfLaTeX'
 	@printf '%s\n' 'make video-setup  Install the optional video toolchain' 'make video-voice VIDEO_PYTHON=<speech-environment-python>  Generate Northern narration' 'make video-timeline VIDEO_PYTHON=<speech-environment-python>  Align narration and captions' 'make video-preview  Type-check and render key video frames' 'make video [VIDEO_CONCURRENCY=2]  Render, normalize, verify and package the introduction'
@@ -180,6 +181,9 @@ week1-smoke:
 
 week1-recovery:
 	COMPOSE="$(COMPOSE)" $(PYTHON) -m scripts.lakehouse_smoke --restart
+
+migrate-patient-identity:
+	$(COMPOSE) run --rm --no-deps patient-identity-migration
 
 bootstrap-bronze:
 	$(COMPOSE) run --rm --no-deps bronze-bootstrap

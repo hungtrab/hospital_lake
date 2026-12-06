@@ -51,7 +51,7 @@ def validate_table(spark, contract, namespace, warehouse):
     actual = spark.table(name).schema
     signature = lambda schema: [(field.name, field.dataType.simpleString(), field.nullable) for field in schema]
     if signature(actual) != signature(expected):
-        raise ValueError(f"{name}: schema drift; apply an explicit migration before bootstrap")
+        raise ValueError(f"{name}: schema drift; apply an explicit migration before bootstrap (e.g. make migrate-patient-identity)")
     table = spark._jvm.org.apache.iceberg.spark.Spark3Util.loadIcebergTable(spark._jsparkSession, name)
     partition_fields = table.spec().fields()
     partitions = tuple((table.schema().findColumnName(partition_fields.get(i).sourceId()),

@@ -1,6 +1,7 @@
 """Fictional campus, using the simulator's physical room and bed identifiers."""
 from datetime import datetime, timezone
 from generators.stream_generator.provincial import HOSPITALS
+from generators.identity import identity
 
 WARD_LABELS = {
     "ICU": "Hồi sức tích cực", "EMERGENCY": "Nội trú cấp cứu", "CARDIOLOGY": "Tim mạch",
@@ -47,6 +48,7 @@ def snapshot(profile, rows):
             if key not in rooms:
                 room(key, 'Chưa xác định phòng', WARD_LABELS.get(ward, 'Khám bệnh'), None)
         rooms[key]['patients'].append(dict(encounter=encounter, patient=patient, since=since, bed=bed,
+                                          **(identity(patient) if patient else {}),
                                           specialty=specialty or WARD_LABELS.get(ward), doctor=doctor,
                                           status='Đang khám' if consulting else 'Đã nhập viện'))
     return dict(profile=profile, as_of=datetime.now(timezone.utc).isoformat(), rooms=list(rooms.values()))

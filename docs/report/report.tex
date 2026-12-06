@@ -41,7 +41,10 @@ results are reported only as pipeline outputs.
 A hospital does not send data in one format, so the platform defines its own
 input contract: six entities --- patients, encounters (visits and admissions),
 lab results, medications, vital measurements and bed events --- each with a stable
-identifier. Any source that can be mapped to these entities can be imported. The
+identifier. Any source that can be mapped to these entities can be imported. Each patient
+also carries a Vietnamese display name and a 12-digit citizen-ID number; both
+are synthetic, derived from the patient identifier, and the number uses a
+province code that does not exist, so it cannot belong to a real person. The
 first and main source is real data (Section~\ref{sec:data}). For load tests,
 where a fixed dataset of 100 patients is too small, a generator produces data
 in the same contract at any size.

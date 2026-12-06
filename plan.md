@@ -268,6 +268,8 @@ patient_id
 gender
 birth_year
 city
+full_name      -- synthetic Vietnamese display name (generators/identity.py)
+national_id    -- fake 12-digit citizen ID, province code 000 (never a real number)
 created_at
 ```
 

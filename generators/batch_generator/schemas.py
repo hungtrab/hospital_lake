@@ -81,6 +81,8 @@ PATIENT_SCHEMA = pa.schema(
         pa.field("gender", pa.string()),
         pa.field("birth_year", pa.int32()),
         pa.field("city", pa.string()),
+        pa.field("full_name", pa.string()),  # synthetic, see generators/identity.py
+        pa.field("national_id", pa.string()),  # fake: province code 000
         pa.field("created_at", TS),
     ]
 )

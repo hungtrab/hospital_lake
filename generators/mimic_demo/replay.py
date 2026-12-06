@@ -98,7 +98,8 @@ def build_events(tables: dict[str, pd.DataFrame]) -> list[tuple[pd.Timestamp, st
             registered.add(row.patient_id)
             p = patients.loc[row.patient_id]
             add(start - pd.Timedelta(seconds=2), "PATIENT_REGISTERED", row.patient_id, {
-                "patient_id": row.patient_id, "gender": p.gender, "birth_year": int(p.birth_year)},
+                "patient_id": row.patient_id, "gender": p.gender, "birth_year": int(p.birth_year),
+                "full_name": p.full_name, "national_id": p.national_id},
                 f"reg-{row.patient_id}")
         add(start - pd.Timedelta(seconds=1), "ADMISSION", row.patient_id, {
             "patient_id": row.patient_id, "encounter_id": encounter_id,

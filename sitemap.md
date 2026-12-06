@@ -151,6 +151,7 @@ raw overrides and separate expected outcomes, covering all six entities.
 | Path | Planned files | Responsibility | Wk |
 |---|---|---|---|
 | `batch_generator/` | `generate.py`, `config.yaml`, `schemas.py` | Synthetic patients, encounters, labs, medications, vitals, bed_events → Parquet. Deterministic seed, configurable scale (1k → 1M). | 1–2 |
+| `identity.py` | `identity.py` | Deterministic synthetic Vietnamese name and fake citizen ID (province code `000`) from a patient ID; used by batch, stream, MIMIC import and the website. Existing tables: `make migrate-patient-identity` (`sql/iceberg/migrations/`, `scripts/migrate_patient_identity.py`). | 9 |
 | `mimic_demo/` | `convert.py`, `replay.py` | Real public data: maps the MIMIC-IV Clinical Database Demo (ODbL) onto the six batch entities (`make mimic-download mimic-convert mimic-batch`) and replays it into Kafka as hospital events. Tests: `tests/unit/test_mimic_demo_convert.py`. Doc: `docs/mimic.md`. | 9 |
 | `stream_generator/` | `producer.py`, `event_models.py`, `config.yaml` | **Implemented (TV1, W4).** Deterministic journey simulator (no patient has two open encounters) + Kafka producer: shared envelope accepted by `spark/streaming/kafka_reader.py`, `--rate`, key = `patient_id`, configurable late (> 10 min watermark) / duplicate / invalid events. `make produce`, `make produce-dry-run`. Uses `kafka-python`. | 4, 7 |
 

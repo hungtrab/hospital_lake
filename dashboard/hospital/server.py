@@ -14,6 +14,7 @@ import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
+from generators.identity import identity
 from generators.stream_generator import manual_visits
 from generators.stream_generator.daily_service import DailyService, LOCAL
 from dashboard.hospital.room_map import WARD_LABELS, snapshot
@@ -189,7 +190,7 @@ class Application:
                 FROM visits WHERE {where} ORDER BY updated DESC,encounter_id
                 OFFSET {(int(page)-1)*size} ROWS LIMIT {size+int(paged)}""")
             keys = ['patient_id','encounter_id','department','last_event','event_time','status']
-            items = [dict(zip(keys,row)) for row in rows[:size]]
+            items = [dict(zip(keys,row), **(identity(row[0]) if row[0] else {})) for row in rows[:size]]
             return dict(items=items, more=len(rows)>size, as_of=as_of) if paged else items
 
         if not conditions and page == '1' and 'as_of' not in filters:

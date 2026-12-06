@@ -7,7 +7,9 @@ góp ý cho report/slide. Không cần đọc code.
 phép mở ODbL) gồm 100 bệnh nhân ICU thật đã ẩn danh, 275 lượt nhập viện, 14.540 xét nghiệm,
 17.077 đơn thuốc. Hệ thống **nhập** bộ này qua đường batch và **phát lại** nó thành luồng sự kiện
 cho đường streaming. Bộ sinh dữ liệu chỉ dùng để thử tải (100 bệnh nhân quá ít để đo quy mô).
-Màn hình website demo (phòng, bác sĩ) là do nhóm thiết kế.
+Màn hình website demo (phòng, bác sĩ) là do nhóm thiết kế. Tên tiếng Việt và số CCCD của bệnh nhân là
+**giả lập**, sinh cố định từ mã bệnh nhân; số CCCD bắt đầu bằng mã tỉnh `000` (không tồn tại) nên không
+thể trùng người thật.
 
 - Report: [`docs/report/report.pdf`](../report/report.pdf) (7 trang, tiếng Anh)
 - Slide: [`docs/slides/final/slides.pdf`](../slides/final/slides.pdf) (18 slide, theme HUST)

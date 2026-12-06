@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Deque, Dict, List, Optional
 
+from generators.identity import identity
 from generators.batch_generator.schemas import CITIES, DEPARTMENTS, GENDERS, LAB_TESTS, MEDICATION_CATALOG
 
 SOURCE = "hospital-simulator"
@@ -167,6 +168,7 @@ class HospitalSimulator:
                 "gender": rng.choices(GENDERS, weights=(0.49, 0.49, 0.02))[0],
                 "birth_year": rng.randint(1930, 2024),
                 "city": rng.choice(CITIES),
+                **identity(patient_id),
             })
         types = list(ENCOUNTER_PROFILES)
         encounter_type = rng.choices(types, weights=[p[0] for p in ENCOUNTER_PROFILES.values()])[0]

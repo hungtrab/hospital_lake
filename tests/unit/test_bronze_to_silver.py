@@ -10,7 +10,7 @@ from spark.common.normalization import CANONICAL_DEPARTMENTS, DEPARTMENT_ALIASES
 PROCESSED_AT = datetime(2026, 10, 22, 12, 0, tzinfo=timezone.utc)
 METADATA_DDL = ("_source STRING, _ingested_at TIMESTAMP, _batch_id STRING, "
                 "_event_id STRING, _schema_version INT")
-PATIENTS_DDL = ("patient_id STRING, gender STRING, birth_year INT, city STRING, "
+PATIENTS_DDL = ("patient_id STRING, gender STRING, birth_year INT, city STRING, full_name STRING, national_id STRING, "
                 "created_at TIMESTAMP, " + METADATA_DDL)
 ENCOUNTERS_DDL = ("encounter_id STRING, patient_id STRING, encounter_type STRING, department STRING, "
                   "admission_time TIMESTAMP, discharge_time TIMESTAMP, status STRING, " + METADATA_DDL)
@@ -76,13 +76,13 @@ class BronzeToSilverTests(unittest.TestCase):
 
     def patients_bronze(self):
         rows = [
-            ("P1", "m", 1980, " Hanoi ", ts("2025-01-01T00:00:00"), *meta("b1")),
-            ("P1", "m", 1980, " Hanoi ", ts("2025-01-01T00:00:00"), *meta("b2")),  # re-ingested
-            ("P2", "F", 1990, "", ts("2025-02-01T00:00:00"), *meta()),
-            ("P3", "X", 1990, "Hue", ts("2025-02-01T00:00:00"), *meta()),          # bad gender
-            ("P4", "F", 2030, "Hue", ts("2025-02-01T00:00:00"), *meta()),          # born after registration
-            ("P5", "F", 1970, "Hue", ts("2025-02-01T00:00:00"), *meta()),
-            ("P5", "M", 1970, "Hue", ts("2025-02-01T00:00:00"), *meta()),          # conflicting duplicate
+            ("P1", "m", 1980, " Hanoi ", "Nguyen An", "000000000001", ts("2025-01-01T00:00:00"), *meta("b1")),
+            ("P1", "m", 1980, " Hanoi ", "Nguyen An", "000000000001", ts("2025-01-01T00:00:00"), *meta("b2")),  # re-ingested
+            ("P2", "F", 1990, "", "Nguyen An", "000000000001", ts("2025-02-01T00:00:00"), *meta()),
+            ("P3", "X", 1990, "Hue", "Nguyen An", "000000000001", ts("2025-02-01T00:00:00"), *meta()),          # bad gender
+            ("P4", "F", 2030, "Hue", "Nguyen An", "000000000001", ts("2025-02-01T00:00:00"), *meta()),          # born after registration
+            ("P5", "F", 1970, "Hue", "Nguyen An", "000000000001", ts("2025-02-01T00:00:00"), *meta()),
+            ("P5", "M", 1970, "Hue", "Nguyen An", "000000000001", ts("2025-02-01T00:00:00"), *meta()),          # conflicting duplicate
         ]
         return self.spark.createDataFrame(rows, PATIENTS_DDL)
 
