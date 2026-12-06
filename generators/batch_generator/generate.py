@@ -81,8 +81,17 @@ class GeneratorConfig:
     vitals_min: int = 1
     vitals_max: int = 5
     bed_transfer_rate: float = 0.15
+    # Shard support for distributed generation: patients are numbered from
+    # patient_offset + 1 and encounter/lab IDs carry the shard's digit prefix,
+    # so shards never collide. Defaults keep single-process output unchanged.
+    patient_offset: int = 0
+    id_prefix: str = ""
 
     def __post_init__(self) -> None:
+        if self.patient_offset < 0 or self.patient_offset + self.patients > 99_999_999:
+            raise ValueError("patient IDs must fit P + 8 digits")
+        if self.id_prefix and not self.id_prefix.isdigit():
+            raise ValueError("id_prefix must be digits")
         if isinstance(self.patients, bool) or not isinstance(self.patients, int) or self.patients <= 0:
             raise ValueError("patients must be > 0")
         if self.end_date <= self.start_date:
@@ -130,6 +139,8 @@ class GeneratorConfig:
             vitals_min=int(vitals.get("min", 1)),
             vitals_max=int(vitals.get("max", 5)),
             bed_transfer_rate=float(raw.get("bed_transfer_rate", 0.15)),
+            patient_offset=int(raw.get("patient_offset", 0)),
+            id_prefix=str(raw.get("id_prefix", "")),
         )
 
 
@@ -169,7 +180,7 @@ def generate_clean(cfg: GeneratorConfig) -> dict[str, dict[str, list[Any]]]:
     encounter_seq = 0
     lab_seq = 0
 
-    for p in range(1, cfg.patients + 1):
+    for p in range(cfg.patient_offset + 1, cfg.patient_offset + cfg.patients + 1):
         patient_id = f"P{p:08d}"
         created_at = _uniform_time(rng, cfg.start_date, latest_registration)
         _append(
@@ -203,7 +214,7 @@ def generate_clean(cfg: GeneratorConfig) -> dict[str, dict[str, list[Any]]]:
             still_admitted = discharge > cfg.end_date
 
             encounter_seq += 1
-            encounter_id = f"E{encounter_seq:09d}"
+            encounter_id = f"E{cfg.id_prefix}{encounter_seq:09d}"
             _append(
                 encounters,
                 encounter_id=encounter_id,
@@ -223,7 +234,7 @@ def generate_clean(cfg: GeneratorConfig) -> dict[str, dict[str, list[Any]]]:
                 lab_seq += 1
                 _append(
                     labs,
-                    lab_result_id=f"L{lab_seq:010d}",
+                    lab_result_id=f"L{cfg.id_prefix}{lab_seq:010d}",
                     patient_id=patient_id,
                     encounter_id=encounter_id,
                     test_code=test.code,
@@ -421,10 +432,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--patients", type=int, help="override config 'patients'")
     parser.add_argument("--seed", type=int, help="override config 'seed'")
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
+    parser.add_argument("--patient-offset", type=int, help="shard: first patient number minus one")
+    parser.add_argument("--id-prefix", help="shard: digits prefixed to encounter/lab IDs")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    cfg = GeneratorConfig.from_yaml(args.config, patients=args.patients, seed=args.seed)
+    cfg = GeneratorConfig.from_yaml(args.config, patients=args.patients, seed=args.seed,
+                                    patient_offset=args.patient_offset, id_prefix=args.id_prefix)
 
     started = time.monotonic()
     tables, defects = generate_tables(cfg)

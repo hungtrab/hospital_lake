@@ -42,6 +42,8 @@ Kubernetes Engine deployment (`infra/k8s/gke/`, `make gke-*`, [docs/gke.md](docs
 committed evidence lives in `artifacts/gke/`. The full core flow (deploy,
 batch, stream, realtime smoke) has run end to end on GKE.
 `spark/batch/run_pipeline.py` reuses the existing batch stages in one application.
+`spark/batch/generate_distributed.py` generates large batches in parallel: one Spark task per
+shard writes Parquet to the MinIO landing zone (`--shard-patients`, `--first-shard`, `--stop-after bronze`).
 `spark/batch/compact_tables.py` and `scripts/compact.py` rewrite Iceberg data files
 and compare row count/checksum before and after. `spark/batch/iceberg_maintenance.py`
 (`make iceberg-maintain`) expires snapshots older than 24 h (keeping the last 5)
@@ -129,6 +131,7 @@ Legend — **Layer**: Lambda layer the code belongs to (Batch / Speed / Serving 
 | `slides/hospitallake-explained.tex` | Beginner Beamer companion: 9 main slides + references, plain-language roles and dated evidence, source speaker notes; `make slides-explained` builds `results/slides/hospitallake-explained.pdf` with the existing XeLaTeX/Fira toolchain. | 4 |
 | `video/` | Optional standalone Remotion/GSAP introduction, Vietnamese beginner narration (`content.json`), VieNeu-TTS/Whisper preparation, frame-synchronized visuals and FFmpeg publishing/verification. Fonts/source are versioned; audio, timeline, node_modules and video outputs are generated. See `video/README.md`; pipeline outputs live in ignored `results/video/`. | 4 |
 | `demo-script.md` | Implemented for Checkpoint 1: demo steps, exact commands and measured expected output; extended to the final demo (`plan.md` §28) | 4, 9 |
+| `demo-guide.md` | Final demo operator guide: hosting on GKE, what each Kubernetes object does, start/pause/resume/delete, the website Demo page, troubleshooting, measured data size | 9 |
 | `benchmark.md` | Raw measurements + interpretation | 8 |
 | `report/`, `slides/final/` | Final LaTeX report and HUST Beamer slides (English); TikZ/PGFPlots figures in `report/figures/` (plot data from `artifacts/gke/`) | 9 |
 | `guide/` | Vietnamese teammate guide: data flow, website walkthrough with annotated screenshots (`guide/images/`, from `scripts/guide_screenshots.cjs`), report/slide/website review forms | 9 |

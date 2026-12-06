@@ -105,7 +105,27 @@ evidence is committed in `artifacts/gke/`:
   experiment's `[start, end)` window found every event once in Bronze
   (`node-failure.json`, fields `status` and `recheck`).
 
-Still not measured: batch sizes above 30k patients, repeated runs per cell
+## Large synthetic batches on GKE (6 December 2026)
+
+`spark/batch/generate_distributed.py` splits the patient range into shards of 50,000;
+each Spark task generates one shard and uploads its six Parquet files to
+`s3a://warehouse/_landing/<batch>/`, then the job loads Bronze (`--stop-after bronze`).
+5 executors × 1 core × 2 GiB, `--shuffle-partitions 64`, 4 `e2-standard-2` VMs.
+
+| Batch | Patients | Shards | Input rows | Landing Parquet | Generate | Bronze | Total |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `scale-1m` | 1,000,000 | 20 | 35.6 M | 0.80 GB | — | — | — |
+| `scale-3700k` | 3,700,000 | 74 | 131.6 M | 2.95 GB | 553 s | 716 s | 1,306 s |
+| `scale-1m-b` (`--first-shard 74`) | 1,000,000 | 20 | 35.6 M | 0.80 GB | 250 s | 280 s | 585 s |
+
+`scale-1m` used the same seed and shard size as the first 20 shards of `scale-3700k`,
+so it repeats those patients; Silver deduplicates them. `--first-shard` was added
+afterwards so a follow-up batch continues the ID range (`scale-1m-b`: patients
+3,700,001–4,700,000). After the three runs the Iceberg data files total 4.59 GB
+(Trino `$files`), and one MinIO drive holds 4.7 GB (landing + Bronze + Silver);
+MinIO adds erasure-coding parity on top across the four drives.
+
+Still not measured (beyond the Bronze-only runs above): batch sizes above 30k patients through Silver/Gold, repeated runs per cell
 (variance), and lag-based automatic Spark scaling. The MinIO compaction
 experiment is complete for this local table, not for a production-scale
 dataset.
