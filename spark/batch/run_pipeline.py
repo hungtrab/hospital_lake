@@ -12,7 +12,7 @@ from spark.common.bronze import bootstrap_bronze
 from spark.common.config import SparkConfig
 from spark.common.iceberg import create_spark_session
 from spark.batch.ingest_bronze import ingest_bronze
-from spark.batch.bronze_to_silver import run as silver
+from spark.batch.bronze_to_silver import ENTITY_NAMES, run as silver
 from spark.batch.silver_to_gold import main as gold
 from spark.batch.generate_distributed import generate_distributed
 
@@ -55,6 +55,8 @@ def main():
     parser.add_argument('--stop-after', choices=('bronze', 'gold'), default='gold',
                         help='bronze: load landing + Bronze only (Silver/Gold run later)')
     parser.add_argument('--shuffle-partitions', type=int, default=0, help='override spark.sql.shuffle.partitions')
+    parser.add_argument('--silver-entities', nargs='+', choices=ENTITY_NAMES, default=list(ENTITY_NAMES),
+                        help='rebuild only these Silver tables (the others are read as they are), then Gold')
     args = parser.parse_args()
     if args.shard_patients and not args.landing_uri:
         parser.error('--shard-patients needs --landing-uri (executors write to object storage)')
@@ -70,6 +72,8 @@ def main():
 
     if args.start_at == 'silver' and args.stop_after == 'bronze':
         parser.error('--start-at silver and --stop-after bronze leave nothing to run')
+    if args.stop_after == 'bronze' and set(args.silver_entities) != set(ENTITY_NAMES):
+        parser.error('--silver-entities needs Silver to run; drop --stop-after bronze')
     path = args.input_root/args.batch_id
     if not args.shard_patients and args.start_at == 'generate':
         generate(['--patients', str(args.patients), '--seed', str(args.seed), '--output-dir', str(path)])
@@ -102,7 +106,7 @@ def main():
                                   patients=args.patients, input_rows=input_rows,
                                   duration_seconds=round(time.monotonic()-start, 3), **phases)), flush=True)
             return
-        silver(spark)
+        silver(spark, args.silver_entities)
         mark = phase('silver_seconds', mark)
         executors = max(len(spark.sparkContext._jsc.sc().statusTracker().getExecutorInfos()) - 1, 0)
         gold([])  # Reuses the existing session; final stage stops it on completion.
@@ -110,6 +114,7 @@ def main():
         input_rows = sum(r['input_rows'] for r in bronze)
         spark_seconds = phases['bronze_seconds'] + phases['silver_seconds'] + phases['gold_seconds']
         print(json.dumps(dict(job='batch_pipeline', status='PASS', batch_id=args.batch_id, start_at=args.start_at,
+            silver_entities=args.silver_entities,
             patients=args.patients, input_rows=input_rows, executors=executors,
             duration_seconds=round(time.monotonic()-start, 3), **phases,
             spark_rows_per_second=round(input_rows/spark_seconds, 1) if spark_seconds and input_rows else None)))
