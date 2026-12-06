@@ -274,6 +274,11 @@ def main():
     parser.add_argument('--executors',type=int,default=2)
     parser.add_argument('--rate',type=int,default=100)
     parser.add_argument('--batch-id',help='batch action: Bronze batch id (default k8s-demo-<patients>-42)')
+    parser.add_argument('--shard-patients',type=int,default=0,help='batch: distributed generation, patients per shard')
+    parser.add_argument('--shuffle-partitions',type=int,default=0,help='batch: spark.sql.shuffle.partitions')
+    parser.add_argument('--executor-cores',type=int,help='batch: cores per executor (GKE requests the same)')
+    parser.add_argument('--executor-memory',help='batch: executor heap, e.g. 6g')
+    parser.add_argument('--node-pool',help='batch: schedule driver and executors on this GKE node pool')
     parser.add_argument('--timeout',type=int,help='seconds to wait for batch COMPLETED (3600) or stream RUNNING (1200)')
     parser.add_argument('--service',default='grafana')
     parser.add_argument('--port',type=int,default=3000)
@@ -312,6 +317,23 @@ def main():
             obj['spec']['arguments']=['--patients',str(args.patients),'--seed','42','--batch-id',args.batch_id or f'k8s-demo-{args.patients}-42']
             if TARGET=='gke':  # driver-local scratch; executors read the MinIO landing copy
                 obj['spec']['arguments']+=['--input-root','/tmp/generated']
+            if args.shard_patients:
+                obj['spec']['arguments']+=['--shard-patients',str(args.shard_patients)]
+            if args.shuffle_partitions:
+                obj['spec']['arguments']+=['--shuffle-partitions',str(args.shuffle_partitions)]
+            executor=obj['spec']['executor']
+            if args.executor_cores:
+                executor['cores']=args.executor_cores
+                executor['coreRequest']=str(args.executor_cores)
+                obj['spec']['sparkConf']['spark.executor.extraJavaOptions']=f'-XX:ActiveProcessorCount={args.executor_cores}'
+            if args.executor_memory:
+                executor['memory']=args.executor_memory
+                executor['memoryOverhead']='1g'
+            if args.node_pool:
+                for role in ('driver','executor'):
+                    obj['spec'][role]['nodeSelector']={'cloud.google.com/gke-nodepool':args.node_pool}
+                    # A temporary batch pool is tainted so live services stay on the default pool.
+                    obj['spec'][role]['tolerations']=[{'key':'hospital-lake/batch','operator':'Exists','effect':'NoSchedule'}]
             kubectl('delete','sparkapplication',name,'--ignore-not-found=true','--wait=true')
         else:
             current=kubectl('get','sparkapplication',name,'--ignore-not-found=true','-o','json',capture=True)

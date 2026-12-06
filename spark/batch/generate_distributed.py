@@ -1,0 +1,86 @@
+"""Generate a large synthetic batch in parallel on Spark executors.
+
+The single-process generator keeps one dataset in memory, which limits it to a few
+million rows. Here the patient range is split into shards; each Spark task runs the
+same generator for its shard (own seed, patient-number offset and ID prefix, so IDs
+never collide) and uploads the six Parquet files straight to the MinIO landing
+zone:
+
+    <landing>/<batch_id>/<entity>/part-<shard>.parquet
+
+ingest_bronze then reads each entity directory as one input. Re-running with the
+same arguments regenerates byte-identical shards, so the batch stays idempotent.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import time
+from pathlib import Path
+
+ENTITIES = ("patients", "encounters", "lab_results", "medications", "vitals", "bed_events")
+
+
+def shard_plan(total_patients: int, shard_patients: int, seed: int) -> list[dict]:
+    if total_patients < 1 or shard_patients < 1:
+        raise ValueError("patients and shard size must be positive")
+    shards = (total_patients + shard_patients - 1) // shard_patients
+    if shards > 9999:
+        raise ValueError("at most 9,999 shards (4-digit ID prefix)")
+    return [dict(shard=k, offset=k * shard_patients,
+                 patients=min(shard_patients, total_patients - k * shard_patients),
+                 seed=seed * 10_007 + k, prefix=f"{k:04d}") for k in range(shards)]
+
+
+def _object_store():
+    from pyarrow import fs
+
+    endpoint = os.environ.get("MINIO_ENDPOINT", "http://minio:9000")
+    scheme, _, host = endpoint.partition("://")
+    return fs.S3FileSystem(access_key=os.environ["MINIO_ACCESS_KEY"], secret_key=os.environ["MINIO_SECRET_KEY"],
+                           endpoint_override=host, scheme=scheme or "http",
+                           region=os.environ.get("MINIO_REGION", "us-east-1"))
+
+
+def write_shard(task: dict, target: str) -> dict:
+    """Generate one shard locally, upload its six files, return row counts."""
+    from pyarrow import fs as pafs
+    from generators.batch_generator.generate import main as generate
+
+    started = time.monotonic()
+    store = _object_store()
+    bucket_path = target.split("://", 1)[1].rstrip("/")
+    with tempfile.TemporaryDirectory(prefix=f"shard-{task['shard']}-") as tmp:
+        out = Path(tmp)
+        generate(["--patients", str(task["patients"]), "--seed", str(task["seed"]),
+                  "--patient-offset", str(task["offset"]), "--id-prefix", task["prefix"],
+                  "--output-dir", str(out)])
+        rows = json.loads((out / "_manifest.json").read_text())["row_counts"]
+        size = 0
+        for entity in ENTITIES:
+            local = out / f"{entity}.parquet"
+            size += local.stat().st_size
+            pafs.copy_files(str(local), f"{bucket_path}/{entity}/part-{task['shard']:05d}.parquet",
+                            destination_filesystem=store)
+    return dict(shard=task["shard"], rows=sum(rows.values()), bytes=size,
+                seconds=round(time.monotonic() - started, 2))
+
+
+def generate_distributed(spark, *, patients: int, shard_patients: int, seed: int,
+                         landing_uri: str, batch_id: str) -> dict:
+    target = f"{landing_uri.rstrip('/')}/{batch_id}"
+    jvm = spark.sparkContext._jvm
+    path = jvm.org.apache.hadoop.fs.Path(target)
+    filesystem = path.getFileSystem(spark.sparkContext._jsc.hadoopConfiguration())
+    if filesystem.exists(path):
+        filesystem.delete(path, True)  # same arguments regenerate identical shards
+    plan = shard_plan(patients, shard_patients, seed)
+    results = (spark.sparkContext.parallelize(plan, len(plan))
+               .map(lambda task: write_shard(task, target)).collect())
+    summary = dict(job="batch_pipeline", phase="distributed_generate", target=target, shards=len(plan),
+                   rows=sum(r["rows"] for r in results), bytes=sum(r["bytes"] for r in results),
+                   slowest_shard_seconds=max(r["seconds"] for r in results))
+    print(json.dumps(summary), flush=True)
+    return dict(summary, target=target)
