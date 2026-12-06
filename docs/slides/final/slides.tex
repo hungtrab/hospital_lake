@@ -58,7 +58,7 @@
       \textbf{Historical files (batch)}
       \begin{itemize}
         \item Generator with a fixed seed: patients, encounters, lab results, medications, vitals, bed events
-        \item 1{,}000 patients $\to$ 36{,}000 rows; 30{,}000 patients $\to$ 1.07 million rows
+        \item 1{,}000 patients $\to$ about 36{,}000 rows; 30{,}000 patients $\to$ 1.07 million rows
         \item Duplicates, missing fields and impossible values added on purpose
       \end{itemize}
     \end{column}
@@ -66,7 +66,7 @@
       \textbf{Live events (streaming)}
       \begin{itemize}
         \item Simulator calibrated on Bach Mai Hospital: 5{,}315 visits a day on average, busier in the morning
-        \item 10 event types: registration, consultation, vitals, lab result, admission, bed, transfer, discharge, \dots
+        \item 11 event types: registration, consultation, vitals, lab result, admission, bed, transfer, discharge, \dots
         \item Staff can also admit, transfer and discharge a patient by hand on the website
       \end{itemize}
     \end{column}
@@ -81,7 +81,7 @@
     \toprule
     & Component & What happens \\ \midrule
     1 & Simulator & Creates \code{ADMISSION} with an \code{event\_id}, \code{event\_time}, schema \code{version}; keeps a copy in its outbox \\
-    2 & Kafka & Topic \code{hospital.events}; acknowledged by all replicas before the simulator moves on \\
+    2 & Kafka & Topic \code{hospital.events}; acknowledged by all in-sync replicas before the simulator moves on \\
     3 & Bronze & Stored as received, keyed by Kafka partition and offset; malformed messages go to a quarantine table \\
     4 & Silver & Duplicates removed by \code{event\_id}; checked against the visit (e.g.\ no events after discharge) \\
     5 & ClickHouse & New current-state snapshot: census, ICU occupancy, per-department counts \\
@@ -138,7 +138,7 @@
       \small
       \begin{tabular}{@{}lr@{}}
         \toprule
-        Simulated days & 6 (19--24 Nov) \\
+        Calendar days & 6 (19--24 Nov) \\
         Events in Bronze & 89{,}653 \\
         Visits (registrations) & 19{,}976 \\
         Admissions & 2{,}681 \\
@@ -192,7 +192,7 @@
 \begin{frame}{Losing a machine under load}
   \begin{columns}[T]
     \begin{column}{0.6\textwidth}
-      \includegraphics[width=\textwidth]{fig-node-failure.pdf}
+      \includegraphics[height=0.64\textheight]{fig-node-failure.pdf}
     \end{column}
     \begin{column}{0.38\textwidth}
       \footnotesize

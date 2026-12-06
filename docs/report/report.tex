@@ -175,7 +175,7 @@ patients and 1{,}067{,}029 rows for 30{,}000 patients.
 
 \section{Experiments and benchmarks}
 All numbers come from scripts in the repository; the raw results are kept in
-\code{artifacts/} and \code{docs/benchmark.md}. Each is one run on a small
+\code{artifacts/} and \code{docs/benchmark.md}. Each is one run, on a single host or a small
 cluster, not a capacity claim. Table~\ref{tab:results} summarises them.
 
 \begin{table}[h]
@@ -226,7 +226,7 @@ dominate at this size. Larger sizes were not run.
 
 We deleted a GKE VM that ran one Kafka broker, one MinIO drive and one Spark
 executor while 50 events/s were flowing (Figure~\ref{fig:node}). Kafka kept
-acknowledging writes with \code{acks=all} (8{,}421 offsets during the outage),
+acknowledging writes with \code{acks=all} (8{,}421 offsets after the outage was first observed),
 MinIO kept write quorum with three of four drives, and the stream committed nine
 more serving batches. The VM was recreated automatically; 302\,s after the delete
 every drive, broker and executor was ready again, and the Silver census (418
@@ -237,7 +237,7 @@ Trino and the catalog are single replicas, so this covers the replicated layers
 only.
 
 \subsection{Spark features}
-\begin{table}[h]
+\begin{table}[H]
 \centering\small
 \begin{tabularx}{\linewidth}{@{}lX@{}}
 \toprule

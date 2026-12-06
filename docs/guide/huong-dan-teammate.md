@@ -98,7 +98,7 @@ Ví dụ: bệnh nhân `P-VISIT-0412` được **nhập viện vào khoa Tim m�
 | Docker Compose (máy cá nhân) | Phát triển | `make up`, `make batch`, `make query` |
 | kind (Kubernetes 1 máy) | Kiểm tra manifest K8s | Không thể hiện được mất máy |
 | **GKE** (4 VM, tự tăng tới 6) | Demo phân tán | MinIO 4 ổ trên 4 node, Kafka 3 broker; Kafka, MinIO và stream chịu được mất 1 VM (đo 1 lần); ClickHouse, Trino, catalog vẫn 1 bản sao |
-| VPS trường | Mô phỏng chạy từ 19/11 | Dừng 11 ngày do đầy ổ, đã sửa ngày 6/12 |
+| VPS trường | Chạy mô phỏng Bạch Mai trực tiếp | 1 máy 16 vCPU / 15 GB, 11 container |
 
 ## 3. Cách dùng website
 
@@ -114,7 +114,7 @@ Khi mở link, trình duyệt hiện hộp đăng nhập: nhập tài khoản nh
 1. **Thanh điều hướng:** Tổng quan, Dashboard, Bản đồ, Người bệnh, Nhập tay, Báo cáo.
 2. **Nút ngôn ngữ** (English / Tiếng Việt).
 3. **Bật / Tạm dừng mô phỏng.** Khi bật, bộ mô phỏng gửi sự kiện vào Kafka theo nhịp bệnh viện
-   thật. Trên VPS mô phỏng hiện **đang tạm dừng**; chỉ bật khi demo.
+   thật. Chỉ bật khi demo.
 4. **Bốn con số chính:** đang nằm viện, nhập viện hôm nay, xuất viện hôm nay, đang ở ICU. Cập nhật
    mỗi 20 giây.
 
@@ -252,7 +252,7 @@ hoặc gây hiểu nhầm · **1** phải viết lại.
 
 | # | Tiêu chí | Câu hỏi để tự kiểm tra | Điểm | Ghi chú (slide số, câu) |
 |---|---|---|---|---|
-| S1 | Mạch trình bày | Thứ tự vấn đề → kiến trúc → batch → streaming → triển khai → đánh giá → bài học → demo có hợp lý không? | | |
+| S1 | Mạch trình bày | Thứ tự vấn đề → kiến trúc → batch → streaming → triển khai → thí nghiệm và benchmark → hạn chế → demo có hợp lý không? | | |
 | S2 | Một ý mỗi slide | Mỗi slide có một thông điệp nói được trong một câu? Slide nào quá nhiều chữ? | | |
 | S3 | Hình trên slide | Ngồi cuối phòng có đọc được nhãn hình (đặc biệt slide 3, 11 và 12)? Hình có khớp với lời nói kèm? | | |
 | S4 | Số liệu | Số trên slide có khớp với report? | | |
