@@ -403,7 +403,11 @@ def run(spark, entity_names: Sequence[str] = ENTITY_NAMES, catalog: str = "icebe
         target = f"{catalog}.silver.{entity.name}"
         if not spark.catalog.tableExists(target):
             raise ValueError(f"Missing {target}; add its DDL to {DDL_PATH.name}")
-        result = transform_entity(entity, spark.table(f"{catalog}.bronze.{entity.bronze_table}"),
+        # Bronze also holds files written by Trino (the website's example batch) with
+        # DELTA_LENGTH_BYTE_ARRAY pages, which Iceberg's vectorized Parquet reader rejects.
+        bronze = (spark.read.option("vectorization-enabled", "false")
+                  .table(f"{catalog}.bronze.{entity.bronze_table}"))
+        result = transform_entity(entity, bronze,
                                   silver, processed_at)
         # Clustered (non-fanout) writes keep one Parquet writer open at a time.
         result.valid.writeTo(target).option("fanout-enabled", "false").overwrite(F.lit(True))

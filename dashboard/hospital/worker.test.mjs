@@ -60,3 +60,15 @@ test('overview forwards only the fixed chart opt-in', async () => {
   }
   assert.deepEqual(targets.map(url=>new URL(url).search),['?charts=1','','']);
 });
+test('demo reads are forwarded and demo controls need same origin and allow 4 kB SQL', async () => {
+  let target, headers;
+  const bound = {...env, HOSPITAL_API:{fetch:async (url,o) => {target = new URL(url); headers=o.headers; return Response.json({});}}};
+  assert.equal((await worker.fetch(authenticated('https://demo.test/api/demo/preview?table=silver.encounters&x=1'), bound)).status, 200);
+  assert.deepEqual(Object.fromEntries(target.searchParams), {table:'silver.encounters'});
+  assert.equal((await worker.fetch(authenticated('https://demo.test/api/demo/sql',{method:'POST',headers:{Origin:'https://evil.test'},body:'{}'}), bound)).status, 403);
+  const sql = JSON.stringify({engine:'trino', sql:'SELECT '+'1,'.repeat(1500)+'1'});
+  assert.equal((await worker.fetch(authenticated('https://demo.test/api/demo/sql',{method:'POST',headers:{Origin:'https://demo.test'},body:sql}), bound)).status, 200);
+  assert.equal(headers.get('X-Admin-Token'), env.HOSPITAL_ADMIN_TOKEN);
+  assert.equal((await worker.fetch(authenticated('https://demo.test/api/demo/batch',{method:'POST',headers:{Origin:'https://demo.test'},body:'x'.repeat(1025)}), bound)).status, 413);
+  assert.equal((await worker.fetch(authenticated('https://demo.test/api/demo/sql'), bound)).status, 404);
+});

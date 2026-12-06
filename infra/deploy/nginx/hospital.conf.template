@@ -51,10 +51,11 @@ server {
         try_files $uri $uri/ =404;
     }
 
-    location ~ ^/api/(status|overview|patients|rooms|history|weekly|timeline)$ {
+    location ~ ^/api/(status|overview|patients|rooms|history|weekly|timeline|demo/storage|demo/preview|demo/metrics)$ {
         auth_basic "HospitalLake";
         auth_basic_user_file /etc/nginx/auth/htpasswd;
         limit_except GET { deny all; }
+        proxy_read_timeout 30s;
         include /etc/nginx/conf.d/snippets/hospital-proxy.conf;
     }
 
@@ -69,6 +70,18 @@ server {
         if ($request_method = POST) { set $request_origin $http_origin; }
         if ($request_method != POST) { set $expected_origin "same"; }
         if ($request_origin != $expected_origin) { return 403; }
+        proxy_read_timeout 30s;
+        include /etc/nginx/conf.d/snippets/hospital-proxy.conf;
+    }
+
+    location ~ ^/api/demo/(sql|batch|flush)$ {
+        auth_basic "HospitalLake";
+        auth_basic_user_file /etc/nginx/auth/htpasswd;
+        limit_except POST { deny all; }
+        client_max_body_size 4k;
+        set $expected_origin "$hospital_scheme://$http_host";
+        if ($http_origin != $expected_origin) { return 403; }
+        proxy_read_timeout 150s;  # the example batch writes six Iceberg tables
         include /etc/nginx/conf.d/snippets/hospital-proxy.conf;
     }
 

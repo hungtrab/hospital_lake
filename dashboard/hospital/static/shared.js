@@ -5,7 +5,7 @@ const departments = new Proxy({}, {get: (_, code) => DEPARTMENTS[LANG][code]});
 const events = new Proxy({}, {get: (_, code) => EVENTS[LANG][code]});
 function dateTime(s) { if (!s) return '—'; const iso=s.replace(' ','T'); return new Date(/[Z]|[+-]\d\d:\d\d$/.test(iso)?iso:iso+'Z').toLocaleString(LOCALE,{timeZone:'Asia/Ho_Chi_Minh'}); }
 function el(tag,text,cls) { const node=document.createElement(tag); if(text!==undefined)node.textContent=text; if(cls)node.className=cls; return node; }
-async function api(path,options={}) { const response=await fetch('/api/'+path,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})},signal:AbortSignal.timeout(35000)}); const result=await response.json(); if(!response.ok)throw new Error(serverText(result.error)||t('common.fetchFailed')); return result; }
+async function api(path,options={}) { const response=await fetch('/api/'+path,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})},signal:AbortSignal.timeout(options.timeout||35000)}); const result=await response.json(); if(!response.ok)throw new Error(serverText(result.error)||t('common.fetchFailed')); return result; }
 function renderTimeline(list, rows) {
   const items = rows.map(row => {
     const item = el('li');

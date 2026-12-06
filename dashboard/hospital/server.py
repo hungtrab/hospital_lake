@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 from generators.identity import identity
 from generators.stream_generator import manual_visits
 from generators.stream_generator.daily_service import DailyService, LOCAL
+from dashboard.hospital import demo_api
 from dashboard.hospital.room_map import WARD_LABELS, snapshot
 from spark.common.clickhouse import ClickHouse
 from spark.common.trino import query
@@ -76,9 +77,11 @@ class Application:
             now=time.monotonic()
             if key in self.cache and now-self.cache[key][0]<ttl:
                 return self.cache[key][1]
-            result=loader()
+        # Load outside the lock so one slow source (Trino, Prometheus) does not block the others.
+        result=loader()
+        with self.cache_lock:
             self.cache[key]=(time.monotonic(),result)
-            return result
+        return result
 
     def overview(self):
         def load():
@@ -291,6 +294,9 @@ class Handler(BaseHTTPRequestHandler):
             elif path.path=='/api/history': result=app.history()
             elif path.path=='/api/weekly': result=app.weekly()
             elif path.path=='/api/timeline': result=app.timeline(parse_qs(path.query).get('encounter_id',[''])[0])
+            elif path.path=='/api/demo/storage': result=app.cached('demo-storage',lambda: demo_api.storage(app),ttl=60)
+            elif path.path=='/api/demo/preview': result=demo_api.preview(app,parse_qs(path.query).get('table',[''])[0])
+            elif path.path=='/api/demo/metrics': result=app.cached('demo-metrics',lambda: demo_api.metrics(app),ttl=20)
             else: return self.reply(404,dict(error='Not found'))
             self.reply(200,result)
         except ValueError as exc:
@@ -302,12 +308,18 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.authorized(admin=True): return
         path = urlsplit(self.path).path
-        if path not in ('/api/simulation','/api/manual'):
+        if path not in ('/api/simulation','/api/manual','/api/demo/sql','/api/demo/batch','/api/demo/flush'):
             return self.reply(404,dict(error='Not found'))
         try:
             size=int(self.headers.get('Content-Length','0'))
-            if not 0<size<=1024: raise ValueError('Yêu cầu không hợp lệ.')
+            if not 0<size<=(4096 if path=='/api/demo/sql' else 1024): raise ValueError('Yêu cầu không hợp lệ.')
             body=json.loads(self.rfile.read(size))
+            if path == '/api/demo/sql':
+                return self.reply(200,demo_api.run_sql(self.server.app, body))
+            if path in ('/api/demo/batch','/api/demo/flush'):
+                if body != {}: raise ValueError('Send an empty JSON object.')
+                app=self.server.app
+                return self.reply(200,demo_api.load_batch(app) if path=='/api/demo/batch' else demo_api.flush(app))
             if path == '/api/manual':
                 return self.reply(200,manual_visits.submit(self.server.app.daily, body))
             if not isinstance(body,dict) or set(body)!={'enabled'}: raise ValueError('Cần trường enabled.')
