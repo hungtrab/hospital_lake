@@ -453,3 +453,29 @@ test-clickhouse:
 .PHONY: k8s-observability-up
 k8s-observability-up:
 	$(PYTHON) scripts/deploy_observability_k8s.py
+
+# Public MIMIC-IV Clinical Database Demo v2.2 (100 de-identified patients, ODbL, no
+# credentials): download, map onto the batch source contract, run Bronze -> Silver -> Gold.
+MIMIC_URL ?= https://physionet.org/files/mimic-iv-demo/2.2
+MIMIC_RAW ?= data/raw/mimic-iv-demo
+MIMIC_DIR ?= $(CURDIR)/data/generated/mimic-iv-demo
+MIMIC_BATCH_ID ?= mimic-iv-demo-2-2
+# MIMIC dates are shifted into 2110-2201; Gold needs an as-of after the last discharge.
+MIMIC_GOLD_AS_OF ?= 2202-01-01T00:00:00Z
+MIMIC_FILES = hosp/patients hosp/admissions hosp/transfers hosp/labevents hosp/prescriptions icu/chartevents
+
+.PHONY: mimic-download mimic-convert mimic-batch
+mimic-download:
+	mkdir -p $(MIMIC_RAW)/hosp $(MIMIC_RAW)/icu
+	for f in $(MIMIC_FILES); do test -s $(MIMIC_RAW)/$$f.csv.gz || curl -fL --retry 3 -o $(MIMIC_RAW)/$$f.csv.gz $(MIMIC_URL)/$$f.csv.gz || exit 1; done
+	test -s $(MIMIC_RAW)/LICENSE.txt || curl -fL -o $(MIMIC_RAW)/LICENSE.txt $(MIMIC_URL)/LICENSE.txt
+
+mimic-convert: mimic-download
+	$(PYTHON) -m generators.mimic_demo.convert --input-dir $(MIMIC_RAW) --output-dir "$(MIMIC_DIR)"
+
+mimic-batch: mimic-convert
+	$(MAKE) bootstrap-bronze
+	$(MAKE) batch-bronze-docker INPUT_DIR="$(MIMIC_DIR)" BATCH_ID="$(MIMIC_BATCH_ID)"
+	$(MAKE) verify-bronze INPUT_DIR="$(MIMIC_DIR)" BATCH_ID="$(MIMIC_BATCH_ID)"
+	$(MAKE) batch-silver-docker
+	GOLD_AS_OF=$(MIMIC_GOLD_AS_OF) $(MAKE) gold-docker

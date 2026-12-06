@@ -1,11 +1,16 @@
 # Hướng dẫn cho thành viên nhóm: HospitalLake hoạt động thế nào, dùng website ra sao, đánh giá report, slide và website
 
 Tài liệu này dành cho thành viên nhóm 22 cần hiểu hệ thống để thuyết trình, trả lời vấn đáp và
-góp ý cho report/slide. Không cần đọc code. Mọi dữ liệu bệnh nhân trong hệ thống đều là **dữ liệu
-mô phỏng**.
+góp ý cho report/slide. Không cần đọc code.
 
-- Report: [`docs/report/report.pdf`](../report/report.pdf) (6 trang, tiếng Anh)
-- Slide: [`docs/slides/final/slides.pdf`](../slides/final/slides.pdf) (16 slide, theme HUST)
+**Dữ liệu chính là dữ liệu thật, công khai:** bộ MIMIC-IV Clinical Database Demo (PhysioNet, giấy
+phép mở ODbL) gồm 100 bệnh nhân ICU thật đã ẩn danh, 275 lượt nhập viện, 14.540 xét nghiệm,
+17.077 đơn thuốc. Hệ thống **nhập** bộ này qua đường batch và **phát lại** nó thành luồng sự kiện
+cho đường streaming. Bộ sinh dữ liệu chỉ dùng để thử tải (100 bệnh nhân quá ít để đo quy mô).
+Màn hình website demo (phòng, bác sĩ) là do nhóm thiết kế.
+
+- Report: [`docs/report/report.pdf`](../report/report.pdf) (7 trang, tiếng Anh)
+- Slide: [`docs/slides/final/slides.pdf`](../slides/final/slides.pdf) (18 slide, theme HUST)
 - Link website và tài khoản đăng nhập: hỏi Hùng (không ghi trong repo vì là thông tin đăng nhập).
 
 ---
@@ -27,9 +32,9 @@ thời gian thực), gặp nhau ở lớp phục vụ.
 
 ```mermaid
 flowchart LR
-  subgraph Nguon["Nguồn dữ liệu (mô phỏng)"]
-    G["Bộ sinh dữ liệu batch<br/>seed cố định, Parquet"]
-    S["Bộ mô phỏng Bạch Mai<br/>~5.315 lượt/ngày<br/>outbox SQLite"]
+  subgraph Nguon["Nguồn dữ liệu"]
+    G["Nhập dữ liệu thật<br/>MIMIC-IV demo (công khai)<br/>→ Parquet theo 6 thực thể"]
+    S["Luồng sự kiện bệnh viện<br/>phát lại MIMIC-IV<br/>(bộ sinh tải cho thử nghiệm)"]
     W["Website: Nhập tay"]
   end
 
@@ -75,7 +80,7 @@ Ví dụ: bệnh nhân `P-VISIT-0412` được **nhập viện vào khoa Tim m�
 
 | Bước | Ở đâu | Chuyện gì xảy ra | Vì sao quan trọng |
 |---|---|---|---|
-| 1 | Bộ mô phỏng | Tạo sự kiện `ADMISSION` có `event_id` (UUID), `event_time`, `version`, `payload`. Ghi vào outbox SQLite trước. | Nếu Kafka mất dữ liệu, có thể phát lại đúng sự kiện cũ từ outbox. |
+| 1 | Nguồn sự kiện | Gửi sự kiện `ADMISSION` có `event_id` (UUID), `event_time`, `version`, `payload` (từ bản phát lại MIMIC-IV hoặc nút Nhập tay trên website). | `event_id` ổn định nên phát lại hai lần không tạo bản ghi trùng. |
 | 2 | Kafka | Gửi với `acks=all`; Kafka trả về partition + offset, outbox lưu lại. | Biết chắc sự kiện đã được Kafka nhận. |
 | 3 | Streaming → Bronze | Ghi nguyên văn vào `bronze.stream_events_raw`, khoá theo (topic, partition, offset). Tin nhắn hỏng → `bronze.stream_events_quarantine`. | Chạy lại sau sự cố chỉ chèn các offset chưa có → không nhân đôi. |
 | 4 | Streaming → Silver | Khử trùng lặp theo `event_id` (có watermark), kiểm tra luật lượt khám (ví dụ sự kiện sau khi đã xuất viện bị từ chối), ghi vào bảng sự kiện và bảng lượt khám Silver. | Dữ liệu sạch, có lý do cho mọi dòng bị loại. |
@@ -98,7 +103,7 @@ Ví dụ: bệnh nhân `P-VISIT-0412` được **nhập viện vào khoa Tim m�
 | Docker Compose (máy cá nhân) | Phát triển | `make up`, `make batch`, `make query` |
 | kind (Kubernetes 1 máy) | Kiểm tra manifest K8s | Không thể hiện được mất máy |
 | **GKE** (4 VM, tự tăng tới 6) | Demo phân tán | MinIO 4 ổ trên 4 node, Kafka 3 broker; Kafka, MinIO và stream chịu được mất 1 VM (đo 1 lần); ClickHouse, Trino, catalog vẫn 1 bản sao |
-| VPS trường | Chạy mô phỏng Bạch Mai trực tiếp | 1 máy 16 vCPU / 15 GB, 11 container |
+| VPS trường | Chạy luồng sự kiện liên tục (thử tải dài ngày) | 1 máy 16 vCPU / 15 GB, 11 container |
 
 ## 3. Cách dùng website
 
@@ -178,7 +183,7 @@ Cuộn xuống để theo dõi một lượt khám:
 3. Chọn **tầng**.
 4. Bấm vào một **phòng** để xem người bệnh, giường, bác sĩ ở cột bên phải.
 
-Mặt bằng, phòng, giường và bác sĩ là do nhóm thiết kế, không phải sơ đồ thật của Bạch Mai.
+Mặt bằng, phòng, giường và bác sĩ là do nhóm thiết kế, không phải sơ đồ của một bệnh viện thật.
 
 ### 3.6 Nhập tay (dùng khi demo)
 
@@ -235,7 +240,7 @@ hoặc gây hiểu nhầm · **1** phải viết lại.
 
 | # | Tiêu chí | Câu hỏi để tự kiểm tra | Điểm | Ghi chú (trang, câu) |
 |---|---|---|---|---|
-| R1 | Mục tiêu và phạm vi | Đọc §1 xong, có nói rõ hệ thống làm gì và **không** làm gì (không chẩn đoán, dữ liệu mô phỏng)? | | |
+| R1 | Mục tiêu và phạm vi | Đọc §1 xong, có nói rõ hệ thống làm gì và **không** làm gì (không chẩn đoán, dữ liệu thật MIMIC-IV, không nêu tên bệnh viện cụ thể)? | | |
 | R2 | Kiến trúc | Hình 1 + §2 có giải thích được vì sao là Lambda, và ClickHouse không phải nguồn sự thật? | | |
 | R3 | Lớp batch | §3 có nói rõ Bronze/Silver/Gold mỗi lớp cam kết gì, và chạy lại có an toàn không? | | |
 | R4 | Lớp streaming | §4 có giải thích được cách tránh mất/nhân đôi sự kiện mà không cần đọc code? | | |
