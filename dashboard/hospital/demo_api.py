@@ -26,6 +26,7 @@ import uuid
 from spark.common.trino import query as trino_rows
 
 MAX_ROWS = 200
+MAX_BYTES = 8_000_000
 IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
 READ_ONLY = re.compile(r"^\s*(select|with|show|describe|explain)\b", re.I)
 BRONZE = ("patients", "encounters", "lab_results", "medications", "vitals", "bed_events")
@@ -42,6 +43,10 @@ METRICS = {
 # --- SQL console ---------------------------------------------------------------
 
 def check_read_only(sql: str) -> str:
+    """Shape check only: one statement that starts like a query. The real guarantees are in
+    the engines: Trino's access control makes the console user read-only and forbids session
+    properties (infra/docker/trino/rules.json); the ClickHouse user is readonly=1 with
+    max_execution_time capped at 60 s (infra/docker/clickhouse/bootstrap.sh)."""
     if not isinstance(sql, str):
         raise ValueError("SQL must be text.")
     text = sql.strip().rstrip(";").strip()
@@ -51,24 +56,27 @@ def check_read_only(sql: str) -> str:
         raise ValueError("Only one statement is allowed.")
     if not READ_ONLY.match(text):
         raise ValueError("Only SELECT, WITH, SHOW, DESCRIBE or EXPLAIN are allowed.")
-    # Trino has no read-only session flag, so statements that write anything (including
-    # ANALYZE statistics and WITH SESSION overrides) are refused by keyword.
-    if re.search(r"\b(insert|update|delete|merge|drop|alter|create|truncate|grant|revoke|deny|call|set|reset|optimize|kill|"
-                 r"attach|detach|rename|analyze|refresh|comment|execute|prepare|deallocate|use|start|commit|rollback|session)\b",
-                 re.sub(r"'(?:[^']|'')*'", "''", text), re.I):
-        raise ValueError("The console is read-only.")
     return text
 
 
+def _read_capped(response, budget: list) -> bytes:
+    """Read one response body, charging it to budget[0]; refuse results that are too large."""
+    body = response.read(budget[0] + 1)
+    budget[0] -= len(body)
+    if budget[0] < 0:
+        raise ValueError(f"The result is larger than {MAX_BYTES // 1_000_000} MB; select fewer or narrower columns.")
+    return body
+
+
 def trino_table(url: str, sql: str, timeout: float = 25) -> dict:
-    """Like spark.common.trino.query, but also returns column names; stops at MAX_ROWS."""
+    """Run sql as hospital-demo-console; stop at MAX_ROWS rows or MAX_BYTES bytes and cancel
+    the query on Trino when stopping early or on timeout."""
     base = url.rstrip("/")
     deadline = time.monotonic() + timeout
-    request = urllib.request.Request(base + "/v1/statement", data=sql.encode(), headers={
-        "X-Trino-User": "hospital-demo-console", "Content-Type": "text/plain; charset=utf-8"})
-    headers = {"X-Trino-User": "hospital-demo-console", "X-Trino-Session": f"query_max_execution_time={int(timeout)}s"}
-    request.add_header("X-Trino-Session", headers["X-Trino-Session"])
-    columns, rows, current = None, [], None
+    headers = {"X-Trino-User": "hospital-demo-console"}
+    request = urllib.request.Request(base + "/v1/statement", data=sql.encode(),
+                                     headers={**headers, "Content-Type": "text/plain; charset=utf-8"})
+    columns, rows, current, budget = None, [], None, [MAX_BYTES]
 
     def cancel():
         if current:
@@ -77,64 +85,56 @@ def trino_table(url: str, sql: str, timeout: float = 25) -> dict:
             except OSError:
                 pass
 
-    while True:
-        if time.monotonic() > deadline:
-            cancel()
-            raise TimeoutError("The query took longer than 25 seconds.")
-        try:
+    try:
+        while True:
+            if time.monotonic() > deadline:
+                raise TimeoutError("The query took longer than 25 seconds.")
             with urllib.request.urlopen(request, timeout=min(30, max(deadline - time.monotonic(), 1))) as response:
-                result = json.load(response)
-        except TimeoutError:
-            cancel()
-            raise
-        if result.get("error"):
-            raise ValueError("Trino: " + result["error"].get("message", "query failed")[:400])
-        columns = columns or [c["name"] for c in result.get("columns", [])] or None
-        rows.extend(result.get("data", []))
-        nxt = result.get("nextUri")
-        if not nxt or len(rows) >= MAX_ROWS:
-            if nxt:  # stop the rest
-                current = nxt
-                cancel()
-            return dict(columns=columns or [], rows=rows[:MAX_ROWS], truncated=len(rows) > MAX_ROWS or bool(nxt))
-        if urllib.parse.urlsplit(nxt).netloc != urllib.parse.urlsplit(base).netloc:
-            raise ValueError("unexpected Trino continuation host")
-        current = nxt
-        request = urllib.request.Request(nxt, headers=headers)
-
-
-CLICKHOUSE_BLOCKED = re.compile(
-    r"\b(settings|format|into)\b|\b(url|file|s3|s3cluster|gcs|azureblobstorage|hdfs|remote|remotesecure|cluster|"
-    r"clusterallreplicas|mysql|postgresql|mongodb|redis|sqlite|jdbc|odbc|executable|input|dictionary|"
-    r"deltalake|iceberg|hudi|view|merge)\s*\(", re.I)
+                result = json.loads(_read_capped(response, budget))
+            if result.get("error"):
+                raise ValueError("Trino: " + result["error"].get("message", "query failed")[:400])
+            columns = columns or [c["name"] for c in result.get("columns", [])] or None
+            rows.extend(result.get("data", []))
+            nxt = result.get("nextUri")
+            if nxt and urllib.parse.urlsplit(nxt).netloc != urllib.parse.urlsplit(base).netloc:
+                raise ValueError("unexpected Trino continuation host")
+            current = nxt
+            if not nxt or len(rows) >= MAX_ROWS:
+                cancel()  # no-op when the query already finished
+                return dict(columns=columns or [], rows=rows[:MAX_ROWS], truncated=len(rows) > MAX_ROWS or bool(nxt))
+            request = urllib.request.Request(nxt, headers=headers)
+    except (OSError, ValueError):  # TimeoutError and URLError are OSErrors
+        cancel()
+        raise
 
 
 def clickhouse_table(clickhouse, sql: str) -> dict:
-    """Run sql as the API's ClickHouse user (a readonly=1 account) and read at most
-    MAX_ROWS + 1 rows from the streamed response, so a large result never reaches memory.
-    The query may not carry SETTINGS/FORMAT (it could lift the time limit) or call
-    external table functions."""
-    if CLICKHOUSE_BLOCKED.search(re.sub(r"'(?:[^'\\]|\\.|'')*'", "''", sql)):
-        raise ValueError("SETTINGS, FORMAT and external table functions are not allowed in the console.")
+    """Run sql as the API's readonly ClickHouse user, streaming at most MAX_ROWS + 1 rows and
+    MAX_BYTES bytes, so a large result never reaches the API's memory."""
     auth = base64.b64encode(f"{clickhouse.user}:{clickhouse.password}".encode()).decode()
     # The newline keeps a trailing "--" comment in sql from swallowing the FORMAT clause.
     url = clickhouse.url + "/?" + urllib.parse.urlencode(
         {"query": f"{sql}\nFORMAT JSONCompactEachRowWithNamesAndTypes", "max_execution_time": 20})
-    lines = []
+    lines, budget = [], MAX_BYTES
     try:
         with urllib.request.urlopen(urllib.request.Request(url, data=b"", headers={"Authorization": "Basic " + auth}),
                                     timeout=25) as response:
-            for line in response:
-                lines.append(json.loads(line))
-                if len(lines) >= MAX_ROWS + 3:  # names + types + MAX_ROWS + 1
+            while len(lines) < MAX_ROWS + 3:  # names + types + MAX_ROWS + 1
+                line = response.readline(budget + 1)
+                if not line:
                     break
+                budget -= len(line)
+                if budget < 0:
+                    raise ValueError(f"The result is larger than {MAX_BYTES // 1_000_000} MB; "
+                                     "select fewer or narrower columns.")
+                if line.startswith(b"Code: ") or b"DB::Exception" in line[:200]:
+                    raise ValueError("ClickHouse: " + line.decode("utf-8", "replace")[:400])
+                lines.append(json.loads(line))
     except urllib.error.HTTPError as exc:
-        raise ValueError("ClickHouse: " + exc.read().decode("utf-8", "replace")[:400]) from None
+        raise ValueError("ClickHouse: " + exc.read(2000).decode("utf-8", "replace")[:400]) from None
     if len(lines) < 2:
         return dict(columns=[], rows=[], truncated=False)
     rows = lines[2:]
-    if rows and isinstance(rows[-1], dict) and "exception" in rows[-1]:
-        raise ValueError("ClickHouse: " + str(rows[-1]["exception"])[:400])
     return dict(columns=lines[0], rows=rows[:MAX_ROWS], truncated=len(rows) > MAX_ROWS)
 
 

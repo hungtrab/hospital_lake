@@ -33,8 +33,9 @@ data:
       <profiles>
         <readonly>
           <readonly>1</readonly>
+          <max_execution_time>60</max_execution_time>
           <constraints>
-            <max_execution_time><changeable_in_readonly/></max_execution_time>
+            <max_execution_time><min>1</min><max>60</max><changeable_in_readonly/></max_execution_time>
           </constraints>
         </readonly>
       </profiles>

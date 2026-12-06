@@ -53,6 +53,12 @@ spec:
           mountPath: /etc/trino/jvm.config
           subPath: jvm.config
         - name: trino-config
+          mountPath: /etc/trino/access-control.properties
+          subPath: access-control.properties
+        - name: trino-config
+          mountPath: /etc/trino/rules.json
+          subPath: rules.json
+        - name: trino-config
           mountPath: /etc/trino/catalog/iceberg.properties
           subPath: iceberg.properties
         readinessProbe:

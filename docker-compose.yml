@@ -96,6 +96,8 @@ services:
       - ./infra/docker/trino/catalog:/etc/trino/catalog:ro
       - ./infra/docker/trino/config.properties:/etc/trino/config.properties:ro
       - ./infra/docker/trino/jvm.config:/etc/trino/jvm.config:ro
+      - ./infra/docker/trino/access-control.properties:/etc/trino/access-control.properties:ro
+      - ./infra/docker/trino/rules.json:/etc/trino/rules.json:ro
     mem_limit: 2g
     healthcheck:
       test: ["CMD", "/usr/lib/trino/bin/health-check"]
