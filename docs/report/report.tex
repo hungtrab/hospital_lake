@@ -168,47 +168,96 @@ landing zone live in MinIO so that executors on any node can reach them.
 simulation produced 89{,}653 events in Bronze: 19{,}976 visits, 2{,}681
 admissions, and 23{,}667 events on the busiest day. One message was malformed and
 went to quarantine; no event was rejected by the Silver checks. About one visit in
-seven became an admission, close to Bach Mai's published ratio. The simulator has
-been paused since then and is started from the website for demonstrations.
+seven became an admission, close to Bach Mai's published ratio.
 
 \paragraph{Batch scale.} The batch generator produced 357{,}913 rows for 10{,}000
 patients and 1{,}067{,}029 rows for 30{,}000 patients.
 
-\section{Results}
+\section{Experiments and benchmarks}
 All numbers come from scripts in the repository; the raw results are kept in
 \code{artifacts/} and \code{docs/benchmark.md}. Each is one run on a small
-cluster, not a capacity claim.
+cluster, not a capacity claim. Table~\ref{tab:results} summarises them.
 
 \begin{table}[h]
 \centering\small
 \begin{tabularx}{\linewidth}{@{}lX@{}}
 \toprule
-Question & Result \\ \midrule
-Does streaming lose or repeat events? & 100 events/s for 30 minutes with a stream restart halfway: all 180{,}000 messages found exactly once in Bronze. \\
-How fresh is the current state? & Largest per-batch p95 from Kafka arrival to ClickHouse publication: 20\,s (single host, 100 events/s). \\
-How long does a batch run take? & Generate to Gold on GKE: 13--16 minutes for 10{,}000--30{,}000 patients (Figure~\ref{fig:batch}). \\
-Do more executors help? & Two to four executors: Silver 21--25\,\% faster, total about 10\,\% faster. \\
-Does it survive losing a machine? & One GKE VM deleted at 50 events/s: Kafka and MinIO kept accepting writes; all MinIO drives, Kafka brokers and Spark executors were ready again 302\,s later. \\
+Experiment & Result \\ \midrule
+Streaming stress (single host) & 100 events/s for 30 minutes, stream restarted halfway: all 180{,}000 messages exactly once in Bronze; largest per-batch p95 Kafka $\to$ ClickHouse 20\,s; peak Spark memory 2.75\,GiB. \\
+Batch grid (GKE) & 10{,}000 and 30{,}000 patients $\times$ 2 and 4 executors: 13--16 minutes Generate $\to$ Gold; 4 executors about 10\,\% faster. \\
+Machine loss (GKE) & One VM deleted at 50 events/s: Kafka and MinIO kept accepting writes; drives, brokers and executors ready again after 302\,s. \\
+Spark features & MLlib length-of-stay model, pivot/unpivot, pandas UDAF, Iceberg bucketed join (Table~\ref{tab:spark}). \\
 \bottomrule
 \end{tabularx}
-\caption{Main measurements.}\label{tab:results}
+\caption{Experiments and benchmarks.}\label{tab:results}
 \end{table}
 
+\subsection{Streaming stress test}
+The producer sent 100 events/s for 30 minutes; at minute 15 the stream was
+restarted on purpose. All 180{,}000 Kafka messages appeared exactly once in
+Bronze and both streaming queries had completed new batches by the next sample, 33\,s after the restart request.
+The largest per-batch p95 latency from Kafka arrival to ClickHouse publication
+was 20\,s. Three earlier attempts failed (Trino out of memory, a catalog lock
+after restart, probes timing out under memory pressure) and are recorded in
+\code{docs/benchmark.md}; their fixes are part of the code.
+
+\subsection{Batch scaling grid}
 \begin{figure}[h]
   \centering\includegraphics[width=0.85\linewidth]{fig-batch-phases.pdf}
-  \caption{GKE batch runs from empty tables, one run per cell. Silver takes most
-  of the time; labels give Spark rows per second.}
+  \caption{GKE batch runs from empty tables, one run per cell. Labels give Spark
+  rows per second over Bronze, Silver and Gold.}
   \label{fig:batch}
 \end{figure}
+
+Figure~\ref{fig:batch} shows each phase of a full batch run. Silver takes most of
+the time in every cell. Going from two to four executors cut Silver by
+21--25\,\% but slowed Bronze, so the total fell by about 10\,\%. Three times more
+data (357{,}913 to 1{,}067{,}029 rows) took only about 7\,\% longer, so fixed costs
+dominate at this size. Larger sizes were not run.
+
+\subsection{Losing a machine}
+\begin{figure}[h]
+  \centering\includegraphics[width=0.85\linewidth]{fig-node-failure.pdf}
+  \caption{GKE, 50 events/s. The deleted VM ran a Kafka broker, a MinIO drive
+  and a Spark executor. No samples were taken during the 112\,s delete call
+  (hatched); the first bar in (b) covers it.}
+  \label{fig:node}
+\end{figure}
+
+We deleted a GKE VM that ran one Kafka broker, one MinIO drive and one Spark
+executor while 50 events/s were flowing (Figure~\ref{fig:node}). Kafka kept
+acknowledging writes with \code{acks=all} (8{,}421 offsets during the outage),
+MinIO kept write quorum with three of four drives, and the stream committed nine
+more serving batches. The VM was recreated automatically; 302\,s after the delete
+every drive, broker and executor was ready again, and the Silver census (418
+patients, 45 in ICU) equalled ClickHouse. The script first reported a failure
+because its count included later events; re-running the count on the
+experiment's offset window found all 16{,}797 events exactly once. ClickHouse,
+Trino and the catalog are single replicas, so this covers the replicated layers
+only.
+
+\subsection{Spark features}
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+Feature & Result \\ \midrule
+MLlib length of stay & Linear regression: test $R^2=0.7425$, RMSE 35.9\,h (mean-only baseline 71.0\,h). The generator caps $R^2$ near 0.74. A random forest scored 0.722. \\
+Pivot / unpivot & Admissions by department and local hour; the unpivoted total equals the admissions read (3{,}058 for 1{,}000 patients). \\
+pandas UDAF & Exact p90 length of stay per department; at most 0.2\,\% from \code{percentile\_approx}. \\
+Bucketed join & With \code{bucket(16, encounter\_id)} the join plan drops both shuffles and returns the same 38{,}462 pairs; no measurable speed-up at this size. \\
+\bottomrule
+\end{tabularx}
+\caption{Spark features beyond the core pipeline.}\label{tab:spark}
+\end{table}
 
 \section{Lessons learned}
 \begin{enumerate}
 \item \textbf{Make keys carry the retry semantics.} Keying Bronze on Kafka
 coordinates and Silver on event IDs made restarts and replays safe without
 special cases.
-\item \textbf{A lakehouse needs maintenance from the start.} A stream that commits
-every minute leaves a new metadata file each time; without snapshot expiry the
-VPS disk filled within a week.
+\item \textbf{Measure the probe as well as the system.} Several failed stress runs
+were caused by the measuring tools, not by the pipeline.
 \item \textbf{One machine hides distribution problems.} A volume that every Spark
 pod could share on one host is not shareable across machines; checkpoints and
 inputs had to move to object storage.

@@ -153,29 +153,72 @@
       \begin{itemize}
         \item Most events are outpatient: registration, consultation, vitals
         \item Only 1 in 7 visits becomes an admission, as in the real hospital profile
-        \item Simulator paused since 24 Nov; it is started for demos from the website
       \end{itemize}
     \end{column}
   \end{columns}
 \end{frame}
 
-\section{Measured results}
+\section{Experiments and benchmarks}
 
-\begin{frame}{What we measured}
+\begin{frame}{Streaming stress test}
+  \begin{itemize}
+    \item Single host, 100 events/s for 30 minutes, stream restarted on purpose at minute 15
+    \item All 180{,}000 Kafka messages found exactly once in Bronze
+    \item Both streaming queries had new batches 33\,s after the restart request
+    \item Largest per-batch p95 from Kafka to ClickHouse: 20\,s; peak Spark memory 2.75\,GiB
+  \end{itemize}
+  \vspace{0.5em}
+  \small Three earlier runs failed (Trino out of memory, catalog lock after restart, probes timing out); the fixes are in the code.
+\end{frame}
+
+\begin{frame}{Batch scaling grid on GKE}
+  \begin{columns}[T]
+    \begin{column}{0.62\textwidth}
+      \includegraphics[width=\textwidth]{fig-batch-phases.pdf}
+    \end{column}
+    \begin{column}{0.36\textwidth}
+      \small
+      \begin{itemize}
+        \item 10k and 30k patients (0.36 M and 1.07 M rows), 2 and 4 executors
+        \item 13--16 min Generate $\to$ Gold
+        \item Silver dominates every run
+        \item 2 $\to$ 4 executors: Silver $-$21--25\,\%, total about $-$10\,\%
+        \item 3$\times$ the data: about 7\,\% longer
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Losing a machine under load}
+  \begin{columns}[T]
+    \begin{column}{0.6\textwidth}
+      \includegraphics[width=\textwidth]{fig-node-failure.pdf}
+    \end{column}
+    \begin{column}{0.38\textwidth}
+      \footnotesize
+      \begin{itemize}
+        \item GKE, 50 events/s; deleted VM held a broker, a MinIO drive, an executor
+        \item Kafka still accepted writes (8{,}421 offsets)
+        \item MinIO kept write quorum with 3 of 4 drives
+        \item 9 more serving batches committed
+        \item Drives, brokers, executors ready after 302\,s
+        \item 16{,}797 events once in Bronze
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Spark features}
   \small
   \begin{tabularx}{\textwidth}{@{}lX@{}}
     \toprule
-    Question & Result \\ \midrule
-    Does streaming lose or repeat events? & 100 events/s for 30 min, stream restarted halfway: all 180{,}000 found exactly once in Bronze \\
-    How fresh is the current state? & Largest per-batch p95 from Kafka to ClickHouse: 20\,s (single host, 100 events/s) \\
-    How long does a full batch run take? & 30{,}000 patients (1.07 M rows), Generate $\to$ Gold: 14--16 min on GKE \\
-    Do more executors help? & 2 $\to$ 4 executors: about 10\,\% faster overall, Silver 21--25\,\% faster \\
-    Does it survive losing a machine? & One GKE VM deleted under load: Kafka and MinIO kept accepting writes; drives, brokers and executors back within 5 min \\
+    Feature & Result \\ \midrule
+    MLlib, length of stay & $R^2 = 0.7425$ (generator caps it near 0.74); random forest 0.722 \\
+    Pivot / unpivot & Department $\times$ local hour; unpivoted total equals admissions read \\
+    pandas UDAF & Exact p90 length of stay; at most 0.2\,\% from \code{percentile\_approx} \\
+    Bucketed join & \code{bucket(16, encounter\_id)}: both shuffles removed, same result; no speed-up at this size \\
     \bottomrule
   \end{tabularx}
-  \vspace{0.4em}
-
-  One run per measurement. Details and raw files in the report.
 \end{frame}
 
 \begin{frame}{Limits}
