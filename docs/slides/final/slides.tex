@@ -55,30 +55,35 @@
 \section{Motivation}
 
 
-\begin{frame}{Why: A Hospital Asks Two Kinds of Questions}
-  \begin{itemize}
-    \item \textbf{About the past}: ``How long do ICU patients stay?''\\
-      $\to$ the answer must be \textbf{complete and correct}, and recomputed when a rule changes
-    \item \textbf{About now}: ``How many patients are in the ICU right now?''\\
-      $\to$ the answer must be \textbf{fresh}: seconds, not hours
-    \item \textbf{The raw data is dirty}: 1{,}138 of 17{,}077 real MIMIC prescriptions\\
-      have a zero dose or end before they start
-  \end{itemize}
-  \vspace{0.8em}
-  \centering\small A warehouse answers the past, a stream processor the present; neither cleans the data.
+\begin{frame}{Motivation: Two Kinds of Questions}
+  \centering
+  \renewcommand{\arraystretch}{1.6}
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    & \textbf{About the past} & \textbf{About right now} \\ \midrule
+    Example & How long do ICU patients stay? & How many patients are in the ICU? \\
+    Needs & complete and correct history & numbers fresh within seconds \\
+    Usual tool & batch processing & stream processing \\
+    \bottomrule
+  \end{tabular}
+
+  \vspace{1.6em}
+  \large And the raw data is dirty:\\[2pt]
+  \textbf{1{,}138 of 17{,}077} real MIMIC prescriptions are invalid.
 \end{frame}
 
-\begin{frame}{What HospitalLake Does}
-  \begin{enumerate}
-    \item \textbf{Keeps every record} in one open storage layer: Apache Iceberg tables on MinIO
-    \item \textbf{Cleans it in steps}: raw (Bronze) $\to$ validated (Silver) $\to$ answers (Gold);\\
-      every rejected row is kept with the reason
-    \item \textbf{Batch path} for the past: Spark recomputes everything, Trino answers SQL
-    \item \textbf{Streaming path} for now: Kafka, Spark Structured Streaming, ClickHouse
-    \item \textbf{Runs on Kubernetes} and is measured: load, scale, and losing a machine
-  \end{enumerate}
-  \vspace{0.4em}
-  \centering\small This is a Lambda architecture: a batch layer and a speed layer over the same data.
+\begin{frame}{Our Answer: HospitalLake}
+  \vspace{0.6em}
+  \renewcommand{\arraystretch}{1.8}
+  \begin{tabular}{@{}rl@{}}
+    \textbf{1} & \textbf{One storage}: every record in Iceberg tables on MinIO \\
+    \textbf{2} & \textbf{Clean in layers}: Bronze (raw) $\to$ Silver (validated) $\to$ Gold (metrics) \\
+    \textbf{3} & \textbf{Two paths}: batch for history, streaming for the present \\
+    \textbf{4} & \textbf{On Kubernetes}: tested under load, scaling and machine failure \\
+  \end{tabular}
+
+  \vspace{1.2em}
+  \centering\small Batch layer + speed layer over the same data: a Lambda architecture.
 \end{frame}
 
 \begin{frame}{System Architecture}
