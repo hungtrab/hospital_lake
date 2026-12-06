@@ -53,24 +53,6 @@
 % ======================================================================
 \section{Overview}
 
-\begin{frame}{Problem Statement}
-  \centering
-  \begin{tikzpicture}
-    \node[box, minimum width=3.4cm] (src) at (0,0) {\textbf{Hospital data}\\records and events};
-    \node[box=cBatch, text width=5.4cm] (hist) at (-3.7,-1.55)
-      {\textbf{Historical analysis}\\admissions, length of stay, lab trends\\[2pt]\textit{complete and correct; can be recomputed}};
-    \node[box=cStream, text width=5.4cm] (now) at (3.7,-1.55)
-      {\textbf{Operational monitoring}\\patients now, ICU occupancy, arrivals\\[2pt]\textit{fresh; small gaps acceptable}};
-    \node[box=cBatch, text width=5.4cm] (bp) at (-3.7,-3.05) {\textbf{Batch path}: Spark $\to$ Iceberg $\to$ Trino};
-    \node[box=cStream, text width=5.4cm] (sp) at (3.7,-3.05) {\textbf{Streaming path}: Kafka $\to$ Spark $\to$ ClickHouse};
-    \node[box, minimum width=12.8cm] (st) at (0,-4.25) {\textbf{One storage layer}: Iceberg tables on MinIO};
-    \draw[arr] (src) -| (hist); \draw[arr] (src) -| (now);
-    \draw[arr] (hist) -- (bp); \draw[arr] (now) -- (sp);
-    \draw[arr] (bp) -- (bp|-st.north); \draw[arr] (sp) -- (sp|-st.north);
-  \end{tikzpicture}
-  \slidenote{Data: MIMIC-IV demo (real, deidentified), also replayed as an event feed.}
-\end{frame}
-
 \begin{frame}{System Architecture}
   \centering
   \includegraphics[width=0.97\textwidth]{fig-architecture.pdf}
@@ -122,31 +104,6 @@
   ``Same rows'' is a multiset comparison, so a rerun can neither duplicate nor silently change data.}
 \end{frame}
 
-\begin{frame}{Inside Spark: How a Job Runs}
-  \centering
-  \begin{tikzpicture}
-    \node[box=cBatch, text width=2.3cm, minimum height=3.1cm] (drv) at (0,0)
-      {\textbf{Driver}\\[3pt]reads the code\\builds a plan\\splits it into stages and tasks};
-    \foreach \i in {1,...,4} {
-      \node[chip=cBatch, minimum width=1.6cm, minimum height=0.5cm, font=\tiny] (a\i) at (3.6,1.6-\i*0.66) {task \i: read, filter};
-      \node[chip=cBatch, minimum width=1.6cm, minimum height=0.5cm, font=\tiny] (b\i) at (7.4,1.6-\i*0.66) {task \i: join, group};
-    }
-    \begin{scope}[on background layer]
-      \node[zone=cBatch, fit=(a1)(a4), label={[note]above:stage 1 (executors)}] {};
-      \node[zone=cBatch, fit=(b1)(b4), label={[note]above:stage 2 (executors)}] {};
-    \end{scope}
-    \foreach \i in {1,...,4} \foreach \j in {1,...,4} \draw[-{Stealth[length=3pt]}, draw=black!25] (a\i.east) -- (b\j.west);
-    \node[note] at (5.5,-1.75) {\textbf{shuffle}: rows with the same key\\move to the same executor};
-    \node[box, text width=2.4cm] (out) at (10.9,-0.05) {\textbf{Write}\\Parquet files to MinIO\\+ one Iceberg commit};
-    \draw[arr] (drv) -- (2.55,0);
-    \draw[arr] (8.35,-0.05) -- (out);
-    \node[box=cBatch, text width=12.6cm] at (5.4,-2.75)
-      {One task per data partition, run in parallel on executors. Joins, \texttt{groupBy} and deduplication need a shuffle.\\
-       On GKE the \textbf{Spark Operator} turns a SparkApplication YAML into a driver pod and executor pods.};
-  \end{tikzpicture}
-  \slidenote{Silver has the most joins and groupings, hence the most shuffles; it is also the longest phase.}
-\end{frame}
-
 \begin{frame}{Inside Iceberg: A Table on Object Storage}
   \centering
   \begin{tikzpicture}[node distance=0.32cm]
@@ -173,24 +130,6 @@
     \node[note, above=0.05cm of s2] {snapshots of one table};
     \node[box, text width=6.6cm, anchor=north west] at (3.2,-3.1)
       {\textbf{What we use}: append (Bronze), overwrite (Silver, Gold), \texttt{MERGE} (stream), schema checks, partition pruning, snapshot expiry every 6\,h};
-  \end{tikzpicture}
-\end{frame}
-
-\begin{frame}{Inside MinIO: Erasure Coding on GKE}
-  \centering
-  \begin{tikzpicture}
-    \node[box=cStore, text width=2.6cm] (obj) at (0,0) {\textbf{One object}\\e.g.\ a Parquet file};
-    \foreach \k/\lab/\col in {1/data 1/cStream, 2/data 2/cStream, 3/parity 1/cBatch, 4/parity 2/cBatch} {
-      \node[chip=\col, minimum width=1.5cm, minimum height=0.5cm, font=\scriptsize] (p\k) at (3.8,1.95-\k*0.78) {\lab};
-      \node[box, text width=2.2cm] (n\k) at (6.9,1.95-\k*0.78) {node \k: drive \k};
-      \draw[arr] (p\k) -- (n\k);
-      \draw[arr] (obj.east) -- (p\k.west);
-    }
-    \node[box=cServe, text width=3.9cm, anchor=west] at (8.6,0.55) {\textbf{Read} needs any 2 of 4 parts:\\survives 2 lost drives};
-    \node[box=cServe, text width=3.9cm, anchor=west] at (8.6,-0.65) {\textbf{Write} needs 3 of 4 drives:\\survives 1 lost drive};
-    \node[box, text width=12.8cm] at (6.1,-2.65)
-      {MinIO runs as a StatefulSet of 4 pods on 4 different nodes, one persistent disk each (EC:2).\\
-       In the node failure test one drive disappeared and MinIO kept accepting writes with 3 of 4.};
   \end{tikzpicture}
 \end{frame}
 
@@ -266,24 +205,6 @@
   Gold keeps the admission department for the whole stay; the stream follows the transfer.}
 \end{frame}
 
-\begin{frame}{Inside Trino: Querying the Lakehouse}
-  \centering
-  \begin{tikzpicture}
-    \node[box, text width=3.6cm, font=\tiny, align=left] (sql) at (0,0)
-      {\texttt{SELECT department,}\\\texttt{\ \ avg(avg\_length\_of\_stay\_hours)}\\\texttt{FROM iceberg.gold.}\\\texttt{\ \ department\_daily\_metrics}\\\texttt{GROUP BY department}};
-    \node[box=cServe, text width=2.2cm] (tr) at (3.6,0) {\textbf{Trino}\\plans and runs the query};
-    \node[box=cServe, text width=3.6cm] (c1) at (7.6,1.35) {\textbf{1} catalog: current snapshot};
-    \node[box=cServe, text width=3.6cm] (c2) at (7.6,0) {\textbf{2} manifests: skip files by partition and min/max};
-    \node[box=cServe, text width=3.6cm] (c3) at (7.6,-1.35) {\textbf{3} read only the needed Parquet columns from MinIO};
-    \node[box, text width=1.4cm] (res) at (11.0,0) {\textbf{result}};
-    \draw[arr] (sql) -- (tr); \draw[arr] (tr) -- (c1.west); \draw[arr] (tr) -- (c2.west); \draw[arr] (tr) -- (c3.west);
-    \draw[arr] (c2) -- (res);
-    \node[box, text width=12.8cm] at (4.5,-2.85)
-      {No copy of the data: Trino reads the same Iceberg files that Spark wrote.\\
-       One catalog, so the same SQL reaches batch tables (Gold) and streaming tables (\texttt{silver.realtime\_*}).};
-  \end{tikzpicture}
-\end{frame}
-
 \begin{frame}{Historical Analytics on MIMIC-IV}
   \begin{columns}[T]
     \begin{column}{0.5\textwidth}
@@ -307,7 +228,7 @@
       \end{tikzpicture}
     \end{column}
   \end{columns}
-  \slidenote{Read from Gold with Trino; (n) = admissions. Figures describe 100 ICU patients, not a hospital.\\
+  \slidenote{Queried with Trino on the Gold tables; (n) = admissions. 100 ICU patients, not a hospital.\\
   Occupancy over time is not interpreted: dates are shifted per patient.}
 \end{frame}
 
@@ -391,31 +312,8 @@ key: MIMIC-P10023771
     \node[box=cServe, text width=4.6cm, anchor=west] at (6.0,-1.6)
       {\textbf{Query B, Silver and serving}\\dedup by \texttt{event\_id}, \texttt{MERGE} into Silver, new ClickHouse snapshot};
   \end{tikzpicture}
-  \slidenote{Two queries, two checkpoints: each is retry safe, but together they are not one transaction.}
-\end{frame}
-
-\begin{frame}{Event Time, Watermark and Deduplication}
-  \centering
-  \begin{tikzpicture}
-    \fill[cBad!12] (0,0.05) rectangle (6.2,1.6);
-    \fill[cServe!12] (6.2,0.05) rectangle (11.4,1.6);
-    \draw[arr] (0,0) -- (12.6,0);
-    \node[note, anchor=north east] at (12.6,-0.1) {event time};
-    \draw[cBad, very thick] (6.2,-0.2) -- (6.2,1.8) node[above, font=\scriptsize, text=cBad] {watermark};
-    \draw[cStream, very thick] (11.4,-0.2) -- (11.4,1.8) node[above, font=\scriptsize, text=cStream] {latest event time seen};
-    \draw[{Stealth}-{Stealth}, black!60] (6.2,-0.45) -- node[note, below] {10 minutes} (11.4,-0.45);
-    \foreach \x/\y in {7.0/0.5, 7.9/0.95, 8.6/0.4, 10.6/0.45, 11.0/0.95}
-      \fill[cServe!80!black] (\x,\y) circle (0.09);
-    \draw[cBad, thick] (9.45,0.3) -- (9.75,0.6) (9.45,0.6) -- (9.75,0.3);
-    \node[note] at (9.6,0.85) {repeated \texttt{event\_id}: dropped};
-    \foreach \x/\y in {2.5/0.8, 4.6/0.5}
-      \fill[cBad] (\x,\y) circle (0.09);
-    \node[note, text width=5.2cm] at (3.1,1.25) {\textbf{too late}: not counted in serving tables\\(still stored in Bronze; needs a replay)};
-    \node[note, text width=4.6cm] at (8.8,1.45) {\textbf{inside the watermark}: counted once};
-    \node[box=cStream, text width=12.8cm] at (6.3,-1.55)
-      {Windows use the time the event happened, not the time it arrived. Spark keeps the IDs seen within the\\
-       watermark to drop duplicates and forgets older state, so memory stays bounded.};
-  \end{tikzpicture}
+  \slidenote{Dedup state is kept for a 10 minute watermark on event time; later events stay in Bronze only.\\
+  Two queries, two checkpoints: each is retry safe, but together they are not one transaction.}
 \end{frame}
 
 \begin{frame}{Encounter State in the Speed Layer}
@@ -457,27 +355,8 @@ key: MIMIC-P10023771
   \end{tikzpicture}
 \end{frame}
 
-\begin{frame}{One Admission, End to End}
-  \centering
-  \begin{tikzpicture}[node distance=0.55cm]
-    \node[box=cStream, text width=1.6cm] (e) {\textbf{Event}\\source};
-    \node[box=cStream, text width=1.6cm, right=of e] (k) {\textbf{Kafka}\\2 of 3 replicas};
-    \node[box, text width=1.6cm, right=of k] (b) {\textbf{Bronze}\\by offset};
-    \node[box, text width=1.6cm, right=of b] (s) {\textbf{Silver}\\dedup, state};
-    \node[box=cServe, text width=1.6cm, right=of s] (c) {\textbf{ClickHouse}\\new version};
-    \node[box=cServe, text width=1.6cm, right=of c] (w) {\textbf{Website}\\refresh 20\,s};
-    \foreach \a/\b in {e/k,k/b,b/s,s/c,c/w} \draw[arr] (\a) -- (\b);
-    \draw[decorate, decoration={brace, amplitude=5pt}, thick, cStream] ($(k.north west)+(0,0.2)$) -- ($(c.north east)+(0,0.2)$)
-      node[midway, above=6pt, font=\scriptsize] {processing: p95 of 20\,s per batch (stress test)};
-    \draw[decorate, decoration={brace, amplitude=5pt, mirror}, thick, cServe] ($(e.south west)+(0,-0.2)$) -- ($(w.south east)+(0,-0.2)$)
-      node[midway, below=6pt, font=\scriptsize] {event to screen on the server: 1 to 2 minutes (commit each minute + page refresh)};
-    \node[box=cBatch, text width=12.2cm] at ($(e)!0.5!(w)+(0,-2.6)$)
-      {\textbf{Batch path later}: the hourly Gold job recomputes daily department metrics from all of Silver.};
-  \end{tikzpicture}
-\end{frame}
-
 % ======================================================================
-\section{Running on Kubernetes}
+\section{Deployment and Results}
 
 \begin{frame}{Inside Kubernetes on GKE}
   \centering
@@ -492,21 +371,12 @@ key: MIMIC-P10023771
     \node[chip=cServe, minimum width=2.3cm, font=\scriptsize] at (9.45,0.25) {single services};
     \node[note, text width=12.4cm] at (4.7,-1.15) {Trino, ClickHouse, Iceberg REST catalog, Grafana and the website are single pods placed by the scheduler};
     \node[box=cStream, text width=3.9cm] at (0.6,-2.4) {\textbf{Operators}\\Strimzi runs Kafka from YAML;\\Spark Operator runs Spark jobs};
-    \node[box, text width=3.9cm] at (4.75,-2.4) {\textbf{StatefulSets + disks}\\MinIO and ClickHouse keep data across pod restarts};
+    \node[box, text width=3.9cm] at (4.75,-2.4) {\textbf{MinIO: 4 drives, EC:2}\\each object = 2 data + 2 parity parts; reads survive 2 lost drives, writes 1};
     \node[box=cBatch, text width=3.9cm] at (8.9,-2.4) {\textbf{CronJobs}\\Gold every hour;\\snapshot expiry every 6\,h};
   \end{tikzpicture}
   \slidenote{\texttt{make gke-up} deploys everything; \texttt{make gke-pause} scales to zero VMs and keeps the disks.\\
   The autoscaler adds a VM (up to 6) when Spark pods find no room.}
 \end{frame}
-
-\begin{frame}{User Interface}
-  \centering
-  \includegraphics[height=0.6\textheight, trim=0 330 0 0, clip]{website-dashboard.png}
-  \slidenote{Overview, operations dashboard, room map, visit search with journeys, manual admission, platform demo; English and Vietnamese. Grafana shows the same figures for operators.}
-\end{frame}
-
-% ======================================================================
-\section{Experiments and Benchmarks}
 
 \begin{frame}{Streaming Stress Test (single host)}
   \centering
@@ -565,52 +435,10 @@ key: MIMIC-P10023771
   \end{columns}
 \end{frame}
 
-\begin{frame}{Small Files and Compaction}
-  \centering
-  \begin{tikzpicture}
-    \foreach \i in {0,...,17} \foreach \j in {0,...,7}
-      \fill[cStream!60] (\i*0.2,\j*0.2) rectangle (\i*0.2+0.15,\j*0.2+0.15);
-    \node[font=\scriptsize] at (1.75,-0.35) {1{,}821 small files written by the stream};
-    \draw[arr] (4.0,0.75) -- node[note, above] {rewrite} (5.6,0.75);
-    \fill[cStream!80] (6.0,0) rectangle (7.6,1.55);
-    \node[font=\scriptsize] at (6.8,-0.35) {1 file};
-    \node[box=cServe, text width=4.6cm, anchor=west] at (8.4,1.0) {\textbf{All 452{,}410 rows and their checksum unchanged}};
-    \node[box=cServe, text width=4.6cm, anchor=west] at (8.4,0.0) {\textbf{Scan time} 10.98\,s $\to$ 0.48\,s\\(single run; cache effects possible)};
-  \end{tikzpicture}
-  \slidenote{Every micro-batch writes new files, and many small files slow reads.\\
-  The raw stream table was compacted with the stream stopped; a CronJob expires old snapshots.}
-\end{frame}
-
-\begin{frame}{Spark Beyond the Pipeline}
-  \centering
-  \begin{tikzpicture}
-    \node[box=cBatch, text width=5.9cm, minimum height=1.5cm] at (0,0)
-      {\textbf{MLlib: length of stay}\\linear regression $R^2 = 0.7425$\\baseline ``mean per encounter type'' 0.7424\\$\to$ learns the generator's rule, not clinical prediction};
-    \node[box=cBatch, text width=5.9cm, minimum height=1.5cm] at (6.5,0)
-      {\textbf{Bucketed join}\\16 buckets on encounter ID\\both shuffles removed, same 38{,}462 pairs\\no speedup at this size};
-    \node[box=cBatch, text width=5.9cm, minimum height=1.2cm] at (0,-1.75)
-      {\textbf{pandas UDAF}\\exact p90 length of stay, within 0.2\,\% of Spark's approximation};
-    \node[box=cBatch, text width=5.9cm, minimum height=1.2cm] at (6.5,-1.75)
-      {\textbf{Pivot and unpivot}\\department $\times$ hour; totals match the admissions read};
-  \end{tikzpicture}
-\end{frame}
-
 % ======================================================================
 \section{Conclusion}
 
-\begin{frame}{System Limitations}
-  \begin{itemize}
-    \item Trino, ClickHouse and the Iceberg catalog run as \textbf{single pods}
-    \item Complete pipeline measured up to \textbf{30{,}000 patients}; 4.7\,M covers Bronze only
-    \item Streaming tested up to \textbf{100 events/s}; one run per configuration
-    \item Exactly once shown for the \textbf{Bronze ledger}, not end to end
-    \item Executors scaled \textbf{manually}, not from Kafka lag
-    \item Batch and speed layers are \textbf{not reconciled}; ICU counts differ after transfers
-    \item MIMIC: 100 patients, dates shifted per patient; the feed is a replay
-  \end{itemize}
-\end{frame}
-
-\begin{frame}{Conclusion}
+\begin{frame}{Conclusion and Limitations}
   \centering
   \begin{tikzpicture}
     \node[box=cBatch, text width=3.9cm, minimum height=2.3cm] at (0,0)
@@ -619,8 +447,10 @@ key: MIMIC-P10023771
       {\textbf{Streaming path}\\[3pt]Kafka $\to$ Spark $\to$ ClickHouse\\p95 20\,s per batch\\no loss or duplicate in Bronze after a restart};
     \node[box=cServe, text width=3.9cm, minimum height=2.3cm] at (9.2,0)
       {\textbf{On Kubernetes}\\[3pt]4 VMs on GKE\\recovered from losing one VM under load in 302\,s};
-    \node[box, text width=12.6cm] at (4.6,-2.0)
-      {\textbf{Next}: Silver and Gold at millions of patients, replicated serving and catalog, scaling Spark from Kafka lag};
+    \node[box=cBad, text width=12.6cm] at (4.6,-2.15)
+      {\textbf{Limits}: Trino, ClickHouse and the catalog are single pods\\
+       full pipeline measured up to 30{,}000 patients \;$\cdot$\; stream tested up to 100 events/s\\
+       exactly once shown for Bronze only \;$\cdot$\; batch and stream are not reconciled};
   \end{tikzpicture}
 \end{frame}
 
@@ -639,19 +469,76 @@ key: MIMIC-P10023771
 \end{frame}
 
 \begin{frame}{Demo}
-  \begin{enumerate}
-    \item Kubernetes: pods spread over the nodes (\texttt{kubectl get pods -o wide})
-    \item Patient flow: admit, transfer to ICU, discharge; journey read back from Silver
-    \item Batch import: one batch into Bronze, Silver checks as SQL
-    \item Stored data: rows, files and size of each table
-    \item Live stream: start, watch the census, flush
-    \item SQL console (read only) on Trino and ClickHouse; Prometheus metrics; Grafana
-  \end{enumerate}
+  \begin{columns}[T]
+    \begin{column}{0.5\textwidth}
+      \includegraphics[width=\textwidth, trim=0 330 0 0, clip]{website-dashboard.png}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \small
+      \begin{enumerate}
+        \item Pods spread over the 4 nodes
+        \item Admit, transfer, discharge a patient
+        \item Import a batch; Silver checks in SQL
+        \item Live stream: watch the census
+        \item SQL console on Trino and ClickHouse; Grafana
+      \end{enumerate}
+    \end{column}
+  \end{columns}
 \end{frame}
 
 \hustthankyou
 
-% ======================================================================
+% ---------------------------------------------------------------- backup (Q&A only)
+
+\begin{frame}{Backup: Inside Spark}
+  \centering
+  \begin{tikzpicture}
+    \node[box=cBatch, text width=2.3cm, minimum height=3.1cm] (drv) at (0,0)
+      {\textbf{Driver}\\[3pt]reads the code\\builds a plan\\splits it into stages and tasks};
+    \foreach \i in {1,...,4} {
+      \node[chip=cBatch, minimum width=1.6cm, minimum height=0.5cm, font=\tiny] (a\i) at (3.6,1.6-\i*0.66) {task \i: read, filter};
+      \node[chip=cBatch, minimum width=1.6cm, minimum height=0.5cm, font=\tiny] (b\i) at (7.4,1.6-\i*0.66) {task \i: join, group};
+    }
+    \begin{scope}[on background layer]
+      \node[zone=cBatch, fit=(a1)(a4), label={[note]above:stage 1 (executors)}] {};
+      \node[zone=cBatch, fit=(b1)(b4), label={[note]above:stage 2 (executors)}] {};
+    \end{scope}
+    \foreach \i in {1,...,4} \foreach \j in {1,...,4} \draw[-{Stealth[length=3pt]}, draw=black!25] (a\i.east) -- (b\j.west);
+    \node[note] at (5.5,-1.75) {\textbf{shuffle}: rows with the same key\\move to the same executor};
+    \node[box, text width=2.4cm] (out) at (10.9,-0.05) {\textbf{Write}\\Parquet files to MinIO\\+ one Iceberg commit};
+    \draw[arr] (drv) -- (2.55,0);
+    \draw[arr] (8.35,-0.05) -- (out);
+    \node[box=cBatch, text width=12.6cm] at (5.4,-2.75)
+      {One task per data partition, run in parallel on executors. Joins, \texttt{groupBy} and deduplication need a shuffle.\\
+       On GKE the \textbf{Spark Operator} turns a SparkApplication YAML into a driver pod and executor pods.};
+  \end{tikzpicture}
+  \slidenote{Silver has the most joins and groupings, hence the most shuffles; it is also the longest phase.}
+\end{frame}
+
+\begin{frame}{Backup: Watermark and Deduplication}
+  \centering
+  \begin{tikzpicture}
+    \fill[cBad!12] (0,0.05) rectangle (6.2,1.6);
+    \fill[cServe!12] (6.2,0.05) rectangle (11.4,1.6);
+    \draw[arr] (0,0) -- (12.6,0);
+    \node[note, anchor=north east] at (12.6,-0.1) {event time};
+    \draw[cBad, very thick] (6.2,-0.2) -- (6.2,1.8) node[above, font=\scriptsize, text=cBad] {watermark};
+    \draw[cStream, very thick] (11.4,-0.2) -- (11.4,1.8) node[above, font=\scriptsize, text=cStream] {latest event time seen};
+    \draw[{Stealth}-{Stealth}, black!60] (6.2,-0.45) -- node[note, below] {10 minutes} (11.4,-0.45);
+    \foreach \x/\y in {7.0/0.5, 7.9/0.95, 8.6/0.4, 10.6/0.45, 11.0/0.95}
+      \fill[cServe!80!black] (\x,\y) circle (0.09);
+    \draw[cBad, thick] (9.45,0.3) -- (9.75,0.6) (9.45,0.6) -- (9.75,0.3);
+    \node[note] at (9.6,0.85) {repeated \texttt{event\_id}: dropped};
+    \foreach \x/\y in {2.5/0.8, 4.6/0.5}
+      \fill[cBad] (\x,\y) circle (0.09);
+    \node[note, text width=5.2cm] at (3.1,1.25) {\textbf{too late}: not counted in serving tables\\(still stored in Bronze; needs a replay)};
+    \node[note, text width=4.6cm] at (8.8,1.45) {\textbf{inside the watermark}: counted once};
+    \node[box=cStream, text width=12.8cm] at (6.3,-1.55)
+      {Windows use the time the event happened, not the time it arrived. Spark keeps the IDs seen within the\\
+       watermark to drop duplicates and forgets older state, so memory stays bounded.};
+  \end{tikzpicture}
+\end{frame}
+
 \begin{frame}{Backup: Bronze Tables}
   \scriptsize
   \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}Xl@{}}
