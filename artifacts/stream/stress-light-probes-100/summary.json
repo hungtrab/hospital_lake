@@ -1,0 +1,153 @@
+{
+  "status": "PASS",
+  "rate": 100.0,
+  "duration": 1800,
+  "restart_at": 900,
+  "restart_elapsed": 908.5571561730467,
+  "restarted": true,
+  "samples": 165,
+  "measured_batches": 160,
+  "failures": [],
+  "final_progress": {
+    "hospital_bronze": {
+      "id": "d22cc1c2-51e0-4791-a8c7-2111006bd5f6",
+      "runId": "4b96bd83-f937-4a64-8fa4-d68f4c9dc4b9",
+      "name": "hospital_bronze",
+      "timestamp": "2026-11-16T06:49:30.000Z",
+      "batchId": 474,
+      "numInputRows": 228,
+      "inputRowsPerSecond": 22.8,
+      "processedRowsPerSecond": 59.29778933680104,
+      "durationMs": {
+        "addBatch": 3794,
+        "commitOffsets": 19,
+        "getBatch": 0,
+        "latestOffset": 3,
+        "queryPlanning": 14,
+        "triggerExecution": 3845,
+        "walCommit": 15
+      },
+      "stateOperators": [],
+      "sources": [
+        {
+          "description": "KafkaV2[Subscribe[hospital.events]]",
+          "startOffset": {
+            "hospital.events": {
+              "2": 150799,
+              "1": 152137,
+              "0": 152817
+            }
+          },
+          "endOffset": {
+            "hospital.events": {
+              "2": 150825,
+              "1": 152158,
+              "0": 152846
+            }
+          },
+          "latestOffset": {
+            "hospital.events": {
+              "2": 150825,
+              "1": 152158,
+              "0": 152846
+            }
+          },
+          "numInputRows": 228,
+          "inputRowsPerSecond": 22.8,
+          "processedRowsPerSecond": 59.29778933680104,
+          "metrics": {
+            "avgOffsetsBehindLatest": "0.0",
+            "maxOffsetsBehindLatest": "0",
+            "minOffsetsBehindLatest": "0"
+          }
+        }
+      ],
+      "sink": {
+        "description": "ForeachBatchSink",
+        "numOutputRows": -1
+      }
+    },
+    "hospital_serving": {
+      "id": "fcab7cb1-1f70-453c-9f84-56b97a2536b6",
+      "runId": "67364d5e-09c0-4870-954f-540f3be640a2",
+      "name": "hospital_serving",
+      "timestamp": "2026-11-16T06:49:40.000Z",
+      "batchId": 488,
+      "numInputRows": 0,
+      "inputRowsPerSecond": 0.0,
+      "processedRowsPerSecond": 0.0,
+      "durationMs": {
+        "addBatch": 113,
+        "commitOffsets": 13,
+        "getBatch": 0,
+        "latestOffset": 3,
+        "queryPlanning": 12,
+        "triggerExecution": 164,
+        "walCommit": 19
+      },
+      "eventTime": {
+        "watermark": "2026-11-16T06:39:20.752Z"
+      },
+      "stateOperators": [
+        {
+          "operatorName": "dedupeWithinWatermark",
+          "numRowsTotal": 115595,
+          "numRowsUpdated": 0,
+          "allUpdatesTimeMs": 4,
+          "numRowsRemoved": 73,
+          "allRemovalsTimeMs": 23,
+          "commitTimeMs": 37,
+          "memoryUsedBytes": 29217992,
+          "numRowsDroppedByWatermark": 0,
+          "numShufflePartitions": 4,
+          "numStateStoreInstances": 4,
+          "customMetrics": {
+            "loadedMapCacheHitCount": 360,
+            "loadedMapCacheMissCount": 4,
+            "numDroppedDuplicateRows": 0,
+            "stateOnCurrentVersionSizeBytes": 23890920
+          }
+        }
+      ],
+      "sources": [
+        {
+          "description": "KafkaV2[Subscribe[hospital.events]]",
+          "startOffset": {
+            "hospital.events": {
+              "2": 150825,
+              "1": 152158,
+              "0": 152846
+            }
+          },
+          "endOffset": {
+            "hospital.events": {
+              "2": 150825,
+              "1": 152158,
+              "0": 152846
+            }
+          },
+          "latestOffset": {
+            "hospital.events": {
+              "2": 150825,
+              "1": 152158,
+              "0": 152846
+            }
+          },
+          "numInputRows": 0,
+          "inputRowsPerSecond": 0.0,
+          "processedRowsPerSecond": 0.0,
+          "metrics": {
+            "avgOffsetsBehindLatest": "0.0",
+            "maxOffsetsBehindLatest": "0",
+            "minOffsetsBehindLatest": "0"
+          }
+        }
+      ],
+      "sink": {
+        "description": "ForeachBatchSink",
+        "numOutputRows": -1
+      }
+    }
+  },
+  "elapsed_seconds": 1828.34
+}

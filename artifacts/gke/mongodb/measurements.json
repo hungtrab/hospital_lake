@@ -1,0 +1,14 @@
+{
+  "measured_at": "2026-12-07",
+  "cluster": "GKE, 4 x e2-standard-2, namespace hospital-lake",
+  "backfill_run_1": {"job": "mongo_backfill", "since": null, "input_rows": 53779, "documents_before": 635, "documents_after": 53955, "new_documents": 53320, "duration_seconds": 445.9, "executors": 2},
+  "backfill_run_2": {"job": "mongo_backfill", "since": null, "input_rows": 54171, "documents_before": 54171, "documents_after": 54535, "new_documents": 364, "duration_seconds": 415.8, "executors": 2,
+                     "note": "the live stream kept writing during the run; new_documents counts all inserts, not only the backfill"},
+  "consistency_check": {"cutoff_utc": "2026-12-07T01:46:51", "silver_realtime_events": 53927, "silver_distinct_event_id": 53927, "mongodb_documents": 53927},
+  "stream_files": {"bronze.stream_events_raw": {"data_files": 8808, "rows": 54114}, "silver.realtime_events": {"data_files": 1286, "rows": 53533}},
+  "journey_lookup_5_visits_quiet_cluster": {"same_rows": true, "events_per_visit": [2, 5, 3, 11, 6],
+      "mongodb": {"median_s": 0.0031, "max_s": 0.0052}, "trino": {"median_s": 4.7979, "max_s": 31.4441}},
+  "journey_lookup_5_visits_during_backfill_run_2": {"same_rows": true,
+      "mongodb": {"median_s": 0.0024, "max_s": 0.0047}, "trino": {"median_s": 30.0682, "max_s": 42.2743}},
+  "script": "artifacts/gke/mongodb/journey_timing.py, run inside the hospital-api pod"
+}

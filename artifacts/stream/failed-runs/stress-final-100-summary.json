@@ -1,0 +1,16 @@
+{
+  "status": "FAIL",
+  "rate": 100.0,
+  "duration": 1800,
+  "restart_at": 900,
+  "restarted": true,
+  "samples": 102,
+  "measured_batches": 97,
+  "failures": [
+    "Bronze gate exited 1; see gate.log",
+    "missing exact Bronze coverage report",
+    "sample missing Spark progress, serving rows or Docker resource measurements"
+  ],
+  "final_progress": null,
+  "elapsed_seconds": 1130.39
+}

@@ -1,0 +1,30 @@
+{
+  "status": "PASS",
+  "end_offsets": {
+    "0": 152846,
+    "1": 152158,
+    "2": 150825
+  },
+  "coverage": {
+    "0": [
+      152846,
+      152846,
+      0,
+      152845
+    ],
+    "1": [
+      152158,
+      152158,
+      0,
+      152157
+    ],
+    "2": [
+      150825,
+      150825,
+      0,
+      150824
+    ]
+  },
+  "issues": [],
+  "scope": "all offsets after compaction, before restarting stream"
+}

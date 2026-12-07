@@ -1,0 +1,55 @@
+WARNING: sun.reflect.Reflection.getCallerClass is not supported. This will impact performance.
+26/12/06 15:54:58 WARN NativeCodeLoader: Unable to load native-hadoop library for your platform... using builtin-java classes where applicable
+26/12/06 15:55:01 INFO SparkContext: Running Spark version 3.5.5
+26/12/06 15:55:01 INFO SparkContext: OS info Linux, 6.12.110+, amd64
+26/12/06 15:55:01 INFO SparkContext: Java version 11.0.26
+26/12/06 15:55:01 INFO ResourceUtils: ==============================================================
+26/12/06 15:55:01 INFO ResourceUtils: No custom resources configured for spark.driver.
+26/12/06 15:55:01 INFO ResourceUtils: ==============================================================
+26/12/06 15:55:01 INFO SparkContext: Submitted application: HospitalBatchPipeline
+26/12/06 15:55:01 INFO ResourceProfile: Default ResourceProfile created, executor resources: Map(memoryOverhead -> name: memoryOverhead, amount: 1024, script: , vendor: , cores -> name: cores, amount: 1, script: , vendor: , memory -> name: memory, amount: 2048, script: , vendor: , offHeap -> name: offHeap, amount: 0, script: , vendor: ), task resources: Map(cpus -> name: cpus, amount: 1.0)
+26/12/06 15:55:01 INFO ResourceProfile: Limiting resource is cpus at 1 tasks per executor
+26/12/06 15:55:01 INFO ResourceProfileManager: Added ResourceProfile id: 0
+26/12/06 15:55:01 INFO SecurityManager: Changing view acls to: spark
+26/12/06 15:55:01 INFO SecurityManager: Changing modify acls to: spark
+26/12/06 15:55:01 INFO SecurityManager: Changing view acls groups to: 
+26/12/06 15:55:01 INFO SecurityManager: Changing modify acls groups to: 
+26/12/06 15:55:01 INFO SecurityManager: SecurityManager: authentication disabled; ui acls disabled; users with view permissions: spark; groups with view permissions: EMPTY; users with modify permissions: spark; groups with modify permissions: EMPTY
+26/12/06 15:55:02 INFO Utils: Successfully started service 'sparkDriver' on port 7078.
+26/12/06 15:55:02 INFO SparkEnv: Registering MapOutputTracker
+26/12/06 15:55:03 INFO SparkEnv: Registering BlockManagerMaster
+26/12/06 15:55:03 INFO BlockManagerMasterEndpoint: Using org.apache.spark.storage.DefaultTopologyMapper for getting topology information
+26/12/06 15:55:03 INFO BlockManagerMasterEndpoint: BlockManagerMasterEndpoint up
+26/12/06 15:55:03 INFO SparkEnv: Registering BlockManagerMasterHeartbeat
+26/12/06 15:55:03 INFO DiskBlockManager: Created local directory at /var/data/spark-5a64ac44-77e9-43cc-bcb6-16e48665729e/blockmgr-8fe806e5-94a4-4db0-b998-6a2700911604
+26/12/06 15:55:03 INFO MemoryStore: MemoryStore started with capacity 413.9 MiB
+26/12/06 15:55:03 INFO SparkEnv: Registering OutputCommitCoordinator
+26/12/06 15:55:03 INFO SparkKubernetesClientFactory: Auto-configuring K8S client using current context from users K8S config file
+26/12/06 15:55:08 INFO ExecutorPodsAllocator: Going to request 2 executors from Kubernetes for ResourceProfile Id: 0, target: 4, known: 0, sharedSlotFromPendingPods: 2147483647.
+26/12/06 15:55:09 INFO ExecutorPodsAllocator: Found 0 reusable PVCs from 0 PVCs
+26/12/06 15:55:09 INFO Utils: Successfully started service 'org.apache.spark.network.netty.NettyBlockTransferService' on port 7079.
+26/12/06 15:55:09 INFO NettyBlockTransferService: Server created on hospital-batch-feb4f0a24c10918f-driver-svc.hospital-lake.svc 10.60.4.17:7079
+26/12/06 15:55:09 INFO BlockManager: Using org.apache.spark.storage.RandomBlockReplicationPolicy for block replication policy
+26/12/06 15:55:09 INFO BlockManagerMaster: Registering BlockManager BlockManagerId(driver, hospital-batch-feb4f0a24c10918f-driver-svc.hospital-lake.svc, 7079, None)
+26/12/06 15:55:09 INFO BlockManagerMasterEndpoint: Registering block manager hospital-batch-feb4f0a24c10918f-driver-svc.hospital-lake.svc:7079 with 413.9 MiB RAM, BlockManagerId(driver, hospital-batch-feb4f0a24c10918f-driver-svc.hospital-lake.svc, 7079, None)
+26/12/06 15:55:09 INFO BlockManagerMaster: Registered BlockManager BlockManagerId(driver, hospital-batch-feb4f0a24c10918f-driver-svc.hospital-lake.svc, 7079, None)
+26/12/06 15:55:09 INFO BlockManager: Initialized BlockManager: BlockManagerId(driver, hospital-batch-feb4f0a24c10918f-driver-svc.hospital-lake.svc, 7079, None)
+26/12/06 15:55:09 INFO BasicExecutorFeatureStep: Decommissioning not enabled, skipping shutdown script
+26/12/06 15:55:11 INFO BasicExecutorFeatureStep: Decommissioning not enabled, skipping shutdown script
+26/12/06 15:55:12 INFO ExecutorPodsAllocator: Going to request 2 executors from Kubernetes for ResourceProfile Id: 0, target: 4, known: 2, sharedSlotFromPendingPods: 2147483645.
+26/12/06 15:55:12 INFO ExecutorPodsAllocator: Found 0 reusable PVCs from 0 PVCs
+26/12/06 15:55:12 INFO BasicExecutorFeatureStep: Decommissioning not enabled, skipping shutdown script
+26/12/06 15:55:12 INFO BasicExecutorFeatureStep: Decommissioning not enabled, skipping shutdown script
+26/12/06 15:55:21 INFO KubernetesClusterSchedulerBackend$KubernetesDriverEndpoint: No executor found for 10.60.1.8:33466
+26/12/06 15:55:22 INFO KubernetesClusterSchedulerBackend$KubernetesDriverEndpoint: No executor found for 10.60.2.10:50786
+26/12/06 15:55:22 INFO KubernetesClusterSchedulerBackend$KubernetesDriverEndpoint: Registered executor NettyRpcEndpointRef(spark-client://Executor) (10.60.1.8:33470) with ID 1,  ResourceProfileId 0
+26/12/06 15:55:22 INFO BlockManagerMasterEndpoint: Registering block manager 10.60.1.8:44369 with 1007.8 MiB RAM, BlockManagerId(1, 10.60.1.8, 44369, None)
+26/12/06 15:55:23 INFO KubernetesClusterSchedulerBackend$KubernetesDriverEndpoint: Registered executor NettyRpcEndpointRef(spark-client://Executor) (10.60.2.10:50792) with ID 2,  ResourceProfileId 0
+26/12/06 15:55:23 INFO BlockManagerMasterEndpoint: Registering block manager 10.60.2.10:42023 with 1007.8 MiB RAM, BlockManagerId(2, 10.60.2.10, 42023, None)
+26/12/06 15:55:37 INFO KubernetesClusterSchedulerBackend: SchedulerBackend is ready for scheduling beginning after waiting maxRegisteredResourcesWaitingTime: 30000000000(ns)
+PASS: bronze.patients_raw schema/partition/metadata: s3://warehouse/bronze/patients_raw/metadata/00005-742e3550-c5b7-4ae8-ae5b-890f4e52fae4.metadata.json
+PASS: bronze.encounters_raw schema/partition/metadata: s3://warehouse/bronze/encounters_raw/metadata/00005-b675c922-9f00-4d47-9465-38e3de70ceca.metadata.json
+PASS: bronze.lab_results_raw schema/partition/metadata: s3://warehouse/bronze/lab_results_raw/metadata/00005-84f66edb-5f21-476d-8f68-7ca22378d4b0.metadata.json
+PASS: bronze.medications_raw schema/partition/metadata: s3://warehouse/bronze/medications_raw/metadata/00005-685ad2e9-d81d-421b-8eae-30d7d22fa5bf.metadata.json
+PASS: bronze.vitals_raw schema/partition/metadata: s3://warehouse/bronze/vitals_raw/metadata/00005-6dfefdb2-3cc8-464f-9ede-690ef3adc36b.metadata.json
+PASS: bronze.bed_events_raw schema/partition/metadata: s3://warehouse/bronze/bed_events_raw/metadata/00005-e0fbf95d-cf47-47ec-8467-03fa64189a79.metadata.json
