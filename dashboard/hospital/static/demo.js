@@ -1,4 +1,4 @@
-// Demo page: six sections backed by /api/demo/* and the existing manual/simulation APIs.
+// Demo page: four tabs backed by /api/demo/* and the existing manual/simulation APIs.
 const say = text => { const box = $('demo-message'); box.hidden = !text; box.textContent = text || ''; };
 const post = (path, body, timeout) => api(path, {method: 'POST', body: JSON.stringify(body), timeout});
 const bytes = n => n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : (n / 1e3).toFixed(0) + ' kB';
@@ -10,7 +10,7 @@ function show(tab) {
   for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
   for (const p of document.querySelectorAll('[data-panel]')) p.hidden = p.dataset.panel !== tab;
   say('');
-  if (!loaded[tab]) { loaded[tab] = true; ({storage: loadStorage, stream: loadStream, metrics: loadMetrics, sql: () => {}})[tab]?.(); }
+  if (!loaded[tab]) { loaded[tab] = true; ({data: [loadStorage], live: [loadStream, loadMetrics]})[tab]?.forEach(load => load()); }
 }
 for (const b of document.querySelectorAll('[data-tab]')) b.onclick = () => show(b.dataset.tab);
 
@@ -87,7 +87,7 @@ $('batch-run').onclick = async () => {
     const rows = el('ul'); for (const [k, v] of Object.entries(r.rows)) rows.append(el('li', `bronze.${k}_raw: ${count(v)}`));
     const checks = el('ul'); for (const q of r.quality) checks.append(el('li', `${q.rule}: ${count(q.rows)}`));
     box.append(el('h3', t('demo.batchRows')), rows, el('h3', t('demo.batchQuality')), checks, el('h3', t('demo.batchSample')), table(r.sample));
-    say(''); loaded.storage = false;
+    say(''); loaded.data = false;
   } catch (err) { say(err.message); }
   button.disabled = false;
 };
@@ -134,7 +134,7 @@ $('stream-flush').onclick = async () => {
   try { const r = await post('demo/flush', {}); say(t('demo.flushed', {n: r.discharged_manual_stays})); loadStream(); }
   catch (err) { say(err.message); }
 };
-setInterval(() => { if (!document.querySelector('[data-panel="stream"]').hidden) loadStream(); }, 10000);
+setInterval(() => { if (!document.querySelector('[data-panel="live"]').hidden) loadStream(); }, 10000);
 
 // --- 5. SQL ---------------------------------------------------------------------------------
 const EXAMPLES = {
@@ -189,7 +189,7 @@ async function loadMetrics() {
       const last = points && points.length ? points.at(-1)[1] : null;
       card.append(el('h3', t(METRIC_LABELS[key])), el('strong', last === null ? t('demo.noData') : Number(last.toFixed(2)).toLocaleString(NUMBER_LOCALE)));
       if (points && points.length) card.append(sparkline(points));
-      card.append(el('code', m.queries[key], 'small'));
+      card.title = m.queries[key];  // PromQL on hover
       return card;
     }));
     say(m.prometheus ? '' : t('demo.noPrometheus'));
