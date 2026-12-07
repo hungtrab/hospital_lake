@@ -233,6 +233,7 @@ is ignored under `results/data-quality/_manager`. Tests:
 | `k8s/kafka/` | Strimzi `Kafka` + `KafkaTopic` resources, producer Deployment | TV2 | 6 |
 | `k8s/spark/` | Spark Operator + `SparkApplication` (batch & streaming) | TV3 | 6 |
 | `k8s/clickhouse/`, `k8s/grafana/`, `k8s/prometheus/` | Serving + observability manifests (= "observability" in `works.md`) | TV4 | 6–7 |
+| `k8s/mongodb/`, `docker/mongodb/` | MongoDB event store: one document per accepted stream event, written by the stream (`spark/common/mongo.py`) and rebuilt from Iceberg by `spark/batch/mongo_backfill.py` | TV3/TV4 | 9 |
 | `helm/` | Helm values for operators/charts (Strimzi, Spark Operator, Prometheus, …) | TV2/TV3/TV4 | 6 |
 
 ### 3.8 `tests/` — Shared

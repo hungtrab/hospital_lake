@@ -1,0 +1,88 @@
+# MongoDB event store: one document per accepted stream event (spark/common/mongo.py).
+# Iceberg stays the source of truth; spark/batch/mongo_backfill.py can rebuild this store.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mongodb-data
+  namespace: hospital-lake
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongodb
+  namespace: hospital-lake
+spec:
+  selector:
+    app: mongodb
+  ports:
+  - name: mongodb
+    port: 27017
+    targetPort: 27017
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mongodb
+  namespace: hospital-lake
+spec:
+  replicas: 1
+  serviceName: mongodb
+  selector:
+    matchLabels:
+      app: mongodb
+  template:
+    metadata:
+      labels:
+        app: mongodb
+    spec:
+      containers:
+      - name: mongodb
+        image: mongo:8.0
+        imagePullPolicy: IfNotPresent
+        args: ['--wiredTigerCacheSizeGB', '0.25']
+        ports:
+        - containerPort: 27017
+        resources:
+          requests:
+            cpu: 100m
+            memory: 384Mi
+          limits:
+            memory: 1Gi
+        env:
+        - name: MONGO_INITDB_ROOT_USERNAME
+          value: hospital_admin
+        - name: MONGO_INITDB_ROOT_PASSWORD
+          valueFrom: {secretKeyRef: {name: hospital-secrets, key: MONGO_ADMIN_PASSWORD}}
+        - name: MONGO_WRITER_PASSWORD
+          valueFrom: {secretKeyRef: {name: hospital-secrets, key: MONGO_WRITER_PASSWORD}}
+        - name: MONGO_READER_PASSWORD
+          valueFrom: {secretKeyRef: {name: hospital-secrets, key: MONGO_READER_PASSWORD}}
+        - name: MONGO_DATABASE
+          value: hospital
+        readinessProbe:
+          tcpSocket: {port: 27017}
+          initialDelaySeconds: 10
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket: {port: 27017}
+          initialDelaySeconds: 30
+          periodSeconds: 20
+        volumeMounts:
+        - name: mongodb-data
+          mountPath: /data/db
+        - name: mongodb-init
+          mountPath: /docker-entrypoint-initdb.d/create-users.js
+          subPath: create-users.js
+      volumes:
+      - name: mongodb-data
+        persistentVolumeClaim:
+          claimName: mongodb-data
+      - name: mongodb-init
+        configMap:
+          name: mongodb-init

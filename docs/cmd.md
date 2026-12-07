@@ -36,6 +36,7 @@ removes idle ones down to 4, so a manual resize to 5 may not stay.
 | Batch: generate → Bronze → Silver → Gold | `make gke-batch K8S_PATIENTS=10000` |
 | Batch with more Spark executors | `make gke-batch K8S_PATIENTS=10000 K8S_EXECUTORS=4` |
 | Stream with more executors | `make gke-stream K8S_EXECUTORS=4` |
+| Copy past stream events to MongoDB (safe to rerun) | `make gke-mongo-backfill` |
 | Send load to Kafka (events/s) | `make gke-produce K8S_RATE=200` |
 | Stop the load | `make gke-stop-producer` |
 | SQL on the lakehouse (Trino) | `make gke-trino` |

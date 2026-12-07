@@ -2,7 +2,7 @@ FROM apache/spark:3.5.5-python3
 USER root
 # numpy is pinned explicitly because pyspark.ml (spark/ml/) imports it; pandas
 # backs the pandas UDAF in spark/analytics/ (1.5.3 pairs with numpy 1.24 on Python 3.8).
-RUN pip3 install --no-cache-dir numpy==1.24.4 pandas==1.5.3 pyarrow==15.0.2 PyYAML==6.0.2 kafka-python==2.2.15
+RUN pip3 install --no-cache-dir numpy==1.24.4 pandas==1.5.3 pyarrow==15.0.2 PyYAML==6.0.2 kafka-python==2.2.15 pymongo==4.10.1
 # Resolve once when building; runtime driver/executors use the same pinned jars.
 # hadoop-aws (S3A) matches the Hadoop 3.3.4 client in Spark 3.5.5; it serves
 # streaming checkpoints and the batch landing zone on object storage (GKE).

@@ -4,7 +4,8 @@ Everything here goes through the real platform:
 - batch example: generated rows are INSERTed into the Bronze Iceberg tables through
   Trino under a fresh batch ID, then checked with the Silver quality rules in SQL;
 - storage: file counts and bytes of every Iceberg table (MinIO) and ClickHouse table;
-- SQL console: read-only queries against Trino or ClickHouse;
+- SQL console: read-only queries against Trino or ClickHouse, and read-only aggregation
+  pipelines against the MongoDB event store;
 - metrics: fixed Prometheus queries used by the Grafana monitoring dashboard;
 - flush: pauses the event generator and discharges every open manual stay, so the
   live census drains through Kafka -> Spark -> ClickHouse like any other event.
@@ -138,11 +139,80 @@ def clickhouse_table(clickhouse, sql: str) -> dict:
     return dict(columns=lines[0], rows=rows[:MAX_ROWS], truncated=len(rows) > MAX_ROWS)
 
 
+MONGO_STAGES = {"$match", "$project", "$group", "$sort", "$limit", "$skip", "$count", "$unwind",
+                "$addFields", "$set", "$unset", "$sortByCount", "$bucket", "$facet"}
+MONGO_FORBIDDEN = {"$where", "$function", "$accumulator", "$out", "$merge", "$lookup", "$graphLookup", "$unionWith"}
+
+
+def check_mongo_pipeline(text: str) -> list:
+    """Shape check for the MongoDB console: a JSON pipeline (list of stages) or a filter
+    (object, run as $match). The guarantee is the engine's: the API connects as
+    hospital_reader, which has only the read role."""
+    if not isinstance(text, str) or not text.strip() or len(text) > 4000:
+        raise ValueError("The MongoDB query must be 1-4000 characters of JSON.")
+    try:
+        value = json.loads(text)
+    except ValueError as exc:
+        raise ValueError(f"MongoDB queries are JSON: {exc}") from None
+    pipeline = [{"$match": value}] if isinstance(value, dict) else value
+    if not isinstance(pipeline, list) or not pipeline or not all(isinstance(st, dict) and len(st) == 1 for st in pipeline):
+        raise ValueError("Send a JSON list of stages, e.g. [{\"$match\": {...}}, {\"$group\": {...}}].")
+    for stage in pipeline:
+        name = next(iter(stage))
+        if name not in MONGO_STAGES:
+            raise ValueError(f"Stage {name} is not allowed; use " + ", ".join(sorted(MONGO_STAGES)) + ".")
+
+    def visit(node):
+        if isinstance(node, dict):
+            for key, child in node.items():
+                if key in MONGO_FORBIDDEN:
+                    raise ValueError(f"{key} is not allowed.")
+                visit(child)
+        elif isinstance(node, list):
+            for child in node:
+                visit(child)
+    visit(pipeline)
+    return pipeline
+
+
+def _plain(value):
+    if isinstance(value, datetime):
+        return value.isoformat().replace("+00:00", "Z")
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    if isinstance(value, (list, dict)):
+        return json.loads(json.dumps(value, default=str))
+    return str(value)
+
+
+def mongo_table(collection, pipeline: list) -> dict:
+    """Run a read-only pipeline on the events collection; at most MAX_ROWS rows, 20 s."""
+    columns, rows = [], []
+    for document in collection.aggregate(pipeline + [{"$limit": MAX_ROWS + 1}], maxTimeMS=20000):
+        for key in document:
+            if key not in columns:
+                columns.append(key)
+        rows.append(document)
+    table = [[_plain(document.get(c)) for c in columns] for document in rows[:MAX_ROWS]]
+    return dict(columns=columns, rows=table, truncated=len(rows) > MAX_ROWS)
+
+
 def run_sql(app, body: dict) -> dict:
     if not isinstance(body, dict) or set(body) != {"engine", "sql"}:
         raise ValueError("Send engine and sql.")
-    sql = check_read_only(body["sql"])
     started = time.monotonic()
+    if body["engine"] == "mongodb":
+        events = app.mongo_events()
+        if events is None:
+            raise ValueError("MongoDB is not configured.")
+        try:
+            result = mongo_table(events, check_mongo_pipeline(body["sql"]))
+        except ValueError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - report engine errors (bad operator, timeout) to the user
+            raise ValueError("MongoDB: " + str(exc)[:400]) from None
+        return dict(result, engine="mongodb", seconds=round(time.monotonic() - started, 2))
+    sql = check_read_only(body["sql"])
     if body["engine"] == "trino":
         result = trino_table(app.trino, sql)
     elif body["engine"] == "clickhouse":
@@ -151,7 +221,7 @@ def run_sql(app, body: dict) -> dict:
         except RuntimeError as exc:
             raise ValueError(str(exc)[:400]) from None
     else:
-        raise ValueError("engine must be trino or clickhouse.")
+        raise ValueError("engine must be trino, clickhouse or mongodb.")
     return dict(result, engine=body["engine"], seconds=round(time.monotonic() - started, 2))
 
 
@@ -180,7 +250,18 @@ def storage(app) -> dict:
                                                 "WHERE database='hospital' AND engine NOT LIKE '%View%' ORDER BY name")]
     except Exception:  # noqa: BLE001 - serving is optional on this page; Iceberg is the source of truth
         serving = None
-    return dict(iceberg=iceberg, clickhouse=serving, total_bytes=sum(t["bytes"] for t in iceberg),
+    try:
+        events = app.mongo_events()
+        if events is None:
+            documents = None
+        else:
+            stats = events.database.command("collStats", events.name)
+            documents = [dict(collection=events.name, documents=int(stats.get("count", 0)),
+                              bytes=int(stats.get("storageSize", 0)), indexes=int(stats.get("nindexes", 0)),
+                              index_bytes=int(stats.get("totalIndexSize", 0)))]
+    except Exception:  # noqa: BLE001 - the event store is optional on this page, like ClickHouse
+        documents = None
+    return dict(iceberg=iceberg, clickhouse=serving, mongodb=documents, total_bytes=sum(t["bytes"] for t in iceberg),
                 measured_at=datetime.now(timezone.utc).isoformat())
 
 
