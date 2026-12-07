@@ -1,0 +1,32 @@
+% Component interaction for one admission event: who calls whom, in order.
+\documentclass[tikz,border=4pt]{standalone}
+\input{preamble.tex}
+\begin{document}
+\begin{tikzpicture}[font=\small, >=Stealth,
+  head/.style={draw=black!60, rounded corners=2pt, fill=#1, align=center, minimum width=19mm, minimum height=8mm, inner sep=2pt},
+  life/.style={black!35, dashed},
+  msg/.style={->, thick, black!75},
+  ret/.style={->, black!55, dashed},
+  lbl/.style={font=\scriptsize, fill=white, inner sep=1pt}]
+% lifelines
+\foreach \x/\n/\t/\c in {0/web/{Website\\API}/black!5, 2.4/kafka/Kafka/cbBlue!12, 4.8/spark/{Spark\\stream}/cbBlue!12,
+                         7.2/ice/{Iceberg\\on MinIO}/cbSky!20, 9.6/ch/ClickHouse/cbSky!20, 12.0/mongo/MongoDB/cbSky!20,
+                         14.4/trino/{Trino}/cbGreen!15} {
+  \node[head=\c] (\n) at (\x,0) {\t};
+  \draw[life] (\n.south) -- (\x,-9.3);
+}
+\def\y{-1.2}
+\draw[msg] (0,-1.2) -- node[lbl, above] {1. send event} (2.4,-1.2);
+\draw[ret] (2.4,-1.7) -- node[lbl, below] {ack} (0,-1.7);
+\draw[msg] (2.4,-2.4) -- node[lbl, above] {2. micro-batch of offsets} (4.8,-2.4);
+\draw[msg] (4.8,-3.1) -- node[lbl, above] {3. Bronze MERGE} (7.2,-3.1);
+\draw[msg] (4.8,-3.8) -- node[lbl, above] {4. Silver MERGE} (7.2,-3.8);
+\draw[msg] (4.8,-4.5) -- node[lbl, above, pos=0.62] {5. versioned snapshot} (9.6,-4.5);
+\draw[msg] (4.8,-5.2) -- node[lbl, above, pos=0.75] {6. insert event documents} (12.0,-5.2);
+\draw[msg] (4.8,-5.9) -- node[lbl, above] {7. commit batch} (7.2,-5.9);
+\draw[msg] (0,-6.7) -- node[lbl, above, pos=0.2] {8. census} (9.6,-6.7);
+\draw[msg] (0,-7.4) -- node[lbl, above, pos=0.15] {9. journey of the visit} (12.0,-7.4);
+\draw[msg] (0,-8.1) -- node[lbl, above, pos=0.1] {10. history (SQL)} (14.4,-8.1);
+\draw[msg] (14.4,-8.8) -- node[lbl, above] {11. read Gold tables} (7.2,-8.8);
+\end{tikzpicture}
+\end{document}

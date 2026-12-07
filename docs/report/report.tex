@@ -36,8 +36,11 @@ implementation, the measurements and the lessons learned, and states which
 properties were tested and which were not.
 \end{abstract}
 
-\section{Introduction}
-A hospital uses its data in two ways. Historical analysis (admissions per
+\section{Problem Definition}\label{sec:problem}
+\subsection{Selected problem}
+The selected problem is to keep the records of a hospital for historical
+analysis and, at the same time, to show the current state of the hospital from
+a stream of events. A hospital uses its data in two ways. Historical analysis (admissions per
 department, length of stay, laboratory trends) needs complete and correct data
 and must be recomputed when rules change, but it can tolerate a delay of
 minutes or hours. Operational monitoring (patients currently in the hospital,
@@ -108,7 +111,7 @@ information system, clinical decisions, data of identifiable patients and high
 availability of the serving services. Section~\ref{sec:limits} lists the
 measured limits.
 
-\section{Dataset: MIMIC-IV Clinical Database Demo}\label{sec:data}
+\subsection{Data source: MIMIC-IV Clinical Database Demo}\label{sec:data}
 MIMIC-IV is a database of real patients of a teaching hospital in the United
 States, deidentified and published on PhysioNet~\cite{johnson2023mimiciv,goldberger2000physionet}.
 Its demo version~\cite{mimicdemo} is open to anyone under the Open Database
@@ -143,7 +146,8 @@ taken outside an admission, 1{,}010 prescriptions with a dose range such as
 ``1-10'' or no route, 18{,}398 vital timestamps where one of the five measures
 was missing, and 27 bed movements without a unit.
 
-\section{System Architecture}\label{sec:architecture}
+\section{Architecture and Design}\label{sec:architecture}
+\subsection{Overall architecture}
 \begin{figure}[t]
   \centering\includegraphics[width=\linewidth]{fig-architecture.pdf}
   \caption{Record paths. Imported files go through the batch layer. Events go
@@ -184,6 +188,10 @@ Grafana read historical figures from Gold through Trino and the current state
 from ClickHouse, and no automatic reconciliation between the two layers is
 implemented.
 
+\subsection{Components and their roles}
+Table~\ref{tab:tech} lists every component, the role it plays and why it was
+chosen.
+
 \begin{table}[h]
 \centering\small
 \begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}X@{}}
@@ -200,7 +208,7 @@ Visualisation & Grafana dashboards generated from code; a website with an API & 
 Platform & Docker Compose, kind, GKE with Strimzi and the Spark Operator; Prometheus & Compose for development; Kubernetes schedules services across nodes, restarts failed pods and keeps state on volumes \\
 \bottomrule
 \end{tabularx}
-\caption{Technology choices and the reason for each.}
+\caption{Components, technology choices and the reason for each.}\label{tab:tech}
 \end{table}
 
 \paragraph{Mapping to the course requirements.} The project follows the Lambda
@@ -215,7 +223,7 @@ aggregates over time windows, for example admissions per department in the last
 five minutes. Iceberg stays the source of truth for both. Everything runs on
 Kubernetes (GKE).
 
-\section{Batch Layer}
+\subsection{Data flow in the batch layer}\label{sec:batch}
 \paragraph{Import and Bronze.} Imported files are read as they are and stored
 with ingestion metadata (source, ingestion time, batch identifier). Ingestion is
 idempotent per batch identifier. If a batch identifier is already committed and
@@ -290,7 +298,7 @@ Emergency & 23 & 0.8 \\
 \end{table}
 
 
-\section{Speed Layer}
+\subsection{Data flow in the speed layer}\label{sec:speed}
 In a hospital, the information system sends an event whenever something
 happens: a patient is admitted or moved, a lab result is ready, a drug is
 ordered. No live hospital feed is available to us, so historical records are
@@ -350,33 +358,38 @@ valid dose. A medication order event carries no end time, so the stream cannot
 apply that rule. Silver held all 275 encounters, and once the last patient was
 discharged the census in ClickHouse returned to zero.
 
-\section{Tracing One Admission}\label{sec:trace}
-Table~\ref{tab:trace} follows a single admission event through the system.
+\subsection{Component interaction: one admission}\label{sec:trace}
+Figure~\ref{fig:sequence} follows a single admission event through the
+components. The website API sends the event to Kafka with the patient
+identifier as key, and Kafka acknowledges it once all replicas in sync have
+stored it (1). The stream reads a micro-batch of offsets (2), stores the raw
+message in Bronze keyed by its Kafka coordinates (3), removes duplicates,
+checks the event against the visit and merges it into Silver (4), publishes a
+new versioned snapshot of the census to ClickHouse (5) and inserts the event
+document into MongoDB (6). Step 3 belongs to the Bronze query, which commits
+its own checkpoint. Steps 4 to 6 belong to the second query, whose batch is
+committed only after them (7); a crash before (7) repeats steps 4 to 6, and
+each of them is safe to repeat. The
+website reads the census from ClickHouse (8), the journey of the visit from
+MongoDB (9) and the history through Trino (10), which reads the Gold tables
+that the hourly batch job recomputes (11).
+
 On the shared university server the event appears on the website after about one
 to two minutes, because the stream commits once a minute and the website
 refreshes every 20 seconds. This delay includes the commit interval and the page
 refresh. It is longer than the processing latency in the stress test
 (Section~\ref{sec:stress}), which ends when ClickHouse publishes the snapshot.
 
-\begin{table}[h]
-\centering\small
-\begin{tabularx}{\linewidth}{@{}clX@{}}
-\toprule
-& Component & What happens \\ \midrule
-1 & Event source & Sends the admission with its identifier, event time and schema version \\
-2 & Kafka & Writes it to the hospital events topic; acknowledged after all replicas in sync have stored it \\
-3 & Bronze & Stores it as received, keyed by Kafka partition and offset \\
-4 & Silver & Removes duplicates by identifier, checks it against the visit, updates the encounter \\
-5 & ClickHouse & Publishes a new snapshot of the current state (census, ICU, departments) \\
-6 & Website & Shows the census from ClickHouse and the journey from Trino over Silver \\
-7 & Gold & The hourly batch job recomputes the daily department metrics \\
-\bottomrule
-\end{tabularx}
-\caption{One admission through the system.}\label{tab:trace}
-\end{table}
+\begin{figure}[h]
+  \centering\includegraphics[width=\linewidth]{fig-sequence.pdf}
+  \caption{Interaction of the components for one admission event. Solid arrows
+  are calls in time order; the dashed arrow is the Kafka acknowledgement.}
+  \label{fig:sequence}
+\end{figure}
 
-\section{Implementation}\label{sec:impl}
-\paragraph{Source code.} The repository is organised by layer:
+\section{Implementation Details}\label{sec:impl}
+\subsection{Source code and documentation}
+The repository is organised by layer:
 \code{spark/batch} (Bronze, Silver and Gold jobs), \code{spark/streaming} (Kafka
 reader, Bronze ledger, realtime state, ClickHouse and MongoDB sinks), \code{spark/analytics}
 and \code{spark/ml} (the features of Section~\ref{sec:spark}), \code{generators}
@@ -388,7 +401,8 @@ README at the root explains how to run each part, \code{sitemap.md} gives the
 purpose of every directory, and \code{docs} describes the data model, the data
 cleaning rules, the benchmarks and the operation of the GKE cluster.
 
-\paragraph{Configuration.} Every address, credential and size is an environment
+\subsection{Environment specific configuration}
+Every address, credential and size is an environment
 variable. \code{.env.example} lists the local defaults and contains no real
 credentials. On Kubernetes the same variables come from a ConfigMap
 (\code{hospital-config}) and a Secret (\code{hospital-secrets}) that the deploy
@@ -396,6 +410,7 @@ script creates. The passwords of a GKE deployment are generated into a file that
 is not committed. The data size is a parameter of the generator, so the same
 jobs run on a laptop with thousands of patients and on GKE with millions.
 
+\subsection{Deployment strategy and monitoring}
 \paragraph{Deployment strategy.} Development follows the order local logic,
 Docker Compose, kind, GKE, so that application errors are found before
 Kubernetes errors. Manifests are kept in \code{infra/k8s} and applied by two
@@ -412,7 +427,8 @@ Advanced Analytics and Pipeline Monitoring. The Streaming page of the website
 shows the same Prometheus series. No alert rules are configured, and logs are
 read per pod with \code{kubectl}, not aggregated.
 
-\paragraph{Testing.} 392 unit tests (pytest, with a local Spark session for
+\subsection{Testing}
+392 unit tests (pytest, with a local Spark session for
 transformations) cover normalisation, validation, aggregation, the event
 contract and the website API. Integration tests run against the services: Spark
 to Iceberg, Trino over Iceberg, Kafka to Spark, ClickHouse serving and the web
@@ -455,7 +471,7 @@ depends mainly on the encounter type, so the model learns the rule of the
 generator: it demonstrates Spark MLlib on the lakehouse, not clinical
 prediction.
 
-\section{Deployment Environment}
+\subsection{Deployment environment}\label{sec:env}
 \begin{table}[h]
 \centering\small
 \begin{tabularx}{\linewidth}{@{}lXX@{}}
