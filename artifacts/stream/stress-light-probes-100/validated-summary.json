@@ -1,0 +1,22 @@
+{
+  "status": "PASS",
+  "problems": [],
+  "duration_seconds": 1800.0,
+  "produced_records": 180000,
+  "bronze_rows": 180000,
+  "sampled_nonempty_serving_batches": 160,
+  "max_batch_p95_latency_seconds": 19.988362073898315,
+  "max_sampled_memory_bytes": 2957084983.296,
+  "max_sampled_cpu_percent": 1141.12,
+  "max_sampled_kafka_records_per_second": {
+    "hospital_bronze": 688.02,
+    "hospital_serving": 305.41
+  },
+  "planned_restart": 908.5571561730467,
+  "runner_status": "PASS",
+  "evidence_sha256": {
+    "summary.json": "f96af694de74adb98b31d24c5770025287959092f4641ceab4c28f2461ac29a9",
+    "bronze-gate.json": "d6b9d1f8cc620887e2b80f6c1faba51a99d7c0f4e66721f16de2837b1ad57557",
+    "samples.jsonl": "5328c96f75ace0c66e4668b4a7b5e291d78adcadeee4635eed4777b11ba1fa67"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "status": "FAIL",
+  "rate": 100.0,
+  "duration": 1800,
+  "restart_at": 900,
+  "restart_elapsed": null,
+  "restarted": false,
+  "samples": 23,
+  "measured_batches": 11,
+  "failures": [
+    "benchmark interrupted before completion",
+    "sample missing Spark progress, serving rows or Docker resource measurements",
+    "sampling failed outside planned restart window: [Errno 104] Connection reset by peer",
+    "unexpected stream restart/OOM"
+  ],
+  "final_progress": null,
+  "elapsed_seconds": 242.71
+}

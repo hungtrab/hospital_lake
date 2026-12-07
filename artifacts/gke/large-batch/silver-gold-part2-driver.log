@@ -1,0 +1,126 @@
+WARNING: sun.reflect.Reflection.getCallerClass is not supported. This will impact performance.
+26/12/06 21:01:09 WARN NativeCodeLoader: Unable to load native-hadoop library for your platform... using builtin-java classes where applicable
+26/12/06 21:01:16 INFO SparkContext: Running Spark version 3.5.5
+26/12/06 21:01:16 INFO SparkContext: OS info Linux, 6.12.110+, amd64
+26/12/06 21:01:16 INFO SparkContext: Java version 11.0.26
+26/12/06 21:01:16 INFO ResourceUtils: ==============================================================
+26/12/06 21:01:16 INFO ResourceUtils: No custom resources configured for spark.driver.
+26/12/06 21:01:16 INFO ResourceUtils: ==============================================================
+26/12/06 21:01:16 INFO SparkContext: Submitted application: HospitalBatchPipeline
+26/12/06 21:01:16 INFO ResourceProfile: Default ResourceProfile created, executor resources: Map(memoryOverhead -> name: memoryOverhead, amount: 1024, script: , vendor: , cores -> name: cores, amount: 1, script: , vendor: , memory -> name: memory, amount: 2048, script: , vendor: , offHeap -> name: offHeap, amount: 0, script: , vendor: ), task resources: Map(cpus -> name: cpus, amount: 1.0)
+26/12/06 21:01:17 INFO ResourceProfile: Limiting resource is cpus at 1 tasks per executor
+26/12/06 21:01:17 INFO ResourceProfileManager: Added ResourceProfile id: 0
+26/12/06 21:01:17 INFO SecurityManager: Changing view acls to: spark
+26/12/06 21:01:17 INFO SecurityManager: Changing modify acls to: spark
+26/12/06 21:01:17 INFO SecurityManager: Changing view acls groups to: 
+26/12/06 21:01:17 INFO SecurityManager: Changing modify acls groups to: 
+26/12/06 21:01:17 INFO SecurityManager: SecurityManager: authentication disabled; ui acls disabled; users with view permissions: spark; groups with view permissions: EMPTY; users with modify permissions: spark; groups with modify permissions: EMPTY
+26/12/06 21:01:18 INFO Utils: Successfully started service 'sparkDriver' on port 7078.
+26/12/06 21:01:19 INFO SparkEnv: Registering MapOutputTracker
+26/12/06 21:01:19 INFO SparkEnv: Registering BlockManagerMaster
+26/12/06 21:01:19 INFO BlockManagerMasterEndpoint: Using org.apache.spark.storage.DefaultTopologyMapper for getting topology information
+26/12/06 21:01:19 INFO BlockManagerMasterEndpoint: BlockManagerMasterEndpoint up
+26/12/06 21:01:19 INFO SparkEnv: Registering BlockManagerMasterHeartbeat
+26/12/06 21:01:19 INFO DiskBlockManager: Created local directory at /var/data/spark-d8b0684a-deb9-466c-bb1e-fe6ea3ade414/blockmgr-323eba0e-f9e6-489f-963e-575f4ce9a371
+26/12/06 21:01:19 INFO MemoryStore: MemoryStore started with capacity 413.9 MiB
+26/12/06 21:01:19 INFO SparkEnv: Registering OutputCommitCoordinator
+26/12/06 21:01:20 INFO SparkKubernetesClientFactory: Auto-configuring K8S client using current context from users K8S config file
+26/12/06 21:01:26 INFO ExecutorPodsAllocator: Going to request 2 executors from Kubernetes for ResourceProfile Id: 0, target: 4, known: 0, sharedSlotFromPendingPods: 2147483647.
+26/12/06 21:01:27 INFO ExecutorPodsAllocator: Found 0 reusable PVCs from 0 PVCs
+26/12/06 21:01:27 INFO Utils: Successfully started service 'org.apache.spark.network.netty.NettyBlockTransferService' on port 7079.
+26/12/06 21:01:27 INFO NettyBlockTransferService: Server created on hospital-batch-8c3fa1a24d28b7e3-driver-svc.hospital-lake.svc 10.60.4.24:7079
+26/12/06 21:01:27 INFO BlockManager: Using org.apache.spark.storage.RandomBlockReplicationPolicy for block replication policy
+26/12/06 21:01:27 INFO BlockManagerMaster: Registering BlockManager BlockManagerId(driver, hospital-batch-8c3fa1a24d28b7e3-driver-svc.hospital-lake.svc, 7079, None)
+26/12/06 21:01:27 INFO BlockManagerMasterEndpoint: Registering block manager hospital-batch-8c3fa1a24d28b7e3-driver-svc.hospital-lake.svc:7079 with 413.9 MiB RAM, BlockManagerId(driver, hospital-batch-8c3fa1a24d28b7e3-driver-svc.hospital-lake.svc, 7079, None)
+26/12/06 21:01:27 INFO BlockManagerMaster: Registered BlockManager BlockManagerId(driver, hospital-batch-8c3fa1a24d28b7e3-driver-svc.hospital-lake.svc, 7079, None)
+26/12/06 21:01:27 INFO BlockManager: Initialized BlockManager: BlockManagerId(driver, hospital-batch-8c3fa1a24d28b7e3-driver-svc.hospital-lake.svc, 7079, None)
+26/12/06 21:01:28 INFO BasicExecutorFeatureStep: Decommissioning not enabled, skipping shutdown script
+26/12/06 21:01:28 INFO BasicExecutorFeatureStep: Decommissioning not enabled, skipping shutdown script
+26/12/06 21:01:30 INFO ExecutorPodsAllocator: Going to request 2 executors from Kubernetes for ResourceProfile Id: 0, target: 4, known: 2, sharedSlotFromPendingPods: 2147483645.
+26/12/06 21:01:30 INFO ExecutorPodsAllocator: Found 0 reusable PVCs from 0 PVCs
+26/12/06 21:01:30 INFO BasicExecutorFeatureStep: Decommissioning not enabled, skipping shutdown script
+26/12/06 21:01:30 INFO BasicExecutorFeatureStep: Decommissioning not enabled, skipping shutdown script
+26/12/06 21:01:37 INFO KubernetesClusterSchedulerBackend$KubernetesDriverEndpoint: No executor found for 10.60.0.24:47742
+26/12/06 21:01:38 INFO KubernetesClusterSchedulerBackend$KubernetesDriverEndpoint: Registered executor NettyRpcEndpointRef(spark-client://Executor) (10.60.0.24:47744) with ID 1,  ResourceProfileId 0
+26/12/06 21:01:38 INFO KubernetesClusterSchedulerBackend$KubernetesDriverEndpoint: No executor found for 10.60.5.28:45172
+26/12/06 21:01:39 INFO BlockManagerMasterEndpoint: Registering block manager 10.60.0.24:41889 with 1007.8 MiB RAM, BlockManagerId(1, 10.60.0.24, 41889, None)
+26/12/06 21:01:40 INFO KubernetesClusterSchedulerBackend$KubernetesDriverEndpoint: Registered executor NettyRpcEndpointRef(spark-client://Executor) (10.60.5.28:45180) with ID 2,  ResourceProfileId 0
+26/12/06 21:01:40 INFO BlockManagerMasterEndpoint: Registering block manager 10.60.5.28:42851 with 1007.8 MiB RAM, BlockManagerId(2, 10.60.5.28, 42851, None)
+26/12/06 21:01:55 INFO KubernetesClusterSchedulerBackend: SchedulerBackend is ready for scheduling beginning after waiting maxRegisteredResourcesWaitingTime: 30000000000(ns)
+PASS: bronze.patients_raw schema/partition/metadata: s3://warehouse/bronze/patients_raw/metadata/00007-f0cee419-bd8f-4964-9383-062087750192.metadata.json
+PASS: bronze.encounters_raw schema/partition/metadata: s3://warehouse/bronze/encounters_raw/metadata/00007-54c4decd-a206-4573-b823-1212d29bd3e8.metadata.json
+PASS: bronze.lab_results_raw schema/partition/metadata: s3://warehouse/bronze/lab_results_raw/metadata/00006-bcb80e41-69fc-46dc-8929-ae919bffd937.metadata.json
+PASS: bronze.medications_raw schema/partition/metadata: s3://warehouse/bronze/medications_raw/metadata/00006-2e87af0e-5d3c-496b-b0eb-85f19cc5c74a.metadata.json
+PASS: bronze.vitals_raw schema/partition/metadata: s3://warehouse/bronze/vitals_raw/metadata/00006-6458cddc-40bd-438b-82e9-2a8cb604c0da.metadata.json
+PASS: bronze.bed_events_raw schema/partition/metadata: s3://warehouse/bronze/bed_events_raw/metadata/00006-6832a4f0-5cec-4226-a422-64ec1ff4bef0.metadata.json
+26/12/06 22:23:25 WARN SparkSession: Using an existing Spark session; only runtime SQL configurations will take effect.
+26/12/06 22:23:55 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:23:55 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:23:55 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:23:55 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:23:55 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:23:56 WARN DataSourceV2Strategy: Can't translate true to source filter, unsupported expression
+26/12/06 22:23:56 WARN DataSourceV2Strategy: Can't translate true to source filter, unsupported expression
+26/12/06 22:23:56 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:23:56 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:23:56 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:23:56 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:23:59 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:23:59 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:23:59 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:23:59 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:03 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:03 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:03 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:03 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:05 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:05 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:05 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:05 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:09 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:09 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:09 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:09 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:09 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:09 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:09 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:09 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:09 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:09 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:09 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:09 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:09 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:09 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:09 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:09 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:10 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:10 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:10 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:10 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:11 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:11 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:11 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:24:11 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+INFO job=silver_to_gold table=hospital_hourly_metrics output_rows=14588 as_of=2026-09-01T00:00:00Z
+26/12/06 22:24:30 WARN DataSourceV2Strategy: Can't translate true to source filter, unsupported expression
+INFO job=silver_to_gold table=department_daily_metrics output_rows=3040 as_of=2026-09-01T00:00:00Z
+INFO job=silver_to_gold table=lab_daily_metrics output_rows=4256 as_of=2026-09-01T00:00:00Z
+26/12/06 22:25:44 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:25:44 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:25:44 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:25:44 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:25:44 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:25:47 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:25:47 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:25:49 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:25:49 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:25:49 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:25:49 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:25:50 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:25:50 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:25:50 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+26/12/06 22:25:50 WARN WindowExec: No Partition Defined for Window operation! Moving all data to a single partition, this can cause serious performance degradation.
+INFO job=silver_to_gold table=icu_occupancy output_rows=14588 as_of=2026-09-01T00:00:00Z
+INFO job=silver_to_gold input_rows={'encounters': 14068555, 'lab_results': 58944905, 'bed_events': 18059279} invalid_rows=0 duplicate_rows=0 duration_seconds=145.98
+26/12/06 22:25:51 WARN ExecutorPodsWatchSnapshotSource: Kubernetes client has been closed.
+{"job": "batch_pipeline", "status": "PASS", "batch_id": "silver-gold-7dec-part2", "start_at": "silver", "silver_entities": ["bed_events", "medications", "vitals"], "patients": 1000, "input_rows": 0, "executors": 4, "duration_seconds": 5077.875, "generate_seconds": 0.0, "bronze_seconds": 58.308, "silver_seconds": 4871.791, "gold_seconds": 147.776, "spark_rows_per_second": null}

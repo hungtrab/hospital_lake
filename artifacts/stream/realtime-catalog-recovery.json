@@ -1,0 +1,72 @@
+{
+  "status": "PASS",
+  "baseline": 1558,
+  "restart": true,
+  "sent": [
+    {
+      "topic": "hospital.events",
+      "partition": 2,
+      "offset": 69365,
+      "event_id": "24b45a84-1563-4c97-b1e1-5b1c81456bc8",
+      "sha256": "de6eaeba2829708b7b3c227624744a3d3f0b02d7d06f9d2ce4f742f198c4e28c"
+    },
+    {
+      "topic": "hospital.events",
+      "partition": 2,
+      "offset": 69366,
+      "event_id": "dcb9d9c3-e312-4447-bba5-3b5565ad97ea",
+      "sha256": "37a99dae32f686ce5359e7576ff7628868c3758dc802f2cd47639b2c5fe2edd1"
+    },
+    {
+      "topic": "hospital.events",
+      "partition": 2,
+      "offset": 69367,
+      "event_id": "24b45a84-1563-4c97-b1e1-5b1c81456bc8",
+      "sha256": "de6eaeba2829708b7b3c227624744a3d3f0b02d7d06f9d2ce4f742f198c4e28c"
+    },
+    {
+      "topic": "hospital.events",
+      "partition": 2,
+      "offset": 69368,
+      "event_id": "d63b8972-2528-43e1-bed8-2f430ec43266",
+      "sha256": "2615fe0222b87e5a8f0f1e373d338f5a72377accdf6a031a3bcf6c446947efc6"
+    },
+    {
+      "topic": "hospital.events",
+      "partition": 2,
+      "offset": 69369,
+      "event_id": null,
+      "sha256": "d94369f560e33258400e3e856e3be50fc380a5e7aa493b7f974fd3eaf36fb555"
+    },
+    {
+      "topic": "hospital.events",
+      "partition": 2,
+      "offset": 69370,
+      "event_id": "a93a6ba8-fbe4-4915-ac34-39fb601d0da6",
+      "sha256": "9b9f1e2b7cf1e83c4e8ca420e1be489f61aa72d7eb1bdf9d10cde2c2ab9a5667"
+    },
+    {
+      "topic": "hospital.events",
+      "partition": 2,
+      "offset": 69371,
+      "event_id": "cc408702-7eed-43f6-8bcd-5b0bb4e77339",
+      "sha256": "44599968658bd758567d5aacc246924c8f6b6ad5381c5f544bac92c2551b0e34"
+    },
+    {
+      "topic": "hospital.events",
+      "partition": 2,
+      "offset": 69372,
+      "event_id": "6401ca1b-7481-4c34-97fc-06680f9857ba",
+      "sha256": "f2a797cc1fcc0286891ddde44c703660758867d89c9a6ef37887eaf3b333bb22"
+    },
+    {
+      "topic": "hospital.events",
+      "partition": 2,
+      "offset": 69373,
+      "event_id": "674e82f5-b5d4-48c9-a607-ed264ccb38c4",
+      "sha256": "c34c5e5bc36721f1dbccf797b3a15e33cc1aa24959c8a3f59f95c52f2e32ff4f"
+    }
+  ],
+  "elapsed_seconds": 58.14,
+  "run_id": "gate-8e78b09ada72"
+}

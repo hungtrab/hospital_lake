@@ -1,0 +1,17 @@
+{
+  "status": "FAIL",
+  "rate": 100.0,
+  "duration": 1800,
+  "restart_at": 900,
+  "restart_elapsed": null,
+  "restarted": false,
+  "samples": 58,
+  "measured_batches": 57,
+  "failures": [
+    "Bronze gate exited 1; see gate.log",
+    "missing exact Bronze coverage report",
+    "planned stream restart did not occur"
+  ],
+  "final_progress": null,
+  "elapsed_seconds": 768.25
+}

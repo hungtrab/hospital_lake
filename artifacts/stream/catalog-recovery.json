@@ -1,0 +1,30 @@
+{
+  "status": "PASS",
+  "end_offsets": {
+    "0": 68305,
+    "1": 69625,
+    "2": 69365
+  },
+  "coverage": {
+    "0": [
+      68305,
+      68305,
+      0,
+      68304
+    ],
+    "1": [
+      69625,
+      69625,
+      0,
+      69624
+    ],
+    "2": [
+      69365,
+      69365,
+      0,
+      69364
+    ]
+  },
+  "issues": [],
+  "scope": "all Kafka offsets after catalog clients=1 recovery, no checkpoint reset"
+}

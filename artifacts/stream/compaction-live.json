@@ -1,0 +1,27 @@
+{
+  "job": "iceberg_compaction",
+  "table": "iceberg.bronze.stream_events_raw",
+  "before": {
+    "files": 1821,
+    "bytes": 43019900,
+    "n": 452410,
+    "checksum": "-2834350881450785186061",
+    "query_seconds": 10.9804
+  },
+  "after": {
+    "files": 1,
+    "bytes": 34030166,
+    "n": 452410,
+    "checksum": "-2834350881450785186061",
+    "query_seconds": 0.4821
+  },
+  "rewrite": [
+    {
+      "rewritten_data_files_count": 1821,
+      "added_data_files_count": 1,
+      "rewritten_bytes_count": 43019900,
+      "failed_data_files_count": 0
+    }
+  ],
+  "duration_seconds": 8.306
+}
