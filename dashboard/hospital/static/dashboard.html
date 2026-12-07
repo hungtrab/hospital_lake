@@ -1,32 +1,26 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dashboard · HospitalLake</title><meta name="i18n-title" content="dash.title"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/dashboard.css"></head>
 <body><header><a class="brand" href="/"><span class="mark" aria-hidden="true">H</span><span>HospitalLake<small data-i18n="site.tagline">Group 22 · simulated hospital</small></span></a>
-<nav aria-label="Navigation" data-i18n-aria-label="nav.label"><a href="/#overview" data-i18n="nav.overview">Overview</a><a href="/dashboard.html" aria-current="page" data-i18n="nav.dashboard">Dashboard</a><a href="/map.html" data-i18n="nav.map">Room map</a><a href="/#patients" data-i18n="nav.patients">Patients</a><a href="/manual.html" data-i18n="nav.manual">Manual entry</a><a href="/demo.html" data-i18n="nav.demo">Demo</a><a href="/#reports" data-i18n="nav.reports">Reports</a></nav><button id="lang-toggle" class="lang" type="button" lang="vi">Tiếng Việt</button></header>
-<main><div class="dash-head"><div><h1 data-i18n="dash.heading">Operations dashboard</h1><p class="muted" data-i18n="dash.sub">Simulated data · Hanoi time · refreshes every 30 seconds</p></div><button class="secondary" id="refresh" data-i18n="common.refresh">Refresh</button></div>
-<div class="metrics"><article><span data-i18n="dash.arrivals">Arrivals today</span><strong id="arrivals">—</strong></article><article><span data-i18n="dash.admissions">Admissions today</span><strong id="admissions">—</strong></article><article><span data-i18n="dash.discharges">Discharges today</span><strong id="discharges">—</strong></article><article><span data-i18n="dash.current">In hospital now</span><strong id="current">—</strong></article></div>
-<section id="visit-charts" aria-labelledby="chart-heading">
-<div class="section-title"><div><h2 id="chart-heading" data-i18n="dash.activity">Today</h2><p id="charts-note" class="muted small" role="status" data-i18n="dash.readingDay">Reading today’s events</p></div></div>
+<nav aria-label="Navigation" data-i18n-aria-label="nav.label"><a href="/" data-i18n="nav.overview">Overview</a><a href="/dashboard.html" aria-current="page" data-i18n="nav.dashboard">Dashboard</a><a href="/patients.html" data-i18n="nav.patients">Patients</a><a href="/manual.html" data-i18n="nav.manual">Manual entry</a><a href="/batch.html" data-i18n="nav.batch">Batch import</a><a href="/streaming.html" data-i18n="nav.streaming">Streaming</a><a href="/sql.html" data-i18n="nav.sql">SQL</a></nav><button id="lang-toggle" class="lang" type="button" lang="vi">Tiếng Việt</button></header>
+<main>
+<div class="dash-head"><div><h1 data-i18n="dash.heading">Operations dashboard</h1><p class="muted" data-i18n="dash.lead">Speed layer: Kafka → Spark → ClickHouse. Batch layer: Spark → Gold → Trino.</p></div><button class="secondary" id="refresh" data-i18n="common.refresh">Refresh</button></div>
+<p id="dash-message" class="notice" role="status" hidden></p>
+<section aria-labelledby="now-title"><div class="section-title"><h2 id="now-title" data-i18n="dash.nowTitle">Right now · speed layer</h2><span id="now-note" class="muted small" role="status"></span></div>
+<div class="metrics">
+<article><span data-i18n="dash.current">In hospital now</span><strong id="current">—</strong></article>
+<article><span data-i18n="dash.icu">In ICU</span><strong id="icu">—</strong></article>
+<article><span data-i18n="dash.adm5">Admissions, last 5 min</span><strong id="adm5">—</strong></article>
+<article><span data-i18n="dash.dis5">Discharges, last 5 min</span><strong id="dis5">—</strong></article>
+</div>
 <div class="dash-grid">
-<article class="panel"><h3 data-i18n="dash.hourTitle">Arrivals and admissions by hour</h3><p class="muted small" data-i18n="dash.hourHint">Hanoi time. Select a column to see that hour.</p>
-<div class="flow-key"><span data-i18n="dash.arrive">Arrivals</span><span data-i18n="dash.admit">Admissions</span></div><div id="hour-chart" class="hour-chart"></div>
-<div class="hour-axis" aria-hidden="true"><span>00h</span><span>06h</span><span>12h</span><span>18h</span><span>24h</span></div>
-<p id="hour-detail" class="chart-detail" role="status">—</p></article>
-<article class="panel"><h3 data-i18n="dash.waitTitle">Wait until consultation</h3><p class="muted small" data-i18n="dash.waitHint">From arrival to the start of consultation, for consultations started today.</p><div id="wait-chart"></div></article>
-<article class="panel"><h3 data-i18n="dash.ageTitle">Age of arrivals</h3><p class="muted small" data-i18n="dash.ageHint">Each registration counts once.</p><div id="age-chart"></div></article>
-<article class="panel"><h3 data-i18n="dash.conditionTitle">Condition group at registration</h3><p class="muted small" data-i18n="dash.conditionHint">Count and share of all registrations today.</p><div id="condition-chart"></div><details id="more-conditions" hidden><summary data-i18n="dash.moreConditions">Show the other groups</summary><div id="condition-rest"></div></details></article>
+<section class="panel"><h3 data-i18n="index.byDepartment">Inpatients by department</h3><div id="departments" class="department-list"><p class="muted" data-i18n="index.loading">Loading</p></div></section>
+<section class="panel"><h3 data-i18n="dash.flowTitle">Admissions and discharges</h3><div class="flow-key"><span data-i18n="dash.admit">Admissions</span><span data-i18n="dash.discharge">Discharges</span></div><div id="flow"></div><p id="history-note" class="muted small" role="status"></p></section>
 </div></section>
-<div class="dash-grid"><section class="panel"><div class="section-title"><h2 data-i18n="dash.flowTitle">Admissions and discharges</h2><label class="period"><span data-i18n="dash.range">Range</span> <select id="range"><option value="7">7</option><option value="14">14</option></select></label></div>
-<div class="flow-key"><span data-i18n="dash.admit">Admissions</span><span data-i18n="dash.discharge">Discharges</span></div>
-<div id="flow"></div><p id="history-note" class="muted small" role="status" data-i18n="dash.loadingChart">Loading chart</p></section>
-<section class="panel"><h2 data-i18n="dash.pathTitle">Data path</h2><dl class="processing"><dt data-i18n="dash.autoSim">Automatic simulation</dt><dd id="enabled">—</dd><dt data-i18n="dash.kafkaAck">Acknowledged by Kafka</dt><dd id="sent">—</dd><dt data-i18n="dash.lastSend">Last send</dt><dd id="sent-at">—</dd><dt data-i18n="dash.batchEvents">Events in the last Spark batch</dt><dd id="processed">—</dd><dt data-i18n="dash.p95">Batch p95 latency</dt><dd id="latency">—</dd><dt data-i18n="dash.chUpdate">ClickHouse update</dt><dd id="published">—</dd></dl>
-<details class="data-path"><summary data-i18n="dash.pathShow">Show the processing path</summary>
-<p data-i18n="dash.path1">Synthetic patients or manual entries</p><span aria-hidden="true">↓</span><p data-i18n="dash.path2">Kafka receives events → Spark validates them</p>
-<div class="data-branches"><p><strong data-i18n="dash.history">History store</strong><br><span data-i18n="dash.historyFlow">Iceberg on MinIO → Trino</span><br><small data-i18n="dash.historyUse">Charts and journeys</small></p><p><strong data-i18n="dash.live">Current figures</strong><br><span data-i18n="dash.liveFlow">ClickHouse</span><br><small data-i18n="dash.liveUse">Inpatient count and latency</small></p></div></details>
-<p id="status-note" class="muted small" role="status"></p><p id="overview-note" class="muted small" role="status"></p></section></div>
-<div class="dash-grid" id="tracking"><section class="panel"><h2 data-i18n="dash.trackTitle">Follow a visit</h2>
-<form id="track-form" class="filter-bar"><label class="wide"><span data-i18n="dash.visitCode">Visit code</span><input type="text" id="visit" maxlength="120" pattern="[A-Za-z0-9_\-]{1,120}" placeholder="E-BM-…" required></label><button data-i18n="dash.follow">Follow</button></form>
-<p class="muted small" id="tracking-note" role="status" data-i18n="dash.trackHint">Enter a code or pick a recent visit. The choice is kept in this browser.</p>
-<div id="track-tools" hidden><strong id="tracked-id"></strong> <button type="button" id="untrack" class="secondary" data-i18n="dash.untrack">Stop following</button></div>
-<ol class="timeline" id="tracked-events"></ol></section>
-<section class="panel"><h2 data-i18n="dash.recent">Recently updated visits</h2><p id="recent-note" class="muted small" role="status" data-i18n="dash.loading">Loading</p><div id="recent"></div></section></div>
-</main><script src="/i18n.js" defer></script><script src="/shared.js" defer></script><script src="/dashboard.js" defer></script></body></html>
+<section aria-labelledby="gold-title"><div class="section-title"><h2 id="gold-title" data-i18n="dash.goldTitle">History · batch layer (Gold)</h2><span id="gold-note" class="muted small" role="status"></span></div>
+<div class="dash-grid">
+<section class="panel"><h3 data-i18n="dash.goldDepartments">Admissions and mean stay per department</h3><div class="table-wrap"><table><thead><tr><th data-i18n="index.thDepartment">Department</th><th class="num" data-i18n="dash.admit">Admissions</th><th class="num" data-i18n="dash.discharge">Discharges</th><th class="num" data-i18n="dash.meanStay">Mean stay (days)</th></tr></thead><tbody id="gold-departments"></tbody></table></div></section>
+<section class="panel"><h3 data-i18n="dash.goldLabs">Lab tests outside the reference range</h3><div class="table-wrap"><table><thead><tr><th data-i18n="dash.test">Test</th><th class="num" data-i18n="dash.tests">Tests</th><th class="num" data-i18n="dash.abnormalPct">Abnormal</th></tr></thead><tbody id="gold-labs"></tbody></table></div></section>
+</div></section>
+<section class="panel"><h2 data-i18n="dash.pathTitle">Data path</h2><dl class="processing"><dt data-i18n="dash.autoSim">Automatic simulation</dt><dd id="enabled">—</dd><dt data-i18n="dash.kafkaAck">Acknowledged by Kafka</dt><dd id="sent">—</dd><dt data-i18n="dash.lastSend">Last send</dt><dd id="sent-at">—</dd><dt data-i18n="dash.batchEvents">Events in the last Spark batch</dt><dd id="processed">—</dd><dt data-i18n="dash.p95">Batch p95 latency</dt><dd id="latency">—</dd><dt data-i18n="dash.chUpdate">ClickHouse update</dt><dd id="published">—</dd></dl></section>
+</main>
+<script defer src="/i18n.js"></script><script defer src="/shared.js"></script><script defer src="/dashboard.js"></script></body></html>

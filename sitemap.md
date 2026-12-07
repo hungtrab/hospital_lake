@@ -131,7 +131,7 @@ Legend — **Layer**: Lambda layer the code belongs to (Batch / Speed / Serving 
 | `slides/hospitallake-explained.tex` | Beginner Beamer companion: 9 main slides + references, plain-language roles and dated evidence, source speaker notes; `make slides-explained` builds `results/slides/hospitallake-explained.pdf` with the existing XeLaTeX/Fira toolchain. | 4 |
 | `video/` | Optional standalone Remotion/GSAP introduction, Vietnamese beginner narration (`content.json`), VieNeu-TTS/Whisper preparation, frame-synchronized visuals and FFmpeg publishing/verification. Fonts/source are versioned; audio, timeline, node_modules and video outputs are generated. See `video/README.md`; pipeline outputs live in ignored `results/video/`. | 4 |
 | `demo-script.md` | Implemented for Checkpoint 1: demo steps, exact commands and measured expected output; extended to the final demo (`plan.md` §28) | 4, 9 |
-| `demo-guide.md` | Final demo operator guide: hosting on GKE, what each Kubernetes object does, start/pause/resume/delete, the website Demo page, troubleshooting, measured data size | 9 |
+| `demo-guide.md` | Final demo operator guide: hosting on GKE, what each Kubernetes object does, start/pause/resume/delete, the website pages, troubleshooting, measured data size | 9 |
 | `cmd.md` | `make gke-*` cheat sheet: start/stop, add a node, each service by hand, failure and scaling scenarios, troubleshooting | 9 |
 | `benchmark.md` | Raw measurements + interpretation | 8 |
 | `report/`, `slides/final/` | Final LaTeX report and HUST Beamer slides (English); TikZ/PGFPlots figures in `report/figures/` (plot data from `artifacts/gke/`) | 9 |
@@ -354,6 +354,6 @@ checks probe failure/order behavior, partition input validation and profile isol
 
 These tasks are now implemented together at the user's request; no teammate handoff is required.
 
-The live **Bản đồ** tab uses `dashboard/hospital/static/map.html`, `dashboard/hospital/room_map.py` and `sql/trino/live_room_occupancy.sql` for the floor plan and occupied beds.
+The website (`dashboard/hospital/static/`) has seven pages: Overview (`index.html`), Dashboard (`dashboard.html`: ClickHouse speed layer, live Silver, Gold via `/api/gold`), Patients (`patients.html`), Manual entry (`manual.html`), Batch import (`batch.html`), Streaming (`streaming.html`) and SQL (`sql.html`); the last four share `demo.js` and `/api/demo/*` (`demo_api.py`). `/api/rooms` (`room_map.py`, `sql/trino/live_room_occupancy.sql`) has no page any more; it stays for `tests/integration/room_map_contract.py` and the manual-entry e2e check.
 
 The standalone TV4 deployment is in `infra/k8s/observability/`. Its entry point is `make k8s-observability-up` and its manifest tests are in `tests/unit/test_k8s_observability.py`. See [standalone deployment](infra/k8s/observability/README.md).

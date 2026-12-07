@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Streaming · HospitalLake</title><meta name="i18n-title" content="streamPage.title"><link rel="stylesheet" href="/style.css"></head>
+<body><header><a class="brand" href="/"><span class="mark" aria-hidden="true">H</span><span>HospitalLake<small data-i18n="site.tagline">Group 22 · simulated hospital</small></span></a>
+<nav aria-label="Navigation" data-i18n-aria-label="nav.label"><a href="/" data-i18n="nav.overview">Overview</a><a href="/dashboard.html" data-i18n="nav.dashboard">Dashboard</a><a href="/patients.html" data-i18n="nav.patients">Patients</a><a href="/manual.html" data-i18n="nav.manual">Manual entry</a><a href="/batch.html" data-i18n="nav.batch">Batch import</a><a href="/streaming.html" aria-current="page" data-i18n="nav.streaming">Streaming</a><a href="/sql.html" data-i18n="nav.sql">SQL</a></nav><button id="lang-toggle" class="lang" type="button" lang="vi">Tiếng Việt</button></header>
+<main><h1 data-i18n="streamPage.heading">Streaming</h1><p class="muted" data-i18n="demo.lead">Each button runs the real pipeline. All patients are synthetic.</p>
+<p id="demo-message" class="notice" role="status" hidden></p>
+<section class="panel" data-panel="live"><h2 data-i18n="demo.streamTitle">Live event stream</h2>
+<p class="muted small" data-i18n="demo.streamLead">Start or pause the live event generator. Flush also discharges the patients admitted on this site.</p>
+<div class="filter-bar"><button type="button" id="stream-start" data-i18n="demo.streamStart">Start stream</button><button type="button" id="stream-pause" class="secondary" data-i18n="demo.streamPause">Pause</button><button type="button" id="stream-flush" class="secondary" data-i18n="demo.streamFlush">Flush</button></div>
+<dl id="stream-status" class="facts"></dl></section>
+<section class="panel" data-panel="live"><div class="section-title"><h2 data-i18n="demo.metricsTitle">Prometheus: streaming health, last 30 minutes</h2><button type="button" id="metrics-reload" class="secondary" data-i18n="common.refresh">Refresh</button></div>
+<div id="metrics-grid" class="metric-grid"></div><p class="muted small" data-i18n="demo.metricsNote">Live from Prometheus.</p></section>
+</main>
+<script defer src="/i18n.js"></script><script defer src="/shared.js"></script><script defer src="/demo.js"></script></body></html>

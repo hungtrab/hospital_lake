@@ -1,18 +1,8 @@
-// Demo page: four tabs backed by /api/demo/* and the existing manual/simulation APIs.
+// Manual entry, Batch import, Streaming and SQL pages, backed by /api/demo/* and the existing manual/simulation APIs.
 const say = text => { const box = $('demo-message'); box.hidden = !text; box.textContent = text || ''; };
 const post = (path, body, timeout) => api(path, {method: 'POST', body: JSON.stringify(body), timeout});
 const bytes = n => n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : (n / 1e3).toFixed(0) + ' kB';
 const count = n => Number(n).toLocaleString(NUMBER_LOCALE);
-const loaded = {};
-
-// --- tabs ---------------------------------------------------------------------
-function show(tab) {
-  for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
-  for (const p of document.querySelectorAll('[data-panel]')) p.hidden = p.dataset.panel !== tab;
-  say('');
-  if (!loaded[tab]) { loaded[tab] = true; ({data: [loadStorage], live: [loadStream, loadMetrics]})[tab]?.forEach(load => load()); }
-}
-for (const b of document.querySelectorAll('[data-tab]')) b.onclick = () => show(b.dataset.tab);
 
 function table(result) {
   const wrap = el('table'), head = el('tr'), body = el('tbody');
@@ -35,7 +25,7 @@ async function loadFlowOptions() {
   for (const g of data.condition_groups) $('flow-condition').add(new Option(term(g), g));
   return data;
 }
-$('flow-example').onclick = () => {
+if ($('flow-example')) $('flow-example').onclick = () => {
   $('flow-code').value = 'DEMO-' + String(Date.now()).slice(-5);
   $('flow-age').value = 67;
   const options = [...$('flow-condition').options].map(o => o.value).filter(Boolean);
@@ -67,18 +57,18 @@ async function step(body) {
     clearInterval(flowTimer); flowTimer = setInterval(refreshJourney, 15000); refreshJourney();
   } catch (err) { say(err.message); }
 }
-$('step-admit').onclick = () => {
+if ($('step-admit')) $('step-admit').onclick = () => {
   if (!$('flow-form').reportValidity()) return;
   const body = {action: 'admit', code: $('flow-code').value.trim(), department: $('flow-ward').value};
   if ($('flow-age').value) body.age_years = Number($('flow-age').value);
   if ($('flow-condition').value) body.condition_group = $('flow-condition').value;
   step(body);
 };
-$('step-transfer').onclick = () => step({action: 'transfer', encounter_id: stay.encounter_id, revision: stay.revision, department: 'ICU'});
-$('step-discharge').onclick = () => step({action: 'discharge', encounter_id: stay.encounter_id, revision: stay.revision});
+if ($('step-transfer')) $('step-transfer').onclick = () => step({action: 'transfer', encounter_id: stay.encounter_id, revision: stay.revision, department: 'ICU'});
+if ($('step-discharge')) $('step-discharge').onclick = () => step({action: 'discharge', encounter_id: stay.encounter_id, revision: stay.revision});
 
 // --- 2. batch ----------------------------------------------------------------------
-$('batch-run').onclick = async () => {
+if ($('batch-run')) $('batch-run').onclick = async () => {
   const button = $('batch-run'); button.disabled = true; say(t('demo.batchRunning'));
   try {
     const r = await post('demo/batch', {}, 160000);
@@ -87,7 +77,7 @@ $('batch-run').onclick = async () => {
     const rows = el('ul'); for (const [k, v] of Object.entries(r.rows)) rows.append(el('li', `bronze.${k}_raw: ${count(v)}`));
     const checks = el('ul'); for (const q of r.quality) checks.append(el('li', `${q.rule}: ${count(q.rows)}`));
     box.append(el('h3', t('demo.batchRows')), rows, el('h3', t('demo.batchQuality')), checks, el('h3', t('demo.batchSample')), table(r.sample));
-    say(''); loaded.data = false;
+    say(''); if ($('storage-rows')) loadStorage();
   } catch (err) { say(err.message); }
   button.disabled = false;
 };
@@ -116,7 +106,7 @@ async function preview(name) {
   try { const r = await api('demo/preview?' + new URLSearchParams({table: name})); const wrap = el('div', undefined, 'table-wrap'); wrap.append(table(r)); box.replaceChildren(el('h3', name), wrap); }
   catch (err) { box.replaceChildren(el('p', err.message)); }
 }
-$('storage-reload').onclick = loadStorage;
+if ($('storage-reload')) $('storage-reload').onclick = loadStorage;
 
 // --- 4. stream ---------------------------------------------------------------------------
 async function loadStream() {
@@ -127,14 +117,13 @@ async function loadStream() {
     $('stream-status').replaceChildren(...facts.flatMap(([k, v]) => [el('dt', k), el('dd', v)]));
   } catch (err) { say(err.message); }
 }
-$('stream-start').onclick = async () => { try { await post('simulation', {enabled: true}); say(t('demo.streamStarted')); loadStream(); } catch (err) { say(err.message); } };
-$('stream-pause').onclick = async () => { try { await post('simulation', {enabled: false}); say(t('demo.streamPaused')); loadStream(); } catch (err) { say(err.message); } };
-$('stream-flush').onclick = async () => {
+if ($('stream-start')) $('stream-start').onclick = async () => { try { await post('simulation', {enabled: true}); say(t('demo.streamStarted')); loadStream(); } catch (err) { say(err.message); } };
+if ($('stream-pause')) $('stream-pause').onclick = async () => { try { await post('simulation', {enabled: false}); say(t('demo.streamPaused')); loadStream(); } catch (err) { say(err.message); } };
+if ($('stream-flush')) $('stream-flush').onclick = async () => {
   if (!window.confirm(t('demo.flushConfirm'))) return;
   try { const r = await post('demo/flush', {}); say(t('demo.flushed', {n: r.discharged_manual_stays})); loadStream(); }
   catch (err) { say(err.message); }
 };
-setInterval(() => { if (!document.querySelector('[data-panel="live"]').hidden) loadStream(); }, 10000);
 
 // --- 5. SQL ---------------------------------------------------------------------------------
 const EXAMPLES = {
@@ -155,9 +144,9 @@ function fillExamples() {
   $('sql-example').replaceChildren(...EXAMPLES[engine].map(([label], i) => new Option(label, i)));
   $('sql-text').value = EXAMPLES[engine][0][1];
 }
-$('sql-engine').onchange = fillExamples;
-$('sql-example').onchange = () => { $('sql-text').value = EXAMPLES[$('sql-engine').value][$('sql-example').value][1]; };
-$('sql-form').onsubmit = async event => {
+if ($('sql-engine')) $('sql-engine').onchange = fillExamples;
+if ($('sql-example')) $('sql-example').onchange = () => { $('sql-text').value = EXAMPLES[$('sql-engine').value][$('sql-example').value][1]; };
+if ($('sql-form')) $('sql-form').onsubmit = async event => {
   event.preventDefault(); $('sql-meta').textContent = t('demo.loading');
   try {
     const r = await post('demo/sql', {engine: $('sql-engine').value, sql: $('sql-text').value});
@@ -165,7 +154,6 @@ $('sql-form').onsubmit = async event => {
     $('sql-meta').textContent = t('demo.sqlMeta', {n: count(r.rows.length), s: r.seconds}) + (r.truncated ? ' · ' + t('demo.truncated') : '');
   } catch (err) { $('sql-meta').textContent = ''; $('sql-result').replaceChildren(el('p', err.message)); }
 };
-fillExamples();
 
 // --- 6. Prometheus ------------------------------------------------------------------------
 const METRIC_LABELS = {kafka_lag: 'demo.mLag', rows_per_second: 'demo.mRows', batch_seconds: 'demo.mBatch', duplicates: 'demo.mDup', late_events: 'demo.mLate', stream_up: 'demo.mUp'};
@@ -195,7 +183,12 @@ async function loadMetrics() {
     say(m.prometheus ? '' : t('demo.noPrometheus'));
   } catch (err) { say(err.message); }
 }
-$('metrics-reload').onclick = loadMetrics;
+if ($('metrics-reload')) $('metrics-reload').onclick = loadMetrics;
 
-loadFlowOptions().catch(err => say(err.message));
-flowButtons();
+
+// --- start the sections present on this page ---------------------------------------------
+if ($('flow-form')) { loadFlowOptions().catch(err => say(err.message)); flowButtons(); }
+if ($('storage-rows')) loadStorage();
+if ($('stream-status')) { loadStream(); setInterval(() => { if (!document.hidden) loadStream(); }, 10000); }
+if ($('metrics-grid')) loadMetrics();
+if ($('sql-form')) fillExamples();

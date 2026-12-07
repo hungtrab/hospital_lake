@@ -65,7 +65,7 @@ export KUBECONFIG=$PWD/results/gke/kubeconfig HOSPITAL_K8S_TARGET=gke
 | See what runs | `make gke-status` or `kubectl get pods -n hospital-lake` | — |
 | **Stop for the night** | `make gke-pause` | resizes the cluster to 0 VMs; disks (data) stay, compute billing stops |
 | **Start again** | `make gke-resume` | VMs come back, pods restart and reattach their disks; then `make gke-stream` if the stream is not running |
-| Stop only the live simulator | website **Demo → Realtime → Pause** | Kafka stops receiving new events; everything else keeps running |
+| Stop only the live simulator | website **Streaming → Pause** | Kafka stops receiving new events; everything else keeps running |
 | Stop one service | `kubectl -n hospital-lake scale deploy/trino --replicas=0` | `--replicas=1` brings it back |
 | Stop the stream | `kubectl -n hospital-lake delete sparkapplication hospital-stream` | the checkpoint stays on MinIO; `make gke-stream` resumes from it |
 | Remove everything | `make gke-delete CONFIRM=1` | deletes the cluster; also delete the namespace first, the static IP and registry images (docs/gke.md) |
@@ -76,26 +76,29 @@ Even when paused, the persistent disks and the static IP are still billed
 ## 5. The demo, step by step
 
 The cluster is assumed to be running already (`make gke-status`; all commands
-in [cmd.md](cmd.md)). Open the website, log in, and click **Demo** in the top
-menu. The page has four tabs; about ten minutes in this order:
+in [cmd.md](cmd.md)). Open the website and log in. The top menu is the demo:
+Overview · Dashboard · Patients · Manual entry · Batch import · Streaming ·
+SQL. About ten minutes in this order:
 
-1. **4 · Realtime**: click **Start stream**. *Events sent* grows; the Dashboard
-   and Room map pages change within a minute. Below, Prometheus shows Kafka
+1. **Streaming**: click **Start stream**. *Events sent* grows; **Dashboard**
+   (speed layer: in hospital, ICU, admissions and discharges in the last five
+   minutes) changes within a minute, and its Gold tables show the batch-layer
+   history. Below the stream controls, Prometheus shows Kafka
    backlog, rows processed per second, micro-batch duration, duplicates and
    late events dropped, and whether the stream is up (hover a card for its
    PromQL).
-2. **1 · Patient flow**: **Fill example** → **1. Admit** → **2. Transfer to
+2. **Manual entry**: **Fill example** → **1. Admit** → **2. Transfer to
    ICU** → **3. Discharge**. Each click is one Kafka event; the journey on the
    right is read back from Silver (Iceberg) and each step appears one to three
    minutes after the click. The same patient is on **Patients** (search its
-   `P-MAN-DEMO-…` ID) and **Room map**.
-3. **2 · Batch import**: **Import example batch** (about a minute) writes 15
+   `P-MAN-DEMO-…` ID).
+3. **Batch import**: **Import example batch** (about a minute) writes 15
    synthetic patients with deliberate errors into Bronze under a new batch ID
    and shows SQL versions of the Silver checks (e.g. one duplicate encounter,
-   one non-canonical department) and five sample patients.
-4. **3 · Data & SQL**: rows, files and size of every Iceberg table on MinIO and
-   every ClickHouse table (**View** shows 20 rows). Below, the read-only SQL
-   console: choose **Engine** and an **Example**, click **Run**. On Trino it
+   one non-canonical department) and five sample patients. Below: rows, files
+   and size of every Iceberg table on MinIO and every ClickHouse table
+   (**View** shows 20 rows).
+4. **SQL**: the read-only console: choose **Engine** and an **Example**, click **Run**. On Trino it
    only sees the `lakehouse` catalog (the Iceberg tables, read-only in the
    connector; writes, `ALTER TABLE ... EXECUTE` and session overrides are
    denied by Trino). On ClickHouse it runs as the read-only Grafana user (at
@@ -104,7 +107,7 @@ menu. The page has four tabs; about ten minutes in this order:
    `GRAFANA_ADMIN_PASSWORD` from `results/gke/gke.env`. Dashboards: Hospital
    Overview, Realtime Operations, Historical Analytics, Advanced Analytics,
    Pipeline Monitoring.
-6. End on **4 · Realtime** → **Flush**: pauses the generator and discharges
+6. End on **Streaming** → **Flush**: pauses the generator and discharges
    the stays opened on the website.
 
 Large batch (outside the website):
@@ -119,8 +122,8 @@ HOSPITAL_K8S_TARGET=gke python -m scripts.k8s --env-file results/gke/gke.env bat
 |---|---|---|
 | Pod `Pending` | `kubectl describe pod <name>` → "Insufficient cpu" / "max node group size" | wait for the autoscaler, lower `--executors`, or scale idle services to 0 (vCPU quota is 12) |
 | Pod `CrashLoopBackOff` | `kubectl logs <pod> --previous` | fix config/secret; Kubernetes keeps retrying by itself |
-| Website shows no live data | Demo → Realtime status; `kubectl get sparkapplication` | start the simulator; `make gke-stream` |
-| Kafka backlog grows | Demo → Realtime, "Kafka backlog" | more stream executors: `make gke-stream K8S_EXECUTORS=4` |
+| Website shows no live data | website **Streaming** status; `kubectl get sparkapplication` | start the simulator; `make gke-stream` |
+| Kafka backlog grows | website **Streaming**, "Kafka backlog" | more stream executors: `make gke-stream K8S_EXECUTORS=4` |
 | A VM dies | `kubectl get nodes` | nothing by hand: pods move to other VMs, MinIO survives one lost drive, Kafka keeps 3 replicas; measured in `make gke-node-failure` (docs/gke.md) |
 | Stream restarted | — | it continues from its checkpoint; `event_id` deduplication prevents double counting |
 | Batch failed half-way | driver log: `kubectl logs hospital-batch-driver` | re-run the same command: shards are regenerated identically and Bronze skips a batch ID already loaded |
@@ -134,7 +137,7 @@ HOSPITAL_K8S_TARGET=gke python -m scripts.k8s --env-file results/gke/gke.env bat
 | `scale-1m-b` | 1,000,000 | 35,562,994 (patients 3,700,001–4,700,000; 4.2 min + 4.7 min) |
 
 4.7 million distinct patients and 202.7 million Bronze rows; the Iceberg data
-files total 4.59 GB (website: Demo → Data & SQL). One of the four MinIO drives
+files total 4.59 GB (website: Batch import). One of the four MinIO drives
 holds about 4.7 GB (landing 2.2 GB, Bronze 2.2 GB, Silver 0.3 GB); MinIO keeps
 data + parity across the four drives, so raw disk use is higher. Silver and
 Gold are rebuilt from all of Bronze with

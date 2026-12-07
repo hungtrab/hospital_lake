@@ -50,4 +50,22 @@ class HospitalAPITests(unittest.TestCase):
         with self.assertRaises(ValueError): MODULE.Application.timeline(None,"x' OR 1=1 --")
 
 
+    def test_gold_summary_reads_only_gold_tables(self):
+        app=MODULE.Application.__new__(MODULE.Application)
+        app.cache,app.cache_lock={},threading.Lock()
+        seen=[]
+        def sql(text):
+            seen.append(text)
+            if 'department_daily_metrics GROUP BY department' in text: return [['ICU',10,8,7.5]]
+            if 'lab_daily_metrics' in text: return [['Glucose',100,27,27.0]]
+            return [['2025-01-01','2026-08-31']]
+        app.sql=sql
+        result=app.gold()
+        self.assertEqual(result['departments'],[dict(department='ICU',admissions=10,discharges=8,mean_stay_days=7.5)])
+        self.assertEqual(result['labs'],[dict(test='Glucose',tests=100,abnormal=27,abnormal_pct=27.0)])
+        self.assertEqual((result['first_date'],result['last_date']),('2025-01-01','2026-08-31'))
+        self.assertTrue(all('iceberg.gold.' in q for q in seen))
+        app.gold(); self.assertEqual(len(seen),3,'cached between calls')
+
+
 if __name__=='__main__':unittest.main()

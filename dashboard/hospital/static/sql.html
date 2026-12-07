@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SQL · HospitalLake</title><meta name="i18n-title" content="sqlPage.title"><link rel="stylesheet" href="/style.css"></head>
+<body><header><a class="brand" href="/"><span class="mark" aria-hidden="true">H</span><span>HospitalLake<small data-i18n="site.tagline">Group 22 · simulated hospital</small></span></a>
+<nav aria-label="Navigation" data-i18n-aria-label="nav.label"><a href="/" data-i18n="nav.overview">Overview</a><a href="/dashboard.html" data-i18n="nav.dashboard">Dashboard</a><a href="/patients.html" data-i18n="nav.patients">Patients</a><a href="/manual.html" data-i18n="nav.manual">Manual entry</a><a href="/batch.html" data-i18n="nav.batch">Batch import</a><a href="/streaming.html" data-i18n="nav.streaming">Streaming</a><a href="/sql.html" aria-current="page" data-i18n="nav.sql">SQL</a></nav><button id="lang-toggle" class="lang" type="button" lang="vi">Tiếng Việt</button></header>
+<main><h1 data-i18n="sqlPage.heading">SQL</h1><p class="muted" data-i18n="sqlPage.lead">Read-only queries on the lakehouse (Trino) and the serving store (ClickHouse). Pick an example or write your own.</p>
+<p id="demo-message" class="notice" role="status" hidden></p>
+<section class="panel" data-panel="data"><h2 data-i18n="demo.sqlTitle">SQL console (read-only)</h2>
+<form id="sql-form"><div class="filter-bar"><label><span data-i18n="demo.engine">Engine</span><select id="sql-engine"><option value="trino">Trino · Iceberg lakehouse</option><option value="clickhouse">ClickHouse · serving</option></select></label>
+<label><span data-i18n="demo.examples">Examples</span><select id="sql-example"></select></label></div>
+<textarea id="sql-text" rows="6" spellcheck="false" maxlength="4000" class="code"></textarea>
+<button type="submit" data-i18n="demo.sqlRun">Run</button> <span id="sql-meta" class="muted small"></span></form>
+<div id="sql-result" class="table-wrap"></div></section>
+</main>
+<script defer src="/i18n.js"></script><script defer src="/shared.js"></script><script defer src="/demo.js"></script></body></html>

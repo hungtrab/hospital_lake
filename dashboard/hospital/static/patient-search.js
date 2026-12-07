@@ -24,11 +24,6 @@ function displayVisits(rows) {
     const button = el('button', t('common.view'));
     button.onclick = () => timeline(visit.encounter_id);
     actions.append(button);
-    if (['consulting','inpatient'].includes(visit.status)) {
-      const link = el('a', t('index.findRoom'), 'locate');
-      link.href = '/map.html?' + new URLSearchParams({q:visit.encounter_id});
-      actions.append(link);
-    }
     tr.append(state, el('td', dateTime(visit.event_time)), actions);
     body.append(tr);
   }
