@@ -22,7 +22,8 @@ The batch path imports files with Apache Spark into Apache Iceberg tables on
 MinIO, organised as Bronze, Silver and Gold layers and queried with Trino. The
 streaming path reads hospital events from Apache Kafka with Spark Structured
 Streaming, writes them to separate streaming tables in the same Iceberg catalog
-and publishes snapshots of the current hospital state to ClickHouse. Grafana and
+publishes snapshots of the current hospital state to ClickHouse and stores
+every accepted event as a document in MongoDB. Grafana and
 a bilingual website read both paths. The main dataset is the MIMIC-IV Clinical
 Database Demo, a public and deidentified set of 100 intensive care patients with
 275 hospital admissions. No live hospital feed is available, so the same records
@@ -56,8 +57,8 @@ The objectives of the project are:
 Bronze, Silver and Gold layers;
 \item process historical files in batch and hospital events as a stream, with
 ingestion that can be repeated without duplicating data;
-\item serve historical queries with Trino and the current hospital state with
-ClickHouse;
+\item serve historical queries with Trino, the current hospital state with
+ClickHouse and the events of one patient or visit with MongoDB;
 \item deploy the platform on a distributed cluster and measure scaling,
 streaming load and recovery after the loss of a node.
 \end{enumerate}
@@ -87,11 +88,12 @@ these jobs run on several executors in parallel.
 \item \textbf{Velocity.} The state of the hospital changes with every admission,
 transfer and discharge. The simulator averages 5{,}315 visits a day, and the
 stress test sends 100 events per second, which is 8.64 million events a day.
-The current census has to follow these events within seconds, while the history
+The current census has to follow these events within tens of seconds, while the history
 is recomputed in the background.
 \item \textbf{Variety.} Data arrives as files (Parquet exports of six entities)
 and as JSON events from Kafka, and it comes from real MIMIC-IV records and from
-generated records.
+generated records. The six event types carry different payload fields, which is
+why the events are also kept as documents.
 \item \textbf{Veracity.} Real records are dirty: 1{,}144 of the 33{,}791 imported
 MIMIC-IV records break a validation rule, and an event feed contains repeated
 messages, late events and messages that do not parse.
@@ -100,7 +102,7 @@ messages, late events and messages that do not parse.
 \subsection{Scope and limitations}
 In scope are the six entities above, batch import of files, a replayed or
 simulated event feed, Bronze, Silver and Gold tables, historical queries with
-Trino, the current state in ClickHouse, and a deployment on Kubernetes with
+Trino, the current state in ClickHouse, an event store in MongoDB, and a deployment on Kubernetes with
 scaling and failure tests. Out of scope are a connection to a real hospital
 information system, clinical decisions, data of identifiable patients and high
 availability of the serving services. Section~\ref{sec:limits} lists the
@@ -382,7 +384,7 @@ and \code{spark/ml} (the features of Section~\ref{sec:spark}), \code{generators}
 ClickHouse schemas and queries), \code{dashboard} (Grafana dashboards generated
 by a script, and the website with its API), \code{infra} (Docker and Kubernetes
 manifests), \code{scripts} (deployment and experiments) and \code{tests}. The
-top-level README explains how to run each part, \code{sitemap.md} gives the
+README at the root explains how to run each part, \code{sitemap.md} gives the
 purpose of every directory, and \code{docs} describes the data model, the data
 cleaning rules, the benchmarks and the operation of the GKE cluster.
 
@@ -429,7 +431,7 @@ Requirement & Technique & Where & Result \\ \midrule
 Complex aggregations & window functions & hourly census as a cumulative sum over a window ordered by hour (\code{silver\_to\_gold.py}); latest event of each encounter in the stream (\code{realtime\_aggregates.py}) & current and ICU patients for every hour \\
 & pivot and unpivot & admissions per department and local hour pivoted to 24 columns, then unpivoted (\code{advanced\_gold.py}) & unpivoted total equals the 3{,}058 admissions read \\
 & custom aggregation & pandas grouped aggregate UDF for the exact p90 length of stay & at most 0.2\,\% from \code{percentile\_approx} \\
-Advanced transformations & multi-stage chain & Bronze, Silver with quarantine for six entities, four Gold tables & Table~\ref{tab:import} \\
+Advanced transformations & chain of stages & Bronze, Silver with quarantine for six entities, four Gold tables & Table~\ref{tab:import} \\
 & UDF & Python UDF parses the payload of six event types into one schema & \\
 Joins & sort-merge and bucketed join & lab results joined to vital signs on \code{encounter\_id} with broadcast disabled, plain and with Iceberg \code{bucket(16)} on both sides (\code{bucketing\_experiment.py}) & shuffle exchanges 2 to 0, same 38{,}462 pairs, no measurable speedup at this size \\
 Performance & partitioning & Iceberg hidden partitions: Bronze by day, Silver by month of the event time & \\
@@ -847,7 +849,9 @@ not covered by this test.
 
 \section{System Limitations}\label{sec:limits}
 \begin{itemize}
-\item ClickHouse, the Iceberg REST catalog and Trino run as single replicas.
+\item ClickHouse, MongoDB, the Iceberg REST catalog and Trino run as single replicas.
+\item The stream continues when MongoDB is unavailable; the missing events are
+copied later by the backfill job, which is started by hand.
 \item The complete pipeline ran once at 4.7 million patients, in two parts with
 different numbers of executors, so its throughput at that size is not measured
 for one configuration. The scaling grid covers 10{,}000 and 30{,}000 patients.
@@ -873,7 +877,8 @@ hospital system.
 \section{Conclusion}
 HospitalLake stores hospital data in Iceberg tables on MinIO and processes it
 along two paths: a batch path from Bronze to Gold for historical analysis, and a
-streaming path from Kafka to ClickHouse for the current state. On real MIMIC-IV
+streaming path from Kafka to ClickHouse for the current state and to MongoDB
+for the events of each patient and visit. On real MIMIC-IV
 data, the Silver checks quarantined 1{,}144 inconsistent records with reasons,
 and after the replayed event feed Silver held all 275 encounters and the
 census in ClickHouse returned to zero. On GKE, Bronze ingested 202.7 million
@@ -893,7 +898,7 @@ history of the repository.
 \begin{tabularx}{\linewidth}{@{}lX@{}}
 \toprule
 Member & Main contributions \\ \midrule
-Tran Quang Hung & Synthetic data generator and hospital event simulator; Bronze to Silver for patients and encounters; realtime hospital state and snapshot publication; MIMIC-IV import and replay; distributed generation for large batches; GKE deployment, scheduled jobs, stress and node failure experiments; website and API; Spark MLlib and other Spark features; report and slides \\
+Tran Quang Hung & Synthetic data generator and hospital event simulator; Bronze to Silver for patients and encounters; realtime hospital state and snapshot publication; MIMIC-IV import and replay; distributed generation for large batches; GKE deployment, scheduled jobs, stress and node failure experiments; website and API; MongoDB event store and backfill; Spark MLlib and other Spark features; report and slides \\
 Vu Thuong Tin & Bronze Iceberg tables with contract checks; Silver transforms and quarantine rules for lab results, medications, vital signs and bed events; local Kafka broker with topic bootstrap and transport tests; clinical aggregations on event time (department windows, abnormal labs, ICU census) with checkpoints \\
 Chu Anh Duc & Shared Spark configuration; idempotent Parquet ingestion into Bronze with retry checks; shared data quality and quarantine metrics; validation and deduplication of Kafka events and the Kafka reader into Bronze; versioned ClickHouse aggregate sink and serving views \\
 Dinh Quoc Bao & Trino catalog and Bronze verification queries; Gold metrics computed from Silver; Kafka batches written to Iceberg Bronze and quarantine; Grafana dashboards and data sources generated from code; Kubernetes deployment of the serving and observability services \\
