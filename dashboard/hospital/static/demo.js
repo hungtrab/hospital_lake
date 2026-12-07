@@ -98,6 +98,9 @@ async function loadStorage() {
     $('clickhouse-rows').replaceChildren(...(s.clickhouse || []).map(r => {
       const tr = el('tr'); tr.append(el('td', r.table, 'code'), el('td', count(r.rows), 'num'), el('td', bytes(r.bytes), 'num')); return tr;
     }));
+    if ($('mongo-rows')) $('mongo-rows').replaceChildren(...(s.mongodb || []).map(r => {
+      const tr = el('tr'); tr.append(el('td', r.collection, 'code'), el('td', count(r.documents), 'num'), el('td', bytes(r.bytes), 'num'), el('td', count(r.indexes), 'num')); return tr;
+    }));
     say('');
   } catch (err) { say(err.message); }
 }
@@ -137,6 +140,13 @@ const EXAMPLES = {
     ['Current hospital state', 'SELECT * FROM hospital.realtime_hospital_state'],
     ['Department load now', 'SELECT * FROM hospital.realtime_department_metrics'],
     ['Table sizes', "SELECT name, total_rows, formatReadableSize(total_bytes) AS size FROM system.tables WHERE database = 'hospital'"],
+  ],
+  mongodb: [
+    ["Events per type", "[{\"$group\": {\"_id\": \"$event_type\", \"events\": {\"$sum\": 1}}}, {\"$sort\": {\"events\": -1}}]"],
+    ["Admissions per department", "[{\"$match\": {\"event_type\": \"ADMISSION\"}}, {\"$group\": {\"_id\": \"$department\", \"admissions\": {\"$sum\": 1}}}, {\"$sort\": {\"admissions\": -1}}]"],
+    ["Abnormal labs per test", "[{\"$match\": {\"event_type\": \"LAB_RESULT\", \"is_abnormal\": true}}, {\"$group\": {\"_id\": \"$payload.test_name\", \"abnormal\": {\"$sum\": 1}}}, {\"$sort\": {\"abnormal\": -1}}]"],
+    ["Latest 20 events", "[{\"$sort\": {\"event_time\": -1}}, {\"$limit\": 20}, {\"$project\": {\"payload\": 0, \"kafka\": 0}}]"],
+    ["Latest admission", "[{\"$match\": {\"event_type\": \"ADMISSION\"}}, {\"$sort\": {\"event_time\": -1}}, {\"$limit\": 1}, {\"$project\": {\"_id\": 0, \"encounter_id\": 1, \"patient_id\": 1, \"department\": 1, \"event_time\": 1}}]"],
   ],
 };
 function fillExamples() {

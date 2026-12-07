@@ -203,7 +203,23 @@ def publish(spark, client, *, processed=0, duration=0.0, as_of=None, arrival_per
     return state
 
 
-def write_microbatch(frame, batch_id, *, client):
+def store_events(frame, config, batch_id):
+    """Copy the accepted events of a micro-batch to the MongoDB event store.
+
+    Iceberg is the source of truth, so by default a MongoDB outage is logged and
+    the batch continues; spark/batch/mongo_backfill.py fills any gap later from
+    Iceberg. MONGO_WRITE_REQUIRED=true makes the failure stop the batch instead.
+    """
+    from spark.common.mongo import write_frame
+    try:
+        write_frame(frame, config)
+    except Exception:
+        if os.environ.get("MONGO_WRITE_REQUIRED", "false").lower() == "true":
+            raise
+        LOG.exception("job=realtime batch_id=%s mongo_write=failed; events stay in Iceberg, run mongo_backfill", batch_id)
+
+
+def write_microbatch(frame, batch_id, *, client, mongo=None):
     from pyspark.sql import functions as F
     start = time.monotonic()
     frame.persist()
@@ -215,6 +231,8 @@ def write_microbatch(frame, batch_id, *, client):
         arrival = frame.agg(F.expr('percentile_approx(unix_millis(timestamp), array(0.05D, 0.5D), 10000)')).first()[0]
         result = publish(frame.sparkSession, client, processed=count, duration=time.monotonic()-start,
                          arrival_percentiles=arrival)
+        if mongo:
+            store_events(frame, mongo, batch_id)
         LOG.info("job=realtime batch_id=%s rows=%s current_patients=%s duration_seconds=%.3f",
                  batch_id, count, result["current_patients"], time.monotonic()-start)
     finally:
@@ -231,7 +249,20 @@ def main():
     checkpoint = os.environ.get("REALTIME_CHECKPOINT_LOCATION", "")
     if not checkpoint:
         raise ValueError("REALTIME_CHECKPOINT_LOCATION must persist across restarts")
+    from spark.common import mongo as mongo_store
     client = ClickHouse()
+    mongo = mongo_store.settings("writer")
+    if mongo:
+        try:
+            mongo_client = mongo_store.connect(mongo)
+            try:
+                mongo_store.ensure_indexes(mongo_client[mongo["database"]][mongo_store.COLLECTION])
+            finally:
+                mongo_client.close()
+        except Exception:
+            if os.environ.get("MONGO_WRITE_REQUIRED", "false").lower() == "true":
+                raise
+            LOG.exception("job=realtime mongo_indexes=failed; the stream starts without MongoDB indexes")
     spark = create_spark_session("HospitalRealtime", extra_packages=(kafka_connector_package(pyspark.__version__),))
     spark.conf.set("spark.sql.shuffle.partitions", os.environ.get("STREAM_SHUFFLE_PARTITIONS", "4"))
     ensure_tables(spark)
@@ -246,7 +277,7 @@ def main():
         start_stream(events, checkpoint_location=checkpoint + "/bronze")
         (deduplicate_events(events).writeStream
             .queryName('hospital_serving')
-            .foreachBatch(lambda frame, batch_id: write_microbatch(frame, batch_id, client=client))
+            .foreachBatch(lambda frame, batch_id: write_microbatch(frame, batch_id, client=client, mongo=mongo))
             .option("checkpointLocation", checkpoint + "/serving")
             .trigger(processingTime=os.environ.get("STREAM_TRIGGER", "10 seconds")).start())
         while not spark.streams.awaitAnyTermination(5):

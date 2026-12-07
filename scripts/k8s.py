@@ -33,7 +33,7 @@ KUBECONFIG = STATE/'kubeconfig'
 GKE = None  # scripts.gke.GkeConfig, set by main() for the gke target
 IMAGES = ['hospital-lake/minio:RELEASE.2025-04-22T22-12-26Z', 'hospital-lake/iceberg-rest:1.9.0',
           'hospital-lake/spark:completion', 'trinodb/trino:483', 'clickhouse/clickhouse-server:25.8.18.1',
-          'grafana/grafana:12.2.0', 'prom/prometheus:v3.13.5']
+          'grafana/grafana:12.2.0', 'prom/prometheus:v3.13.5', 'mongo:8.0']
 
 
 def context():
@@ -91,6 +91,7 @@ def configure(settings):
         KAFKA_BOOTSTRAP_SERVERS='hospital-kafka-bootstrap:9092', KAFKA_TOPICS='hospital.events',
         KAFKA_STARTING_OFFSETS='earliest', CLICKHOUSE_URL='http://clickhouse:8123', CLICKHOUSE_USER='hospital_writer',
         GRAFANA_URL='http://grafana:3000', TRINO_URL='http://trino:8080',
+        MONGO_URL='mongodb://mongodb:27017', MONGO_DATABASE='hospital',
         SPARK_MASTER='k8s://https://kubernetes.default.svc:443', REALTIME_CHECKPOINT_LOCATION='/state/checkpoints/realtime',
         REALTIME_ICU_BEDS=settings['REALTIME_ICU_BEDS'], STREAM_MAX_OFFSETS=settings['STREAM_MAX_OFFSETS'],
         STREAM_TRIGGER=settings['STREAM_TRIGGER'], GOLD_AS_OF=settings['GOLD_AS_OF'],
@@ -100,7 +101,8 @@ def configure(settings):
         config.update(REALTIME_CHECKPOINT_LOCATION=gke.CHECKPOINT_URI, BATCH_LANDING_URI=gke.LANDING_URI)
     configmap('hospital-config', config)
     keys=['MINIO_ACCESS_KEY','MINIO_SECRET_KEY','CLICKHOUSE_PASSWORD','CLICKHOUSE_ADMIN_PASSWORD',
-          'CLICKHOUSE_GRAFANA_PASSWORD','GRAFANA_ADMIN_USER','GRAFANA_ADMIN_PASSWORD']
+          'CLICKHOUSE_GRAFANA_PASSWORD','GRAFANA_ADMIN_USER','GRAFANA_ADMIN_PASSWORD',
+          'MONGO_ADMIN_PASSWORD','MONGO_WRITER_PASSWORD','MONGO_READER_PASSWORD']
     if TARGET == 'gke':
         keys += ['HOSPITAL_SERVICE_TOKEN','HOSPITAL_ADMIN_TOKEN']
         apply([dict(apiVersion='v1',kind='Secret',metadata=dict(name='web-auth',namespace=NAMESPACE),type='Opaque',
@@ -113,6 +115,7 @@ def configure(settings):
                                       'schema.sql':(ROOT/'sql/clickhouse/live_schema.sql').read_text()})
     configmap('clickhouse-metrics', {'prometheus.xml':(ROOT/'infra/k8s/clickhouse/prometheus.xml').read_text(),
                                     'system-logs.xml':(ROOT/'infra/docker/clickhouse/system-logs.xml').read_text()})
+    configmap('mongodb-init', {'create-users.js':(ROOT/'infra/docker/mongodb/create-users.js').read_text()})
     configmap('kafka-metrics', {'metrics.yaml':'lowercaseOutputName: true\nrules:\n  - pattern: ".*"\n'})
     trino=ROOT/'infra/docker/trino'
     configmap('trino-config', {'config.properties':(trino/'config.properties').read_text(),
@@ -198,11 +201,11 @@ def deploy(settings):
     kubectl('rollout','status','statefulset/minio','--timeout=600s')
     bootstrap_job('minio-bootstrap',IMAGES[0],['bootstrap.sh'])
     kubectl('apply','-f',ROOT/'infra/k8s/prometheus/rbac.yaml')
-    for component in ['iceberg','trino','clickhouse','grafana','prometheus','kafka']:
+    for component in ['iceberg','trino','clickhouse','mongodb','grafana','prometheus','kafka']:
         apply_file(ROOT/f'infra/k8s/{component}/platform.yaml')
     apply_file(ROOT/'infra/k8s/spark/storage.yaml')
     apply_file(ROOT/'infra/k8s/kafka/producer.yaml')
-    for kind,name in [('statefulset','iceberg-rest'),('statefulset','clickhouse'),('deployment','trino'),
+    for kind,name in [('statefulset','iceberg-rest'),('statefulset','clickhouse'),('statefulset','mongodb'),('deployment','trino'),
                       ('deployment','grafana'),('deployment','prometheus')]:
         kubectl('rollout','status',kind+'/'+name,'--timeout=600s')
     bootstrap_job('clickhouse-bootstrap',IMAGES[4],['bootstrap.sh','schema.sql'])
@@ -269,7 +272,7 @@ def smoke():
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['create','deploy','status','batch','stream','smoke','produce','stop-producer',
+    parser.add_argument('action',choices=['create','deploy','status','batch','stream','mongo-backfill','smoke','produce','stop-producer',
                                           'stop','resume','delete','forward'])
     parser.add_argument('--yes',action='store_true',help='confirm delete (GKE: removes the cluster; see docs/gke.md for leftovers)')
     parser.add_argument('--env-file',type=Path,default=ROOT/'.env')
@@ -313,9 +316,16 @@ def main():
         else:create_cluster()
     elif args.action=='deploy':deploy(settings)
     elif args.action=='status':kubectl('get','pods,svc,pvc,sparkapplications')
-    elif args.action in ('batch','stream'):
+    elif args.action in ('batch','stream','mongo-backfill'):
         name='hospital-'+args.action
-        obj=yaml.safe_load((ROOT/f'infra/k8s/spark/{name}.yaml').read_text())
+        obj=yaml.safe_load((ROOT/f'infra/k8s/spark/hospital-{"stream" if args.action=="stream" else "batch"}.yaml').read_text())
+        if args.action=='mongo-backfill':
+            # Same image and settings as the batch job; only the entry point differs.
+            obj['metadata']['name']=name
+            for role in ('driver','executor'):
+                obj['spec'][role]['labels']={'app':name}
+            obj['spec']['mainApplicationFile']='local:///opt/hospital-lake/spark/batch/mongo_backfill.py'
+            obj['spec']['arguments']=[]
         image_id = run(['docker','image','inspect','--format','{{.Id}}',obj['spec']['image']],capture=True).strip()
         if TARGET=='gke':
             obj['spec']=gke.spark_application(obj['spec'])
@@ -324,7 +334,9 @@ def main():
             obj['spec'][role]['labels']['hospital-image-revision'] = image_id.split(':')[-1][:32]
         obj['spec']['executor']['instances']=args.executors
         previous_submission=None
-        if args.action=='batch':
+        if args.action=='mongo-backfill':
+            kubectl('delete','sparkapplication',name,'--ignore-not-found=true','--wait=true')
+        elif args.action=='batch':
             obj['spec']['arguments']=['--patients',str(args.patients),'--seed','42','--batch-id',args.batch_id or f'k8s-demo-{args.patients}-42']
             if TARGET=='gke':  # driver-local scratch; executors read the MinIO landing copy
                 obj['spec']['arguments']+=['--input-root','/tmp/generated']
@@ -363,8 +375,8 @@ def main():
         # Applying an existing SparkApplication spec lets its operator handle
         # resubmission; checkpoints/state are deliberately preserved.
         apply([obj])
-        wait_application(name,'COMPLETED' if args.action=='batch' else 'RUNNING',
-                         timeout=args.timeout or (3600 if args.action=='batch' else 1200),
+        wait_application(name,'RUNNING' if args.action=='stream' else 'COMPLETED',
+                         timeout=args.timeout or (1200 if args.action=='stream' else 3600),
                          previous_submission=previous_submission,
                          expected_executors=args.executors if args.action=='stream' else None)
     elif args.action=='smoke':smoke()

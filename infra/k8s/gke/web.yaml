@@ -54,6 +54,14 @@ spec:
           value: http://trino:8080
         - name: KAFKA_BOOTSTRAP_SERVERS
           value: hospital-kafka-bootstrap:9092
+        - name: MONGO_URL
+          value: mongodb://mongodb:27017
+        - name: MONGO_DATABASE
+          value: hospital
+        - name: MONGO_USER
+          value: hospital_reader
+        - name: MONGO_PASSWORD
+          valueFrom: {secretKeyRef: {name: hospital-secrets, key: MONGO_READER_PASSWORD}}
         - name: KAFKA_TOPICS
           value: hospital.events
         - name: HOSPITAL_STATE_DIR

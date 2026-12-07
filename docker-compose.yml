@@ -235,6 +235,30 @@ services:
       timeout: 3s
       retries: 24
 
+  mongodb:
+    image: mongo:8.0
+    profiles: ['realtime']
+    command: ['--wiredTigerCacheSizeGB', '0.25']
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: hospital_admin
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ADMIN_PASSWORD:-hospital_local_mongo_admin}
+      MONGO_WRITER_PASSWORD: ${MONGO_WRITER_PASSWORD:-hospital_local_mongo_writer}
+      MONGO_READER_PASSWORD: ${MONGO_READER_PASSWORD:-hospital_local_mongo_reader}
+      MONGO_DATABASE: hospital
+    ports:
+      - '127.0.0.1:${MONGO_PORT:-27017}:27017'
+    volumes:
+      - mongodb-data:/data/db
+      - ./infra/docker/mongodb/create-users.js:/docker-entrypoint-initdb.d/create-users.js:ro
+    networks: [hospital-lake]
+    mem_limit: 1g
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD', 'mongosh', '--quiet', '--eval', 'db.adminCommand("ping").ok']
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
   clickhouse-init:
     image: clickhouse/clickhouse-server:25.8.18.1
     profiles: ['realtime']
@@ -514,6 +538,7 @@ services:
     restart: unless-stopped
 
 volumes:
+  mongodb-data:
   prometheus-data:
   clickhouse-data:
   realtime-state:

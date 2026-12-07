@@ -20,6 +20,7 @@ from generators.stream_generator.daily_service import DailyService, LOCAL
 from dashboard.hospital import demo_api
 from dashboard.hospital.room_map import WARD_LABELS, snapshot
 from spark.common.clickhouse import ClickHouse
+from spark.common import mongo as mongo_store
 from spark.common.trino import query
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -41,6 +42,8 @@ class Application:
                                   visits=int(os.environ.get('SIM_DAILY_VISITS','5315')), profile=os.environ.get('SIM_PROFILE','bach-mai-v1'))
         self.trino = os.environ.get('TRINO_URL','http://trino:8080')
         self.clickhouse = ClickHouse(retries=1)
+        self.mongo_config = mongo_store.settings('reader')
+        self._mongo = None
         self.cache, self.cache_lock = {}, threading.Lock()
         self.stop = threading.Event()
         self.producer_error = None
@@ -200,9 +203,25 @@ class Application:
             return self.cached('patients-first' if paged else 'patients',load)
         return load()
 
+    def mongo_events(self):
+        """The MongoDB events collection (read-only user), or None when MongoDB is not configured."""
+        if not self.mongo_config:
+            return None
+        if self._mongo is None:
+            self._mongo = mongo_store.connect(self.mongo_config, timeout_ms=3000)
+        return self._mongo[self.mongo_config['database']][mongo_store.COLLECTION]
+
     def timeline(self, encounter):
         if not re.fullmatch(r'[A-Za-z0-9_-]{1,120}',encounter):
             raise ValueError('Mã lượt khám không hợp lệ.')
+        # One indexed lookup in the MongoDB event store; the lakehouse is the fallback.
+        try:
+            events = self.mongo_events()
+            rows = mongo_store.journey(events, encounter) if events is not None else []
+            if rows:
+                return rows
+        except Exception:  # noqa: BLE001 - MongoDB is a serving copy; Iceberg still answers
+            LOG.exception('MongoDB journey lookup failed; reading the lakehouse instead')
         rows=self.sql(f"""WITH events AS (SELECT * FROM iceberg.silver.realtime_events WHERE encounter_id='{encounter}'),
             payload AS (SELECT _event_id, json_extract(try(json_parse(from_utf8(raw_payload))), '$.payload') p
                 FROM iceberg.bronze.stream_events_raw WHERE _event_id IN (SELECT event_id FROM events))
