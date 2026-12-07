@@ -41,8 +41,11 @@ implementation, the measurements and the lessons learned, and states which
 properties were tested and which were not.
 \end{abstract}
 
-\section{Introduction}
-A hospital uses its data in two ways. Historical analysis (admissions per
+\section{Problem Definition}\label{sec:problem}
+\subsection{Selected problem}
+The selected problem is to keep the records of a hospital for historical
+analysis and, at the same time, to show the current state of the hospital from
+a stream of events. A hospital uses its data in two ways. Historical analysis (admissions per
 department, length of stay, laboratory trends) needs complete and correct data
 and must be recomputed when rules change, but it can tolerate a delay of
 minutes or hours. Operational monitoring (patients currently in the hospital,
@@ -113,7 +116,7 @@ information system, clinical decisions, data of identifiable patients and high
 availability of the serving services. Section~\ref{sec:limits} lists the
 measured limits.
 
-\section{Dataset: MIMIC-IV Clinical Database Demo}\label{sec:data}
+\subsection{Data source: MIMIC-IV Clinical Database Demo}\label{sec:data}
 MIMIC-IV is a database of real patients of a teaching hospital in the United
 States, deidentified and published on PhysioNet~\cite{johnson2023mimiciv,goldberger2000physionet}.
 Its demo version~\cite{mimicdemo} is open to anyone under the Open Database
@@ -148,7 +151,8 @@ taken outside an admission, 1{,}010 prescriptions with a dose range such as
 ``1-10'' or no route, 18{,}398 vital timestamps where one of the five measures
 was missing, and 27 bed movements without a unit.
 
-\section{System Architecture}\label{sec:architecture}
+\section{Architecture and Design}\label{sec:architecture}
+\subsection{Overall architecture}
 \begin{figure}[t]
   \centering\includegraphics[width=\linewidth]{fig-architecture.pdf}
   \caption{Record paths. Imported files go through the batch layer. Events go
@@ -208,7 +212,7 @@ Platform & Docker Compose, kind, GKE with Strimzi and the Spark Operator; Promet
 \caption{Technology choices and the reason for each.}
 \end{table}
 
-\section{Batch Layer}
+\subsection{Data flow in the batch layer}\label{sec:batch}
 \paragraph{Import and Bronze.} Imported files are read as they are and stored
 with ingestion metadata (source, ingestion time, batch identifier). Ingestion is
 idempotent per batch identifier. If a batch identifier is already committed and
@@ -283,7 +287,7 @@ Emergency & 23 & 0.8 \\
 \end{table}
 
 
-\section{Speed Layer}
+\subsection{Data flow in the speed layer}\label{sec:speed}
 In a hospital, the information system sends an event whenever something
 happens: a patient is admitted or moved, a lab result is ready, a drug is
 ordered. No live hospital feed is available to us, so historical records are
@@ -348,7 +352,7 @@ valid dose. A medication order event carries no end time, so the stream cannot
 apply that rule. Silver held all 275 encounters, and once the last patient was
 discharged the census in ClickHouse returned to zero.
 
-\section{Tracing One Admission}\label{sec:trace}
+\subsection{Component interaction: one admission}\label{sec:trace}
 Figure~\ref{fig:sequence} shows how the components interact for one admission
 event, and Table~\ref{tab:trace} follows the same event step by step. Two
 streaming queries read the same Kafka topic with separate checkpoints: query A
@@ -387,14 +391,16 @@ refresh. It is longer than the processing latency in the stress test
 \caption{One admission through the system.}\label{tab:trace}
 \end{table}
 
-\section{Implementation}\label{sec:impl}
-\paragraph{Source code.} The repository is organised by layer:
+\section{Implementation Details}\label{sec:impl}
+\subsection{Source code and documentation}
+The repository is organised by layer:
 batch, streaming, analytics, generators, SQL, dashboards, infrastructure and
 tests. The README at the root explains how to run each part,
 \code{sitemap.md} gives the purpose of every directory, and all 36 Spark and
 generator modules start with a docstring that describes what they do.
 
-\paragraph{Configuration.} Every address, credential and size is an environment
+\subsection{Environment specific configuration}
+Every address, credential and size is an environment
 variable. \code{.env.example} lists the local defaults and contains no real
 credentials. On Kubernetes the same variables come from a ConfigMap
 (\code{hospital-config}) and a Secret (\code{hospital-secrets}) that the deploy
@@ -402,12 +408,14 @@ script creates. The passwords of a GKE deployment are generated into a file that
 is not committed. The data size is a parameter of the generator, so the same
 jobs run on a laptop with thousands of patients and on GKE with millions.
 
+\subsection{Deployment strategy and monitoring}
 \paragraph{Deployment strategy.} Development follows the order local logic,
 Docker Compose, kind, GKE, so that application errors are found before
 Kubernetes errors. Manifests are kept in \code{infra/k8s} and applied by two
 scripts behind \code{make} targets. Kafka is managed by Strimzi and Spark jobs by
 the Spark Operator; stateful services use StatefulSets with volume claims;
-scheduled Gold refresh and snapshot expiry run as CronJobs.
+an hourly job that recomputes daily admissions and discharges from the
+streaming events, and snapshot expiry, run as CronJobs.
 
 \paragraph{Monitoring.} Prometheus scrapes the streaming job (rows per second,
 micro-batch duration, duplicates, late events and whether the stream is active),
@@ -418,7 +426,8 @@ Advanced Analytics and Pipeline Monitoring. The Streaming page of the website
 shows the same Prometheus series. No alert rules are configured, and logs are
 read per pod with \code{kubectl}, not aggregated.
 
-\paragraph{Testing.} 392 Python test functions in 60 unit and 14 integration
+\subsection{Testing}
+392 Python test functions in 60 unit and 14 integration
 test files (pytest, with a local Spark session for transformations) cover normalisation, validation, aggregation, the event
 contract and the website API. Integration tests run against the services: Spark
 to Iceberg, Trino over Iceberg, Kafka to Spark, ClickHouse serving and the web
@@ -441,7 +450,7 @@ depends mainly on the encounter type, so the model learns the rule of the
 generator: it demonstrates Spark MLlib on the lakehouse, not clinical
 prediction.
 
-\section{Deployment Environment}
+\subsection{Deployment environment}\label{sec:env}
 \begin{table}[h]
 \centering\small
 \begin{tabularx}{\linewidth}{@{}lXX@{}}
@@ -451,7 +460,7 @@ Machines & 1 machine: 16 vCPU, 15\,GB RAM, 226\,GB disk & 4 VMs (2 vCPU, 8\,GB e
 Orchestration & Docker Compose, 11 containers & Kubernetes with Strimzi and the Spark Operator \\
 Object storage & MinIO, one drive & MinIO on 4 nodes, one erasure set \\
 Kafka & 1 broker & 3 brokers on 3 nodes, 3 replicas, writes need 2 \\
-Scheduled jobs & Gold every hour, snapshot expiry every 6 hours & the same, as CronJobs \\
+Scheduled jobs & daily admissions from the stream every hour, snapshot expiry every 6 hours & the same, as CronJobs \\
 Website & behind a Cloudflare Worker (login, list of permitted API paths) & behind an nginx gateway with the same rules and a Google HTTPS load balancer \\
 \bottomrule
 \end{tabularx}
@@ -491,8 +500,9 @@ and 4.59\,GB of Iceberg data files. Silver and Gold were then rebuilt from all
 of Bronze (Section~\ref{sec:large}).
 
 \section{Experiments and Benchmarks}
-Every number below was measured by a script, and its raw output is kept in the
-repository. The load tests use generated data, because 100 real patients are
+Every number below comes from a script or from the metadata of the Iceberg
+tables, and its raw output is kept in the repository: \code{artifacts/README.md}
+maps each number to its file. The load tests use generated data, because 100 real patients are
 too few. Each configuration was run once, on a single host or a small cluster,
 so the results describe the behaviour of one run; they do not measure variance
 or maximum capacity. Table~\ref{tab:results} summarises them.
