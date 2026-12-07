@@ -76,6 +76,8 @@ const PAGES = ['/','/dashboard.html','/patients.html','/manual.html','/batch.htm
       const hrefs = await page.locator('header nav a').evaluateAll(links => links.map(a => a.getAttribute('href')));
       assert.deepEqual(hrefs, PAGES, url);
       assert.equal(await page.locator('header nav a[aria-current=page]').getAttribute('href'), url);
+      const links = await page.locator('a[href]').evaluateAll(as => as.map(a => a.getAttribute('href')));
+      for (const href of links) assert.ok(PAGES.includes(href.split(/[?#]/)[0] || url) || /^https?:/.test(href), url+' links to '+href);
       await page.waitForLoadState('networkidle');
       for (const width of [1440,390]) {
         await page.setViewportSize({width,height:900});
