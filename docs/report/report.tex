@@ -146,8 +146,8 @@ was missing, and 27 bed movements without a unit.
   \centering\includegraphics[width=\linewidth]{fig-architecture.pdf}
   \caption{Record paths. Imported files go through the batch layer. Events go
   through Kafka and Structured Streaming, which writes its own Bronze and Silver
-  tables in the same Iceberg catalog and publishes serving snapshots to
-  ClickHouse.}
+  tables in the same Iceberg catalog, publishes serving snapshots to
+  ClickHouse and stores every accepted event as a document in MongoDB.}
   \label{fig:architecture}
 \end{figure}
 
@@ -155,7 +155,7 @@ was missing, and 27 bed movements without a unit.
 layer, which writes the Bronze, Silver and Gold tables. Events feed the speed
 layer, which writes separate tables (\code{bronze.stream\_events\_raw},
 \code{silver.realtime\_events} and \code{silver.realtime\_encounters}) and
-publishes snapshots to ClickHouse. Both layers use the same Iceberg REST catalog
+publishes snapshots to ClickHouse and event documents to MongoDB. Both layers use the same Iceberg REST catalog
 and the same MinIO storage, so Trino queries batch and streaming tables with the
 same SQL interface. They do not write the same tables, and the streaming state
 starts empty instead of being initialised from the batch tables.\par}
@@ -167,6 +167,14 @@ periodically, and reading these small tables from ClickHouse avoids a query on
 the lakehouse at every refresh. The time from an event to its appearance on a
 dashboard is a different quantity, discussed in Section~\ref{sec:trace} and
 measured in Section~\ref{sec:stress}.
+
+MongoDB keeps every accepted stream event as one document, keyed by the event
+identifier. Events of different types carry different payload fields, and a
+document keeps the whole event without a fixed schema. The website reads the
+journey of a patient (all events of one visit in time order) from MongoDB with
+one indexed lookup instead of a Trino query that joins Silver events with Bronze
+payloads. Like ClickHouse, MongoDB is a serving copy: a Spark job can rebuild it
+from Iceberg.
 
 The design follows the Lambda architecture, with one difference from its classic
 form: the two layers are not merged into one serving view. The website and
@@ -185,6 +193,7 @@ Batch and streaming compute & Apache Spark 3.5.5 with Structured Streaming~\cite
 Transport & Apache Kafka (KRaft)~\cite{kreps2011kafka}; on GKE 3 brokers and 3 replicas per partition & A durable log: a restarted job resumes from its committed offsets, and keying by patient keeps the events of one patient in order \\
 Historical queries & Trino~\cite{sethi2019presto} & Distributed SQL over Iceberg without copying data \\
 Realtime serving & ClickHouse~\cite{schulze2024clickhouse} & Column store for frequent dashboard queries over small aggregate tables \\
+Event store (NoSQL) & MongoDB 8.0, one replica & Documents keep each event whole; indexes on visit, patient and event type answer lookups without a scan \\
 Visualisation & Grafana dashboards generated from code; a website with an API & Dashboards can be recreated from the repository \\
 Platform & Docker Compose, kind, GKE with Strimzi and the Spark Operator; Prometheus & Compose for development; Kubernetes schedules services across nodes, restarts failed pods and keeps state on volumes \\
 \bottomrule
@@ -198,13 +207,11 @@ MinIO takes the place of HDFS: it is a distributed object store with the S3
 interface, and on GKE it spreads data and parity over four drives on four nodes,
 so it keeps accepting writes after the loss of one drive
 (Section~\ref{sec:node}). Kafka is the message queue. The NoSQL database is
-ClickHouse. It is queried with SQL, but its storage model is not relational: it
-stores every column separately, has no multi-row transactions and no foreign
-keys, and holds the realtime state. We considered a document store such as
-MongoDB. Every operational query aggregates a time window over a few columns,
-for example admissions per department in the last five minutes, and a column
-store answers it without reading whole documents. Patient records stay in
-Iceberg. Everything runs on Kubernetes (GKE).
+MongoDB, a document store that holds every accepted stream event and answers
+questions about one patient or one visit. ClickHouse, a column store, serves the
+aggregates over time windows, for example admissions per department in the last
+five minutes. Iceberg stays the source of truth for both. Everything runs on
+Kubernetes (GKE).
 
 \section{Batch Layer}
 \paragraph{Import and Bronze.} Imported files are read as they are and stored
@@ -314,9 +321,21 @@ admission or transfer after discharge is rejected with a reason), merged into
 the Silver event and encounter tables, and summarised into a versioned
 ClickHouse snapshot. A snapshot version is published only after all of its
 tables are written, so a dashboard never reads part of a batch.
+\item \textbf{Event store.} After the snapshot, the executors write the accepted
+events of the batch to MongoDB in bulk. The document identifier is the event
+identifier and an existing document is never changed, so a batch that is
+processed again adds no document. If MongoDB is unavailable, the error is logged
+and the stream continues; the events stay in Iceberg, and a Spark backfill job
+copies them later. The same job filled MongoDB with the events streamed before
+it was deployed.
 \end{itemize}
 
 The two queries are retry safe individually, but they are not one transaction.
+
+\paragraph{Event store on GKE.} The backfill copied \pending{XX} accepted events
+from Iceberg to MongoDB in \pending{XX}\,s, and a second run added no document.
+The journey of one visit took \pending{XX}\,ms from MongoDB and \pending{XX}\,s
+through Trino.
 
 \paragraph{Replaying MIMIC-IV.} We replayed all 275 admissions, 34{,}066 events,
 into a clean stack at 360{,}000 times real speed with 0.4\,s between
@@ -357,7 +376,7 @@ refresh. It is longer than the processing latency in the stress test
 \section{Implementation}\label{sec:impl}
 \paragraph{Source code.} The repository is organised by layer:
 \code{spark/batch} (Bronze, Silver and Gold jobs), \code{spark/streaming} (Kafka
-reader, Bronze ledger, realtime state, ClickHouse sink), \code{spark/analytics}
+reader, Bronze ledger, realtime state, ClickHouse and MongoDB sinks), \code{spark/analytics}
 and \code{spark/ml} (the features of Section~\ref{sec:spark}), \code{generators}
 (synthetic data, MIMIC-IV import and replay), \code{sql} (Iceberg, Trino and
 ClickHouse schemas and queries), \code{dashboard} (Grafana dashboards generated
@@ -391,7 +410,7 @@ Advanced Analytics and Pipeline Monitoring. The Streaming page of the website
 shows the same Prometheus series. No alert rules are configured, and logs are
 read per pod with \code{kubectl}, not aggregated.
 
-\paragraph{Testing.} 376 unit tests (pytest, with a local Spark session for
+\paragraph{Testing.} 392 unit tests (pytest, with a local Spark session for
 transformations) cover normalisation, validation, aggregation, the event
 contract and the website API. Integration tests run against the services: Spark
 to Iceberg, Trino over Iceberg, Kafka to Spark, ClickHouse serving and the web
@@ -718,8 +737,9 @@ page reported that the data source was not ready.
 keeps more queries running at the same time.
 \paragraph{Final solution.} The Trino client now cancels its query when it times
 out or fails, the page sends one request at a time and stops polling after
-discharge, and a poll runs every 15\,s. The gateway allows only a fixed list of
-API paths. Each dashboard panel reads its own source, so one failed source shows
+discharge, and a poll runs every 15\,s. The journey itself is now read from MongoDB
+with an index lookup, and Trino is only the fallback. The gateway allows only a
+fixed list of API paths. Each dashboard panel reads its own source, so one failed source shows
 an error without emptying the other panels.
 \paragraph{Key takeaways.} A caller owns its query until it ends or is
 cancelled, and concurrency has to be bounded where requests start.
@@ -790,13 +810,16 @@ a file.
 
 \subsection*{Lesson 10: Enforce read only access in the engine (security and governance)}
 \paragraph{Problem description.} The website offers a SQL console for the
-demonstration, so anyone who logs in can send SQL to Trino and ClickHouse.
+demonstration, so anyone who logs in can send SQL to Trino and ClickHouse and
+aggregation pipelines to MongoDB.
 \paragraph{Approaches tried.} The API accepts only statements that start with
 \code{SELECT}, \code{WITH}, \code{SHOW}, \code{DESCRIBE} or \code{EXPLAIN}, but a
 check on the text alone can be bypassed.
 \paragraph{Final solution.} The console user of Trino sees only a read only
 catalog, and access rules deny writes, table procedures and session overrides.
 ClickHouse uses a read only user limited to 120\,s and 500\,MB per query.
+MongoDB pipelines run as a user with only the read role, limited to 20\,s, and
+the API refuses stages that write or run server side code.
 Changes go only through fixed API paths behind a login. Credentials are stored
 in Kubernetes Secrets and in a file outside Git. Patient names and citizen
 numbers are synthetic, and the numbers use a province code that does not exist.

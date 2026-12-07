@@ -18,6 +18,7 @@
 \node[store, minimum width=36mm, anchor=west] (lake) at ([xshift=14mm]ss.east |- sb) {Iceberg on MinIO\\\scriptsize Bronze / Silver / Gold};
 \node[store, minimum width=36mm, anchor=west] (ch) at ([xshift=14mm]ss.east) {ClickHouse\\\scriptsize serving snapshots};
 % serving
+\node[store, minimum width=36mm, below=8mm of ch] (mongo) {MongoDB\\\scriptsize event documents};
 \node[serve, right=of lake] (trino) {Trino\\\scriptsize historical SQL};
 \node[serve, right=of ch] (api) {Website API\\\scriptsize nginx gateway};
 \node[serve, right=12mm of $(trino)!0.5!(api)$] (graf) {Grafana};
@@ -29,6 +30,8 @@
 \draw[flow] (ss) -- (ch);
 \draw[flow] (lake) -- (trino);
 \draw[flow] (ch) -- (api);
+\draw[flow] (ss.south) |- (mongo.west);
+\draw[flow] (mongo.east) -| node[lbl, pos=0.25, below] {journeys} (api.south);
 \draw[flow] (trino) -- (api);
 \draw[flow] (trino) -- (graf);
 \draw[flow] (ch) -- (graf);
@@ -38,6 +41,6 @@
 \node[fit=(sim)(kafka)(ss), fill=cbBlue!8, rounded corners, inner sep=6pt, label={[lbl]below:Speed layer}] {};
 \node[fit=(trino)(api)(graf), fill=cbGreen!6, rounded corners, inner sep=6pt, label={[lbl]above:Serving}] {};
 \end{scope}
-\node[lbl, below=12mm of ss, text width=16cm] (k8s) {Kubernetes (kind for development; GKE for the distributed run): Strimzi for Kafka, Spark Operator for Spark, Prometheus metrics. On GKE: 4-drive MinIO, 3 Kafka brokers (RF 3, min ISR 2), checkpoints on MinIO through S3A.};
+\node[lbl, below=14mm of mongo.south -| ss, text width=16cm] (k8s) {Kubernetes (kind for development; GKE for the distributed run): Strimzi for Kafka, Spark Operator for Spark, Prometheus metrics. On GKE: 4-drive MinIO, 3 Kafka brokers (RF 3, min ISR 2), checkpoints on MinIO through S3A.};
 \end{tikzpicture}
 \end{document}
