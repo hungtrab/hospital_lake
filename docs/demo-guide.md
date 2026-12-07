@@ -26,7 +26,7 @@ should be running* (`infra/k8s/...`), and it keeps that true.
 |---|---|---|
 | Namespace | `hospital-lake` | everything of the project in one place |
 | Deployment | `trino`, `grafana`, `web`, `hospital-api` | stateless services; a crashed pod is recreated |
-| StatefulSet + PVC | `minio-0..3`, `clickhouse` | services with data; each pod keeps its own disk after restarts |
+| StatefulSet + PVC | `minio-0..3`, `clickhouse`, `mongodb` | services with data; each pod keeps its own disk after restarts |
 | Operator: Strimzi | `kafka/hospital` (3 brokers), topic `hospital.events` | Kafka declared as YAML instead of installed by hand |
 | Operator: Spark Operator | `SparkApplication hospital-batch`, `hospital-stream` | Spark driver and executors started as pods, restarted on failure |
 | ConfigMap / Secret | Prometheus config, MinIO/ClickHouse passwords | configuration and credentials outside the code |
@@ -73,50 +73,137 @@ export KUBECONFIG=$PWD/results/gke/kubeconfig HOSPITAL_K8S_TARGET=gke
 Even when paused, the persistent disks and the static IP are still billed
 (a few USD per day).
 
-## 5. The demo, step by step
+## 5. The demo, tab by tab
 
-The timed presenter version, with what to say at each step, is
-[demo-script.md](demo-script.md).
+All data is synthetic. Open the website and log in; the menu at the top has
+seven tabs. The language button switches English and Vietnamese.
 
-The cluster is assumed to be running already (`make gke-status`; all commands
-in [cmd.md](cmd.md)). Open the website and log in. The top menu is the demo:
-Overview · Dashboard · Patients · Manual entry · Batch import · Streaming ·
-SQL. About ten minutes in this order:
+### Before the audience arrives (15 minutes before)
 
-1. **Streaming**: click **Start stream**. *Events sent* grows; **Dashboard**
-   (speed layer: in hospital, ICU, admissions and discharges in the last five
-   minutes) changes within a minute, and its Gold tables show the batch-layer
-   history. Below the stream controls, Prometheus shows Kafka
-   backlog, rows processed per second, micro-batch duration, duplicates and
-   late events dropped, and whether the stream is up (hover a card for its
-   PromQL).
-2. **Manual entry**: **Fill example** → **1. Admit** → **2. Transfer to
-   ICU** → **3. Discharge**. Each click is one Kafka event; the journey on the
-   right is read back from the MongoDB event store (one indexed lookup; Trino
-   over Iceberg is the fallback) and each step appears one to three minutes
-   after the click. The same patient is on **Patients** (search its
-   `P-MAN-DEMO-…` ID).
-3. **Batch import**: **Import example batch** (about a minute) writes 15
-   synthetic patients with deliberate errors into Bronze under a new batch ID
-   and shows SQL versions of the Silver checks (e.g. one duplicate encounter,
-   one non-canonical department) and five sample patients. Below: rows, files
-   and size of every Iceberg table on MinIO and every ClickHouse table
-   (**View** shows 20 rows), and the document count of the MongoDB `events`
-   collection.
-4. **SQL**: the read-only console: choose **Engine** and an **Example**, click **Run**. On Trino it
-   only sees the `lakehouse` catalog (the Iceberg tables, read-only in the
-   connector; writes, `ALTER TABLE ... EXECUTE` and session overrides are
-   denied by Trino). On ClickHouse it runs as the read-only Grafana user (at
-   most 120 s and 500 MB per query). On MongoDB the query is a JSON
-   aggregation pipeline (e.g. *Events per type*) run as `hospital_reader`,
-   which has only the read role; `$out`, `$merge` and server side JavaScript
-   are refused. Typing `DROP TABLE ...` is refused.
-5. **Grafana**: `/grafana/` on the same site, log in with `GRAFANA_ADMIN_USER` /
-   `GRAFANA_ADMIN_PASSWORD` from `results/gke/gke.env`. Dashboards: Hospital
-   Overview, Realtime Operations, Historical Analytics, Advanced Analytics,
-   Pipeline Monitoring.
-6. End on **Streaming** → **Flush**: pauses the generator and discharges
-   the stays opened on the website.
+| Check | How | Expected |
+|---|---|---|
+| Pods | `kubectl get pods -n hospital-lake -o wide` | all `Running`, spread over four VMs; `mongodb-0` ready |
+| Stream job | `kubectl get sparkapplication -n hospital-lake` | `hospital-stream` RUNNING |
+| Quiet start | **Streaming** tab | generator paused, Kafka backlog near 0 |
+| Warm the slow pages | open **Batch import** once, then **SQL** → Trino → *Admissions per department (Gold)* → **Run** | the storage table and the query result appear (the first load takes about 30 s) |
+
+### Overview
+
+- **Enter:** nothing. Do not press *Start simulation* here; the stream is
+  started from the **Streaming** tab.
+- **Shows:** the simulated hospital today: inpatients by department, lab
+  results today.
+- **Say:** "A synthetic hospital of about 5,300 visits a day, calibrated on
+  published yearly figures."
+
+### Streaming
+
+- **Click:** **Start stream**. At the end of the demo, **Flush**, then confirm.
+- **Shows:** *Events sent* grows. Below, Prometheus cards for the last
+  30 minutes: Kafka backlog, rows processed per second, micro-batch duration,
+  duplicates, late events and whether the stream is up (hover a card for its
+  PromQL).
+- **Say:** "The speed layer: events go to Kafka, Spark Structured Streaming
+  reads them in micro-batches and writes Iceberg, ClickHouse and MongoDB."
+- **Flush** pauses the generator and discharges the stays opened on the website,
+  as ordinary Kafka events; nothing is deleted.
+
+### Manual entry
+
+| Field | Enter |
+|---|---|
+| Demo patient code | click **Fill example**: it writes `DEMO-` and 5 digits, e.g. `DEMO-48213` (capital letters, digits and `-`, at most 24) |
+| Age (optional) | 67 (filled by the example) |
+| Condition group (optional) | the first group (filled by the example) |
+| Admitting department | Internal medicine (filled by the example) |
+
+- **Click in order:** **1. Admit** → wait until the admission is in the journey
+  → **2. Transfer to ICU** → **3. Discharge**. Each button is one Kafka event and
+  unlocks the next one.
+- **Shows:** the line above the journey gives the patient: name, patient ID
+  `P-MAN-DEMO-48213`, department and bed. Each step appears in the journey on
+  the right one to three minutes after the click (the page checks every 15 s).
+- **Say:** "The journey is read from MongoDB: one index lookup on the visit
+  instead of a lakehouse scan."
+- **Note the patient ID** for the **Patients** and **SQL** tabs.
+
+### Batch import
+
+- **Click:** **Import example batch** (about a minute). **View** next to a table
+  shows 20 rows. **Refresh** reloads the sizes.
+- **Shows:** 15 synthetic patients with deliberate errors written to the Bronze
+  tables under a new batch ID, the Silver quality checks as SQL (one duplicate
+  encounter, one non canonical department and others), five sample patients.
+  Below: rows, files and size of every Iceberg table on MinIO, every ClickHouse
+  table, and the MongoDB `events` collection (documents, size, indexes).
+- **Say:** "The batch layer: Bronze keeps what arrived, Silver rejects bad rows
+  with a reason, Gold aggregates. Iceberg on MinIO is the source of truth;
+  ClickHouse and MongoDB are serving copies."
+
+### Dashboard
+
+- **Enter:** nothing; **Refresh** if needed.
+- **Shows:** top, *Right now · speed layer* from ClickHouse (in hospital, ICU,
+  admissions and discharges in the last five minutes); bottom, *History · batch
+  layer (Gold)* through Trino; then the data path.
+- **Say:** "Lambda architecture: the two layers are served side by side."
+
+### Patients
+
+| Field | Enter |
+|---|---|
+| Search | the code from **Manual entry**, e.g. `DEMO-48213` (a part of the code is enough) |
+| Status, department, lab, dates | leave empty; or Status *Inpatient* to list current stays |
+
+- **Click** the visit to open its journey; **Close** to return.
+- **Say:** "Every visit can be found by patient or visit code."
+
+### SQL
+
+Choose **Engine**, then **Example**, then **Run**. The text box can be edited.
+
+| Engine | Example to run | Shows |
+|---|---|---|
+| Trino · Iceberg lakehouse | *Admissions per department (Gold)* | historical admissions and mean stay from Gold |
+| Trino · Iceberg lakehouse | *Quarantine reasons (Silver)* | rejected rows per entity and reason |
+| ClickHouse · serving | *Current hospital state* | the live census that the dashboard shows |
+| MongoDB · event store | *Events per type* | number of stored events per event type |
+| MongoDB · event store | *Admissions per department* | admissions counted from the documents |
+
+Two things to type:
+
+- MongoDB, the events of the manual patient (a JSON object is a filter):
+  `{"patient_id": "P-MAN-DEMO-48213"}`
+- Trino, to show that the console is read only: `DROP TABLE lakehouse.gold.department_daily_metrics`
+  is refused before it reaches Trino. On MongoDB, `[{"$out": "copy"}]` is refused
+  the same way.
+
+- **Say:** "Trino answers historical SQL over Iceberg, ClickHouse the live
+  aggregates, MongoDB the events as documents. All three users are read only
+  in the engine, not only in the website."
+
+### Recommended order (about 8 minutes)
+
+1. Terminal: `kubectl get pods -n hospital-lake -o wide` (Kubernetes, pods on four VMs).
+2. **Streaming** → **Start stream**.
+3. **Manual entry** → **Fill example** → **1. Admit** (it takes one to three minutes, so move on).
+4. **Batch import** → **Import example batch**, then the storage table.
+5. **Dashboard**.
+6. **SQL**: Trino *Admissions per department (Gold)*, then MongoDB *Events per type*.
+7. **Manual entry** → **2. Transfer to ICU** → **3. Discharge**; the journey grows.
+8. **Patients**: search the `DEMO-` code.
+9. **Streaming** → **Flush**.
+
+If a step is slow: the journey waits for the next micro-batch, so show
+**Streaming** (rows per second) and come back; if the storage table is still
+loading, continue with **Dashboard**; if a page says the data source is not
+ready, run the same query on **SQL** or show the slide with the measured
+results.
+
+Grafana is at `/grafana/` on the same site (login `GRAFANA_ADMIN_USER` /
+`GRAFANA_ADMIN_PASSWORD` from `results/gke/gke.env`): Hospital Overview,
+Realtime Operations, Historical Analytics, Advanced Analytics, Pipeline
+Monitoring.
 
 Large batch (outside the website):
 
