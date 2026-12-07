@@ -34,6 +34,7 @@
 \node[box]   (ss)    at (2*\colgap,-\rowgap)   {Structured\\[-1pt]Streaming};
 \node[store] (ch)    at (3*\colgap,-\rowgap)   {ClickHouse\\[-1pt]{\scriptsize serving snapshots}};
 \node[serve] (api)   at (4*\colgap,-\rowgap)   {Website API};
+\node[store] (mongo) at (3*\colgap,-1.62*\rowgap) {MongoDB\\[-1pt]{\scriptsize event documents}};
 \node[serve, text width=1.7cm] (graf) at (4*\colgap+1.95,-0.5*\rowgap) {Grafana};
 % flows
 \draw[flow] (gen) -- (sb);
@@ -43,17 +44,19 @@
 \draw[flow] (kafka) -- (ss);
 \draw[flow] (ss) -- (ch);
 \draw[flow] (ch) -- (api);
+\draw[flow] (ss.south) |- (mongo.west);
+\draw[flow] (mongo.east) -| node[sub, pos=0.25, below] {journeys} ([xshift=-6mm]api.south);
 \draw[flow] (ss) -- node[sub, above, sloped] {Bronze, Silver} (lake);
 \draw[flow] (trino) -- (api);
 \draw[flow] (trino.east) -| (graf.north);
-\draw[flow] (ch.south) -- ++(0,-0.4) -| (graf.south);
+\draw[flow] ([xshift=6mm]ch.south) -- ++(0,-0.3) -| (graf.south);
 % layer bands
 \begin{scope}[on background layer]
 \node[fit=(gen)(sb), fill=cbOrange!12, rounded corners, inner sep=5pt,
       label={[lbl, anchor=south west]north west:Batch layer}] {};
 \node[fit=(sim)(kafka)(ss), fill=cbBlue!9, rounded corners, inner sep=5pt,
       label={[lbl, anchor=north west]south west:Speed layer}] {};
-\node[fit=(lake)(ch), fill=black!4, rounded corners, inner sep=5pt,
+\node[fit=(lake)(ch)(mongo), fill=black!4, rounded corners, inner sep=5pt,
       label={[lbl, anchor=south]north:Storage}] {};
 \node[fit=(trino)(api)(graf), fill=cbGreen!7, rounded corners, inner sep=5pt,
       label={[lbl, anchor=south]north:Serving}] {};

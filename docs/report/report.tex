@@ -327,10 +327,15 @@ it was deployed.
 
 The two queries are retry safe individually, but they are not one transaction.
 
-\paragraph{Event store on GKE.} The backfill copied \pending{XX} accepted events
-from Iceberg to MongoDB in \pending{XX}\,s, and a second run added no document.
-The journey of one visit took \pending{XX}\,ms from MongoDB and \pending{XX}\,s
-through Trino.
+\paragraph{Event store on GKE.} The backfill read 53{,}779 accepted events
+from Iceberg and wrote them to MongoDB in 446\,s with two executors; 53{,}320 were
+new, and the live stream had already written the others. The streaming tables
+hold many small files (8{,}808 data files for 54{,}114 Bronze rows), so the job
+merges them into eight partitions and reads them once. A second run took 416\,s.
+For every event before a fixed cutoff, Silver and MongoDB then held the same
+53{,}927 events, so no event was missing or stored twice. For five visits, the
+journey took a median of 3.1\,ms from MongoDB (at most 5.2\,ms) and 4.8\,s
+through Trino (at most 31.4\,s), with the same events on both paths.
 
 \paragraph{Replaying MIMIC-IV.} We replayed all 275 admissions, 34{,}066 events,
 into a clean stack at 360{,}000 times real speed with 0.4\,s between
