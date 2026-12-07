@@ -221,7 +221,7 @@ help:
 
 setup:
 	@test -f .env || cp .env.example .env
-	$(PYTHON) -m pip install -r requirements.txt
+	$(PYTHON) -m pip install -r requirements-spark.txt
 
 config:
 	$(COMPOSE) config --quiet
@@ -265,8 +265,9 @@ smoke-minio:
 	@address=$$($(COMPOSE) port minio 9000) && test -n "$$address" && curl --fail --silent --show-error --max-time 10 "http://$$address/minio/health/ready"
 	@printf '%s\n' 'PASS: MinIO readiness checks succeeded inside the container and through the published port.'
 
+# Spark workers must use the same interpreter as the driver (local Spark in the tests).
 test:
-	$(PYTHON) -m pytest tests/unit tests/integration -q
+	PYSPARK_PYTHON=$$(command -v $(PYTHON)) PYSPARK_DRIVER_PYTHON=$$(command -v $(PYTHON)) $(PYTHON) -m pytest tests/unit tests/integration -q
 
 trino-config:
 	$(COMPOSE) config --quiet
