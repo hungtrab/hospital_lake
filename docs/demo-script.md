@@ -1,97 +1,40 @@
-# Checkpoint 1 demo script (26/10)
+# Demo script (about 8 minutes)
 
-What the checkpoint shows: executable code in Git, data flowing through the
-batch layer (Bronze → Silver → Gold on MinIO + Iceberg), historical SQL through
-Trino, and the system architecture (`docs/architecture.md`). All data is
-synthetic.
+The live part of the final presentation, in the order of the "Live System
+Demonstration" slide. Each step says what to click, what to say and what the
+audience should see. Operator details (start, stop, failures) are in
+[demo-guide.md](demo-guide.md).
 
-The whole flow is scripted:
+## 15 minutes before
 
-```bash
-git clone https://github.com/hungtrab/hospital_lake.git && cd hospital_lake
-python3 -m venv .venv && make setup PYTHON=.venv/bin/python
-.venv/bin/python -m pip install -r requirements-spark.txt   # local Spark unit tests
-PYTHON=.venv/bin/python scripts/checkpoint_demo.sh          # batch gate
-STREAM=1 PYTHON=.venv/bin/python scripts/checkpoint_demo.sh # + Kafka producer
-```
+| Check | Command or page | Expected |
+|---|---|---|
+| Cluster and pods | `make gke-status` | every pod `Running`, `hospital-stream` RUNNING |
+| Stream starts from a quiet state | **Streaming** | generator paused, Kafka backlog near 0 |
+| Warm the slow pages | open **Batch import** and **SQL** once (Trino example) | storage table and query results appear |
+| Terminal ready | `kubectl get pods -n hospital-lake -o wide` | pods spread over the four VMs |
 
-Requirements: Docker Compose v2, Python 3 with the requirements files, Java 17
-for the local Spark unit tests (`JAVA_HOME`; without PySpark they are skipped).
-Batch jobs themselves run inside the Compose Spark image. If ports 9000/9001/8080/9092 are taken, change
-`MINIO_API_PORT`, `MINIO_CONSOLE_PORT`, `TRINO_PORT`, `KAFKA_PORT` in `.env`
-(not `docker-compose.yml`).
+## The script
 
-## Steps and expected output
+| Time | Page and action | What to say | What the audience sees |
+|---|---|---|---|
+| 0:00 | Terminal: `kubectl get pods -n hospital-lake -o wide` | "Everything runs on GKE: three Kafka brokers, four MinIO pods, Spark driver and executors on different VMs." | pods on four nodes |
+| 0:40 | **Streaming** → **Start stream** | "This is the speed layer. Events go to Kafka, Spark Structured Streaming reads them every few seconds." | *Events sent* grows; Prometheus cards show rows per second and Kafka backlog |
+| 1:30 | **Manual entry** → **Fill example** → **1. Admit** | "One admission is one Kafka event. It will appear in one to three minutes, so we continue meanwhile." | the event is accepted |
+| 2:00 | **Batch import** → **Import example batch** | "This is the batch layer. Fifteen synthetic patients with deliberate errors go into Bronze. Silver rejects bad rows and keeps the reason." | Bronze rows written; checks show one duplicate encounter and one non canonical department |
+| 3:00 | Same page, storage table | "Iceberg tables on MinIO hold the history, ClickHouse the live aggregates, MongoDB one document per event." | file counts and sizes per layer; MongoDB document count |
+| 3:40 | **Dashboard** | "Top: the speed layer from ClickHouse. Bottom: Gold history through Trino. Two layers, served side by side." | census and recent admissions; Gold tables |
+| 4:30 | **SQL**, Trino, *Admissions per department (Gold)* → **Run** | "Historical SQL on the lakehouse." | rows from Gold |
+| 5:00 | **SQL**, MongoDB, *Events per type* → **Run** | "Our NoSQL store: the same events as documents, queried with an aggregation pipeline." | counts per event type |
+| 5:30 | **Manual entry** → **2. Transfer to ICU** → **3. Discharge** | "Back to our patient: the journey is read from MongoDB with one index lookup." | admission now visible in the journey; next steps follow |
+| 6:30 | **Patients**, search the `P-MAN-DEMO-...` ID | "The same visit, found by patient." | the visit with its journey |
+| 7:15 | **Streaming** → **Flush** | "Flush discharges what we opened, through Kafka like any other event. Nothing is deleted." | census returns toward its previous value |
 
-Numbers below are from the default dataset (`PATIENTS=1000 SEED=42`) measured
-on 25/10. The same seed gives the same numbers on any machine.
+## If something is slow
 
-### 1. Architecture (slides / `docs/architecture.md`)
-
-Lambda layers: batch (Spark → Iceberg Bronze/Silver/Gold → Trino) and speed
-(producer → Kafka → Structured Streaming → Bronze; ClickHouse/Grafana are
-Week 5). Point out which parts run today and which are planned.
-
-### 2. Services — `make up`
-
-`docker compose ps` lists `minio`, `iceberg-rest` and `trino` as healthy.
-MinIO console: `http://localhost:${MINIO_CONSOLE_PORT}` (bucket `warehouse`).
-
-### 3. Batch layer — `make batch`
-
-| Step | Expected |
-|---|---|
-| `generate-data` | 6 Parquet files in `data/generated/` plus `manifest.json` |
-| `bootstrap-bronze` | `PASS: bronze.<entity>_raw schema/partition/metadata` × 6 |
-| `batch-bronze-docker` | first run appends; rerun reports `"status": "skipped"` (idempotent per batch ID) |
-| `verify-bronze` | `PASS patients: rows=1000`, `encounters: rows=3094`, `lab_results: 12839`, `medications: 6149`, `vitals: 9261`, `bed_events: 3938` |
-| `batch-silver-docker` | valid / quarantine: encounters 3058 / 5, lab_results 12719 / 12, medications 6139 / 10, vitals 9248 / 13, bed_events 3934 / 4 |
-| `gold-docker` | `hospital_hourly_metrics` 14343, `department_daily_metrics` 2373, `lab_daily_metrics` 3258, `icu_occupancy` 14343 rows |
-
-Talking points: Bronze keeps raw rows plus `_batch_id`/`_ingested_at`; Silver
-collapses exact duplicates, canonicalizes department aliases and quarantines
-bad rows with reason codes instead of dropping them; Gold is a full,
-deterministic recomputation at `GOLD_AS_OF`.
-
-### 4. Historical analytics — `make query`
-
-Runs the 11 statements in `sql/trino/queries.sql` and ends with
-`11/11 queries returned rows`; any SQL error or empty result exits non-zero.
-Highlights to show:
-
-- query 7 — average length of stay by department (ICU ≈ 187 h);
-- query 8 — abnormal lab rate by test (Glucose ≈ 0.278);
-- query 9 — monthly ICU utilization against 20 configured beds (the
-  2026-09 bucket is only the single cutoff hour at `GOLD_AS_OF`);
-- query 10 — one patient's encounter history joined with lab results;
-- query 11 — data-quality view: quarantined rows by entity and reason
-  (`DISCHARGE_BEFORE_ADMISSION` 5 encounters → 39 child rows `UNKNOWN_ENCOUNTER`).
-
-Ad-hoc: `docker compose exec trino trino` then e.g.
-`SHOW TABLES FROM iceberg.silver;`.
-
-### 5. Speed layer (bonus) — `STREAM=1`
-
-`make kafka-up` creates `hospital.events` and `hospital.dlq` (3 partitions);
-`make kafka-smoke` prints `PASS: 24 simulator events, patient keys/partitions, ...`;
-`make produce RATE=100 DURATION=10` sends 1000 events including intentional
-late/duplicate/invalid ones (counted in its progress log) and exits 0;
-any failed delivery is logged as `delivery_failures` and exits 1. The Kafka →
-Structured Streaming → Bronze reader runs with `make stream-bronze-docker`;
-`make stream-gate` is the Week 4 gate (1000 events/s for 10 minutes; measured
-25/10: 600,000 messages in Bronze exactly once; the one-core reader runs at
-~950 events/s, so lag grows during the run and cleared within ~103 s after the
-producer stopped). It takes about 12 minutes, so show its saved summary
-(`results/stream-gate.json`) rather than running it live.
-
-### 6. Tests — `make test`
-
-Unit and contract tests (pytest); expect `passed` with some `skipped`
-(opt-in live integration tests). Spark tests pass in both `TZ=UTC` and
-`TZ=Asia/Ho_Chi_Minh`.
-
-## Reset between rehearsals
-
-`make down` keeps data volumes, so a second `make batch` skips Bronze and
-rewrites Silver/Gold with identical results. For a clean slate use
-`docker compose down -v` (deletes MinIO, catalog and Kafka volumes).
+- The journey step has not appeared yet: say it is waiting for the next
+  micro-batch commit, show **Streaming** (rows per second), and come back.
+- **Batch import** storage table loading: it reads Iceberg metadata for every
+  table (about 30 s the first time); continue with **Dashboard**.
+- The website shows "data source not ready": open the same query on **SQL**, or
+  show the slide with the measured results instead.

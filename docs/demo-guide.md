@@ -75,6 +75,9 @@ Even when paused, the persistent disks and the static IP are still billed
 
 ## 5. The demo, step by step
 
+The timed presenter version, with what to say at each step, is
+[demo-script.md](demo-script.md).
+
 The cluster is assumed to be running already (`make gke-status`; all commands
 in [cmd.md](cmd.md)). Open the website and log in. The top menu is the demo:
 Overview · Dashboard · Patients · Manual entry · Batch import · Streaming ·
