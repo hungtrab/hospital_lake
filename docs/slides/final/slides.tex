@@ -89,16 +89,16 @@
     Computation & Process historical records and continuous events & Spark \\
     Event transport & Retain events and support replay & Kafka \\
     Historical queries & Query Iceberg tables using distributed SQL & Trino \\
-    Operational queries (NoSQL) & Serve frequently updated analytical snapshots & ClickHouse \\
+    Realtime serving & Serve frequently updated aggregate snapshots & ClickHouse \\
+    Event store (NoSQL) & Keep each accepted event as a document, read by patient or visit & MongoDB \\
     Deployment & Schedule workloads and manage distributed services & Kubernetes \\
     \bottomrule
   \end{tabularx}
-  \vspace{0.5em}
+  \vspace{0.3em}
 
-  \footnotesize\textbf{Design principle:} separate storage, computation and serving so each workload can be managed independently.\\[2pt]
+  \footnotesize\textbf{Design principle:} separate storage, computation and serving.\\[2pt]
   \textbf{Course requirements:} Lambda architecture; MinIO replaces HDFS (4 pods, erasure coding);
-  \textbf{NoSQL database: ClickHouse}, a column store (no multi-row transactions, no foreign keys) that serves the realtime state.
-  A document store such as MongoDB was not chosen: every operational query aggregates a time window over a few columns.
+  NoSQL database: MongoDB. Iceberg stays the source of truth.
 \end{frame}
 
 % 03 | Existing figure. Verify it depicts separate tables and the streaming Iceberg writes.
@@ -106,7 +106,7 @@
   \centering
   \includegraphics[width=0.96\textwidth,height=0.54\textheight,keepaspectratio]{fig-architecture-slide.pdf}
   \slidenote{\textbf{Batch:} files $\to$ Spark $\to$ Iceberg $\to$ Trino.\\
-  \textbf{Streaming:} events $\to$ Kafka $\to$ Spark $\to$ Iceberg and ClickHouse.\\
+  \textbf{Streaming:} events $\to$ Kafka $\to$ Spark $\to$ Iceberg, ClickHouse and MongoDB.\\
   Both paths share the Iceberg catalog and MinIO storage, but maintain separate tables.}
 \end{frame}
 
@@ -249,10 +249,41 @@
   \begin{itemize}
     \small
     \item \textbf{Query A:} validate events and maintain the Bronze ledger using Kafka coordinates.
-    \item \textbf{Query B:} deduplicate by event ID with a watermark on event time, update encounter state, compute windows, and publish ClickHouse snapshots. Events after discharge are rejected.
+    \item \textbf{Query B:} deduplicate by event ID with a watermark on event time, update encounter state, compute windows, publish ClickHouse snapshots and store each event in MongoDB. Events after discharge are rejected.
     \item Windows: admissions per department over 5 minutes; abnormal labs over 15 minutes. Watermark delay: 10 minutes.
   \end{itemize}
   \textbf{MIMIC result:} 434 of 34,066 replay events quarantined (428 invalid doses, 6 lab values).
+\end{frame}
+
+% New: the NoSQL requirement, met by the MongoDB event store.
+\begin{frame}[fragile]{NoSQL Event Store: MongoDB}
+  \begin{columns}[T]
+    \begin{column}{0.54\textwidth}
+      \footnotesize
+      \begin{itemize}
+        \item \textbf{Why documents:} six event types carry different payload fields; one document keeps the whole event.
+        \item \textbf{Why not the lakehouse:} a journey in Trino joins Silver events with Bronze payloads; in MongoDB it is one indexed lookup.
+        \item \textbf{Write path:} Query B writes each micro-batch from the executors; \texttt{\_id} is the event ID, so a replayed batch adds nothing.
+        \item \textbf{Repair path:} a Spark job copies past events from Iceberg; safe to rerun.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.43\textwidth}
+\scriptsize
+\begin{verbatim}
+{ _id: "<event_id>",
+  event_type: "ADMISSION",
+  event_time: ISODate(...),
+  patient_id, encounter_id,
+  department: "ICU",
+  payload: { room_id, doctor_id,
+             wait_seconds, ... },
+  kafka: { topic, partition,
+           offset } }
+\end{verbatim}
+      \footnotesize Indexes: (visit, time), (patient, time), (type, time).
+    \end{column}
+  \end{columns}
+  \footnotesize\textbf{Measured:} \textcolor{red}{XX} documents; journey lookup \textcolor{red}{XX}\,ms in MongoDB, \textcolor{red}{XX}\,s in Trino.
 \end{frame}
 
 % 10 | Retains the key recovery mechanism, with a smaller, concrete failure example.
@@ -329,7 +360,7 @@
     Spark MLlib & Pipeline: Imputer, OneHotEncoder, LinearRegression, TrainValidationSplit & length of stay: RMSE 35.9\,h vs 71.0\,h baseline, $R^2$ 0.74 \\
     \bottomrule
   \end{tabularx}
-  \slidenote{No exactly-once claim across all sinks; the ClickHouse sink writes versioned snapshots.}
+  \slidenote{No exactly-once claim across all sinks; ClickHouse receives versioned snapshots and MongoDB inserts keyed on the event ID.}
 \end{frame}
 
 \section{Deployment and Evaluation}
@@ -342,7 +373,7 @@
     \node[box=cStore,text width=3.6cm,minimum height=1.4cm] (m) {\textbf{MinIO}\\4 pods, 4 drives\\Erasure coding};
     \node[box=cStream,text width=3.6cm,minimum height=1.4cm,right=of m] (k) {\textbf{Kafka and Strimzi}\\3 brokers\\Replication factor 3};
     \node[box=cBatch,text width=3.6cm,minimum height=1.4cm,right=of k] (s) {\textbf{Spark Operator}\\Drivers and executors\\Scheduled batch jobs};
-    \node[box=cServe,text width=11.9cm,below=of k] (v) {\textbf{Services with one replica:} Trino, ClickHouse, Iceberg catalog, Grafana and website};
+    \node[box=cServe,text width=11.9cm,below=of k] (v) {\textbf{Services with one replica:} Trino, ClickHouse, MongoDB, Iceberg catalog, Grafana and website};
     \begin{scope}[on background layer]
       \node[zone=cStore,fit=(m)(k)(s)(v)] {};
     \end{scope}
@@ -455,7 +486,7 @@
     & Action & Evidence \\ \midrule
     1 & \textbf{Streaming}, \textbf{Manual entry}: start the stream, admit a patient & Event enters Kafka; Dashboard speed layer updates \\
     2 & \textbf{Batch import}: a batch with injected defects & Bronze retains records; Silver records rejection reasons \\
-    3 & \textbf{Dashboard}, \textbf{SQL}: Gold through Trino & Historical metrics from validated records \\
+    3 & \textbf{Dashboard}, \textbf{SQL}: Gold through Trino, events in MongoDB & Historical metrics; event counts from the document store \\
     4 & \textbf{Manual entry}: transfer to ICU, discharge & Encounter state and journey update \\
     \bottomrule
   \end{tabularx}
@@ -470,6 +501,7 @@
     \item \textbf{Data management:} preserved source records and quarantined 1,144 MIMIC records with validation reasons.
     \item \textbf{Distributed processing:} ran the complete batch pipeline on 4.70 million patients; 202.7 million rows in Bronze.
     \item \textbf{Stream processing:} preserved Bronze message integrity in the 180,000 message restart test.
+    \item \textbf{NoSQL:} every accepted stream event stored in MongoDB and read back by patient or visit.
     \item \textbf{Distributed deployment:} tested recovery after the loss of one GKE node.
   \end{itemize}
   \vspace{0.4em}
