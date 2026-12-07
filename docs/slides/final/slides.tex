@@ -93,6 +93,24 @@
   Both write Iceberg tables in the same storage; the website and Grafana read both paths.}
 \end{frame}
 
+\begin{frame}{Course Requirements and Our Choices}
+  \footnotesize
+  \renewcommand{\arraystretch}{1.15}
+  \begin{tabularx}{\textwidth}{@{}l>{\bfseries}lX@{}}
+    \toprule
+    Requirement & \normalfont\textit{Used} & Role in HospitalLake \\ \midrule
+    Architecture & Lambda & batch layer (Spark, Gold) + speed layer (Kafka, Structured Streaming) \\
+    Processing & Apache Spark & PySpark batch jobs and Structured Streaming on the Spark Operator \\
+    Distributed storage & MinIO + Iceberg & S3 object store in place of HDFS: 4 pods, erasure coding; Iceberg tables \\
+    Message queue & Apache Kafka & 3 brokers (Strimzi), topic \texttt{hospital.events} + dead-letter topic \\
+    Database & ClickHouse & non-relational column store: no transactions, no foreign keys; serves the realtime state \\
+    Deployment & Kubernetes & Google Kubernetes Engine, 4--6 VMs, everything from manifests \\
+    \bottomrule
+  \end{tabularx}
+  \par\vspace{0.4em}{\scriptsize Why not a document store such as MongoDB? Every realtime query is an aggregate over a time window;
+  a column store answers it from a few columns. Patient records stay in Iceberg.}
+\end{frame}
+
 \begin{frame}{The Data: MIMIC-IV Clinical Database Demo}
   \begin{itemize}
     \item \textbf{Real, deidentified ICU data} from PhysioNet: 100 patients, 275 hospital stays
@@ -348,6 +366,42 @@
 \end{frame}
 
 % ======================================================================
+\section{Spark Techniques}
+
+\begin{frame}{Spark: Aggregations, Transformations, Joins}
+  \scriptsize
+  \renewcommand{\arraystretch}{1.3}
+  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    Technique & Where & Result \\ \midrule
+    Window functions & running census: cumulative sum over hours (\texttt{silver\_to\_gold.py}); first and last event per stay (stream) & current and ICU patients for every hour \\
+    Pivot / unpivot & admissions department $\times$ 24 hours, then back to rows (\texttt{advanced\_gold.py}) & round trip returns the same 3{,}058 admissions \\
+    Custom aggregation & grouped-aggregate pandas UDF: p90 length of stay & within 0.2\,\% of \texttt{percentile\_approx} \\
+    UDF & parse the event payload in the stream & one schema for six event types \\
+    Multi-stage chain & Bronze $\to$ Silver (6 entities + quarantine) $\to$ Gold (4 tables) & every rejected row has a reason code \\
+    Sort-merge vs bucketed join & labs $\bowtie$ vitals on \texttt{encounter\_id}; Iceberg \texttt{bucket(16)} & shuffle exchanges \textbf{2 $\to$ 0}, same 38{,}462 pairs \\
+    \bottomrule
+  \end{tabularx}
+  \slidenote{Measured on 1{,}000 synthetic patients; plans saved with \texttt{explain(mode="formatted")}.}
+\end{frame}
+
+\begin{frame}{Spark: Performance, Streaming, Machine Learning}
+  \scriptsize
+  \renewcommand{\arraystretch}{1.3}
+  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    Technique & Where & Result \\ \midrule
+    Partitioning & Iceberg hidden partitions by day/month of the event time & a query on one period can skip the other files \\
+    Caching & \texttt{persist(MEMORY\_AND\_DISK)} of each input file: counted, checked, written & the file is read once \\
+    Output modes & \texttt{append} to Bronze, \texttt{update} for 5\,min aggregates (\texttt{foreachBatch} to ClickHouse) & 20\,s p95 micro-batch \\
+    Watermark, state & 10\,min watermark; \texttt{dropDuplicatesWithinWatermark} on \texttt{event\_id} & late events kept in Bronze only \\
+    Recovery & checkpoints on MinIO; Bronze keyed by Kafka offset & 0 lost, 0 duplicated in Bronze after restart \\
+    Spark MLlib & Pipeline: Imputer, OneHotEncoder, LinearRegression, TrainValidationSplit & length of stay: RMSE 35.9\,h vs 71.0\,h baseline, $R^2$ 0.74 \\
+    \bottomrule
+  \end{tabularx}
+  \slidenote{Exactly once holds for the Bronze ledger; the ClickHouse sink is idempotent (versioned snapshots).}
+\end{frame}
+
 \section{Deployment and Results}
 
 
@@ -380,7 +434,8 @@
       \small
       \textbf{Silver dominates} every run.\\[0.6em]
       \textbf{2 $\to$ 4 executors}: Silver 21 to 25\,\% faster, total about 10\,\% faster. Bronze got slower: the autoscaler had to add a 5th VM while executors waited.\\[0.6em]
-      \textbf{Bronze alone at scale}: 3.7\,M patients loaded in 21.8 min; 202.7\,M rows in total.
+      \textbf{Bronze alone at scale}: 3.7\,M patients loaded in 21.8 min; 202.7\,M rows in total.\\[0.6em]
+      \textbf{Silver + Gold on all of it}: 4.70\,M Silver patients, about 2\,h 58\,min (two runs, 2 then 4 executors).
     \end{column}
   \end{columns}
 \end{frame}
@@ -393,6 +448,34 @@
 \end{frame}
 
 % ======================================================================
+\section{Lessons Learned}
+
+\begin{frame}{Lessons Learned (1/2)}
+  \footnotesize
+  \renewcommand{\arraystretch}{1.3}
+  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{1.7cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    Lesson & Problem & Alternative (trade-off) & Final solution & Takeaway \\ \midrule
+    \textbf{Data quality} & 1{,}138 of 17{,}077 MIMIC prescriptions invalid & drop bad rows: simpler, but the evidence is lost & quarantine table with reason codes, raw row as JSON & never drop silently \\
+    \textbf{Streaming duplicates} & restart replays Kafka offsets & dedup only at the sink: duplicates stay in Bronze & dedup by \texttt{event\_id} in a 10\,min watermark; Bronze keyed by offset & 0 lost, 0 duplicated \\
+    \textbf{Spark resources} & 12 vCPU quota: executors stayed pending & more executors: Bronze got slower while a VM was added & one Silver run per entity group; stop the stream to free CPU & plan executors against the quota \\
+    \bottomrule
+  \end{tabularx}
+\end{frame}
+
+\begin{frame}{Lessons Learned (2/2)}
+  \footnotesize
+  \renewcommand{\arraystretch}{1.3}
+  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{1.7cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    Lesson & Problem & Alternative (trade-off) & Final solution & Takeaway \\ \midrule
+    \textbf{Integration} & website polls piled up; Trino was OOM killed & longer timeouts: even more queries pile up & cancel the query on timeout; one request at a time & clients must cancel what they start \\
+    \textbf{Fault tolerance} & a VM lost under load & one MinIO and one Kafka pod: cheaper, but one VM stops writes & MinIO erasure coding on 4 pods; 3 Kafka brokers & recovered in 302\,s \\
+    \textbf{Security} & SQL console open to the audience & keyword filter in the API: easy to bypass & read-only Trino catalog with access rules; read-only ClickHouse user, 120\,s, 500\,MB & enforce in the engine, not the client \\
+    \bottomrule
+  \end{tabularx}
+\end{frame}
+
 \section{Conclusion}
 
 
@@ -402,7 +485,7 @@
       (1{,}144 in MIMIC), Gold answers questions from clean data only
     \item \textbf{Two paths}: hourly recomputation for history, 20\,s micro-batches for now
     \item \textbf{Reliability}: no loss or duplicate after a restart; a lost VM recovered in 302\,s
-    \item \textbf{Limits}: single serving pods; tested to 30{,}000 patients and 100 events/s;\\
+    \item \textbf{Limits}: single serving pods; batch tested to 4.7\,M patients, stream to 100 events/s;\\
       batch and stream results are not reconciled
   \end{itemize}
 \end{frame}
@@ -422,11 +505,11 @@
 
 \begin{frame}{Demo}
   \begin{enumerate}
-    \item Pods spread over the 4 nodes
-    \item Admit, transfer and discharge a patient on the website
-    \item Import a batch; Silver checks in SQL
-    \item Live stream: watch the census change
-    \item SQL console on Trino and ClickHouse; Grafana
+    \item \textbf{Streaming}: start the stream; the \textbf{Dashboard} speed layer changes
+    \item \textbf{Manual entry}: admit, move to ICU, discharge; the journey comes back from Silver
+    \item \textbf{Batch import}: a batch with planted errors; Silver checks in SQL
+    \item \textbf{Dashboard}: Gold history from the batch layer
+    \item \textbf{SQL}: example queries on Trino and ClickHouse; Grafana
   \end{enumerate}
 \end{frame}
 
