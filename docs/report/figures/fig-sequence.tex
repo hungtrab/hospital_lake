@@ -16,7 +16,7 @@
 % ------------------------------------------------------------ lifelines
 \foreach \i/\name/\fillc in {0/{Event\\source}/black!5, 1/{Kafka\\3 brokers}/cbBlue!15,
     2/{Stream\\query A}/cbBlue!15, 3/{Stream\\query B}/cbBlue!15, 4/{Iceberg\\on MinIO}/cbSky!18,
-    5/{ClickHouse}/cbGreen!15, 6/{Hourly\\Gold job}/cbOrange!20, 7/{Trino}/cbGreen!15,
+    5/{ClickHouse}/cbGreen!15, 6/{MongoDB}/cbGreen!15, 7/{Hourly\\Gold job}/cbOrange!20,
     8/{Website\\API}/cbGreen!15} {
   \node[head, fill=\fillc] (h\i) at (\i*\dx, 0) {\name};
   \draw[black!35, dashed] (h\i.south) -- (\i*\dx, \bottom);
@@ -41,14 +41,14 @@
 \msgline{3}{4}{10}{MERGE Silver events, encounters}
 \msgline{3}{5}{11}{write snapshot rows}
 \msgline{3}{5}{12}{publish snapshot version}
+\msgline{3}{6}{13}{insert accepted events (\_id = event\_id)}
 % reads
-\msgline{8}{5}{14}{census, ICU (every 20 s)}
-\msgline{8}{7}{15}{patient journey}
-\msgline{7}{4}{16}{scan \texttt{silver.realtime\_events}}
+\msgline{8}{5}{15}{census, ICU (every 20 s)}
+\msgline{8}{6}{16}{patient journey (indexed lookup)}
 % hourly Lambda batch over the event ledger
-\msgline{6}{4}{18}{recompute \texttt{gold.live\_department\_daily\_metrics} (minute 7 of each hour)}
+\msgline{7}{4}{18}{recompute \texttt{gold.live\_department\_daily\_metrics} (minute 7 of each hour)}
 % phase braces on the left
-\foreach \a/\b/\t in {1/2/{publish}, 3/5/{Bronze}, 7/12/{Silver and\\serving}, 14/16/{read}, 18/18/{batch}} {
+\foreach \a/\b/\t in {1/2/{publish}, 3/5/{Bronze}, 7/13/{Silver and\\serving}, 15/16/{read}, 18/18/{batch}} {
   \draw[decorate, decoration={brace, amplitude=3pt, mirror}, black!50]
     (-1.05, -\a*\dy-0.45) -- (-1.05, -\b*\dy-0.75)
     node[midway, left=3pt, font=\tiny, align=right, black!70] {\t};
