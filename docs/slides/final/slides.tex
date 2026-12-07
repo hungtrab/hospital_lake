@@ -38,7 +38,7 @@
     {{\Large\bfseries #2}\\[2pt]{\tiny #3}};}
 
 \title{Hospital Lake}
-\subtitle{Batch and Stream Processing for Hospital Data\\Group 22}
+\subtitle{Batch and Stream Processing for Hospital Data\\IT4043E, Group 22}
 \author{\texorpdfstring{Tran Quang Hung 20235502 \quad Vu Thuong Tin 20230091\\Chu Anh Duc 20230081 \quad \quad \quad Dinh Quoc Bao 20235478\\Lecturer: Dr.\ Tran Viet Trung}{Group 22}}
 \institute{}
 
@@ -80,7 +80,7 @@
 
 % 02 | New content, replacing Introduction to HospitalLake.
 \begin{frame}{Architectural Design Decisions}
-  \small\renewcommand{\arraystretch}{1.25}
+  \footnotesize\renewcommand{\arraystretch}{1.12}
   \begin{tabularx}{\textwidth}{@{}lXl@{}}
     \toprule
     Component & Role in HospitalLake & Technology \\ \midrule
@@ -95,7 +95,10 @@
   \end{tabularx}
   \vspace{0.5em}
 
-  \small\textbf{Design principle:} separate storage, computation and serving so each workload can be managed independently.
+  \footnotesize\textbf{Design principle:} separate storage, computation and serving so each workload can be managed independently.\\[2pt]
+  \textbf{Course requirements:} Lambda architecture; MinIO replaces HDFS (4 pods, erasure coding);
+  ClickHouse is the non-relational store (column store, no transactions or foreign keys).
+  A document store such as MongoDB was not chosen: every operational query aggregates a time window.
 \end{frame}
 
 % 03 | Existing figure. Verify it depicts separate tables and the streaming Iceberg writes.
@@ -294,6 +297,41 @@
 \end{frame}
 
 % ======================================================================
+\section{Spark Techniques}
+\begin{frame}{Spark: Aggregations, Transformations and Joins}
+  \scriptsize
+  \renewcommand{\arraystretch}{1.3}
+  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    Technique & Where & Result \\ \midrule
+    Window functions & running census: cumulative sum over hours (\texttt{silver\_to\_gold.py}); first and last event per stay (stream) & current and ICU patients for every hour \\
+    Pivot / unpivot & admissions department $\times$ 24 hours, then back to rows (\texttt{advanced\_gold.py}) & round trip returns the same 3{,}058 admissions \\
+    Custom aggregation & grouped-aggregate pandas UDF: p90 length of stay & within 0.2\,\% of \texttt{percentile\_approx} \\
+    UDF & parse the event payload in the stream & one schema for six event types \\
+    Multi-stage chain & Bronze $\to$ Silver (6 entities + quarantine) $\to$ Gold (4 tables) & every rejected row has a reason code \\
+    Sort-merge vs bucketed join & labs $\bowtie$ vitals on \texttt{encounter\_id}; Iceberg \texttt{bucket(16)} & shuffle exchanges \textbf{2 $\to$ 0}, same 38{,}462 pairs \\
+    \bottomrule
+  \end{tabularx}
+  \slidenote{Measured on 1{,}000 synthetic patients; plans saved with \texttt{explain(mode="formatted")}.}
+\end{frame}
+
+\begin{frame}{Spark: Performance, Streaming and Machine Learning}
+  \scriptsize
+  \renewcommand{\arraystretch}{1.3}
+  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    Technique & Where & Result \\ \midrule
+    Partitioning & Iceberg hidden partitions by day/month of the event time & a query on one period can skip the other files \\
+    Caching & \texttt{persist(MEMORY\_AND\_DISK)} of each input file: counted, checked, written & the file is read once \\
+    Output modes & \texttt{append} to Bronze, \texttt{update} for 5\,min aggregates (\texttt{foreachBatch} to ClickHouse) & 20\,s reported p95, Kafka to ClickHouse \\
+    Watermark, state & 10\,min watermark; \texttt{dropDuplicatesWithinWatermark} on \texttt{event\_id} & later events stay in Bronze only \\
+    Recovery & checkpoints on MinIO; Bronze \texttt{MERGE} on Kafka coordinates & 0 missing, 0 duplicate offsets after restart \\
+    Spark MLlib & Pipeline: Imputer, OneHotEncoder, LinearRegression, TrainValidationSplit & length of stay: RMSE 35.9\,h vs 71.0\,h baseline, $R^2$ 0.74 \\
+    \bottomrule
+  \end{tabularx}
+  \slidenote{No exactly-once claim across all sinks; the ClickHouse sink writes versioned snapshots.}
+\end{frame}
+
 \section{Deployment and Evaluation}
 % 12 | New logical deployment diagram (not a claim about actual pod placement).
 \begin{frame}{Distributed Deployment on GKE}
@@ -337,8 +375,8 @@
 \end{frame}
 
 % 14 | Splits Bronze-only scale from full pipeline. Confirm cumulative scope before submission.
-\begin{frame}{Experiment 1: Large Scale Bronze Ingestion}
-  \small\textbf{Question:} How much data has the ingestion path processed separately from Silver and Gold?
+\begin{frame}{Experiment 1: Large Scale Batch}
+  \small\textbf{Question:} Does the batch path still complete at millions of patients?
   \vspace{0.7em}
   \centering
   \begin{tikzpicture}[node distance=0.6cm]
@@ -347,7 +385,7 @@
     \node[box=cServe,text width=3.6cm,minimum height=2.0cm,right=of b] (c) {{\Large\bfseries 202.7 million}\\Total accumulated\\Bronze rows};
   \end{tikzpicture}
   \vspace{0.8em}
-  \par\small\textbf{Scope:} the complete batch pipeline was tested with up to 30,000 patients. The larger results demonstrate ingestion capacity only.
+  \par\small\textbf{Silver and Gold on all of it:} 4.70 million patients in Silver, about 2\,h 58\,min in two runs (2, then 4 executors).
   % Confirm whether the cumulative row count includes repeated generation and document it in the report.
 \end{frame}
 
@@ -381,6 +419,33 @@
 \end{frame}
 
 % ======================================================================
+\section{Lessons Learned}
+\begin{frame}{Lessons Learned (1/2)}
+  \footnotesize
+  \renewcommand{\arraystretch}{1.3}
+  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{1.7cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    Lesson & Problem & Alternative (trade-off) & Final solution & Takeaway \\ \midrule
+    \textbf{Data quality} & 1{,}144 of 33{,}791 MIMIC records invalid & drop bad rows: simpler, but the evidence is lost & quarantine table with reason codes, raw row as JSON & never drop silently \\
+    \textbf{Streaming duplicates} & restart replays Kafka offsets & dedup only at the sink: duplicates stay in Bronze & dedup by \texttt{event\_id} in a 10\,min watermark; Bronze \texttt{MERGE} on offset & 0 missing, 0 duplicate \\
+    \textbf{Spark resources} & 12 vCPU quota: executors stayed pending & more executors: Bronze got slower while a VM was added & one Silver run per entity group; stop the stream to free CPU & plan executors against the quota \\
+    \bottomrule
+  \end{tabularx}
+\end{frame}
+
+\begin{frame}{Lessons Learned (2/2)}
+  \footnotesize
+  \renewcommand{\arraystretch}{1.3}
+  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{1.7cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    Lesson & Problem & Alternative (trade-off) & Final solution & Takeaway \\ \midrule
+    \textbf{Integration} & website polls piled up; Trino was OOM killed & longer timeouts: even more queries pile up & cancel the query on timeout; one request at a time & clients must cancel what they start \\
+    \textbf{Fault tolerance} & a VM lost under load & one MinIO and one Kafka pod: cheaper, but one VM stops writes & MinIO erasure coding on 4 pods; 3 Kafka brokers & recovered in 302\,s \\
+    \textbf{Security} & SQL console open to the audience & keyword filter in the API: easy to bypass & read-only Trino catalog with access rules; read-only ClickHouse user, 120\,s, 500\,MB & enforce in the engine, not the client \\
+    \bottomrule
+  \end{tabularx}
+\end{frame}
+
 \section{Demonstration and Conclusion}
 % 17 | Shortens demo and starts async stream work before other operations.
 \begin{frame}{Live System Demonstration}
@@ -388,10 +453,10 @@
   \begin{tabularx}{\textwidth}{@{}clX@{}}
     \toprule
     & Action & Evidence \\ \midrule
-    1 & Admit a patient and start the stream & Event enters Kafka and processing begins \\
-    2 & Import a batch with injected defects & Bronze retains records; Silver records rejection reasons \\
-    3 & Query Gold with Trino & Historical metrics from validated records \\
-    4 & Return to the patient journey and transfer & Encounter state and current department update \\
+    1 & \textbf{Streaming}, \textbf{Manual entry}: start the stream, admit a patient & Event enters Kafka; Dashboard speed layer updates \\
+    2 & \textbf{Batch import}: a batch with injected defects & Bronze retains records; Silver records rejection reasons \\
+    3 & \textbf{Dashboard}, \textbf{SQL}: Gold through Trino & Historical metrics from validated records \\
+    4 & \textbf{Manual entry}: transfer to ICU, discharge & Encounter state and journey update \\
     \bottomrule
   \end{tabularx}
   \vspace{0.7em}
@@ -403,7 +468,7 @@
 \begin{frame}{Achievements and Limitations}
   \begin{itemize}
     \item \textbf{Data management:} preserved source records and quarantined 1,144 MIMIC records with validation reasons.
-    \item \textbf{Distributed processing:} tested the complete batch pipeline up to 30,000 patients and accumulated 202.7 million rows in Bronze.
+    \item \textbf{Distributed processing:} ran the complete batch pipeline on 4.70 million patients; 202.7 million rows in Bronze.
     \item \textbf{Stream processing:} preserved Bronze message integrity in the 180,000 message restart test.
     \item \textbf{Distributed deployment:} tested recovery after the loss of one GKE node.
   \end{itemize}
