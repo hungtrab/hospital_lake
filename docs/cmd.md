@@ -76,7 +76,7 @@ Open a second terminal with `make gke-watch` to see pods stop and come back
 | Kill a Kafka broker | `make gke-kill-broker` | the other 2 brokers keep accepting events |
 | Kill a MinIO drive | `make gke-kill-minio` | storage keeps working on 3 of 4 drives |
 | Restart ClickHouse | `make gke-kill-clickhouse` | comes back with the same data |
-| Heavy load | `make gke-produce K8S_RATE=300` | Kafka backlog rises on the Demo → Prometheus tab |
+| Heavy load | `make gke-produce K8S_RATE=300` | Kafka backlog rises on the Demo → Realtime tab |
 | Then scale out | `make gke-stream K8S_EXECUTORS=4` | the stream restarts with 4 executors; watch whether the backlog shrinks (not measured at this rate) |
 
 Losing a whole machine was measured once (report section 8.4); it takes several

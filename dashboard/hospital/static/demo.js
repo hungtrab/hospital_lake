@@ -87,7 +87,7 @@ $('batch-run').onclick = async () => {
     const rows = el('ul'); for (const [k, v] of Object.entries(r.rows)) rows.append(el('li', `bronze.${k}_raw: ${count(v)}`));
     const checks = el('ul'); for (const q of r.quality) checks.append(el('li', `${q.rule}: ${count(q.rows)}`));
     box.append(el('h3', t('demo.batchRows')), rows, el('h3', t('demo.batchQuality')), checks, el('h3', t('demo.batchSample')), table(r.sample));
-    say(''); loaded.storage = false;
+    say(''); loaded.data = false;
   } catch (err) { say(err.message); }
   button.disabled = false;
 };
