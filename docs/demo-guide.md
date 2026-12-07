@@ -89,20 +89,25 @@ SQL. About ten minutes in this order:
    PromQL).
 2. **Manual entry**: **Fill example** → **1. Admit** → **2. Transfer to
    ICU** → **3. Discharge**. Each click is one Kafka event; the journey on the
-   right is read back from Silver (Iceberg) and each step appears one to three
-   minutes after the click. The same patient is on **Patients** (search its
+   right is read back from the MongoDB event store (one indexed lookup; Trino
+   over Iceberg is the fallback) and each step appears one to three minutes
+   after the click. The same patient is on **Patients** (search its
    `P-MAN-DEMO-…` ID).
 3. **Batch import**: **Import example batch** (about a minute) writes 15
    synthetic patients with deliberate errors into Bronze under a new batch ID
    and shows SQL versions of the Silver checks (e.g. one duplicate encounter,
    one non-canonical department) and five sample patients. Below: rows, files
    and size of every Iceberg table on MinIO and every ClickHouse table
-   (**View** shows 20 rows).
+   (**View** shows 20 rows), and the document count of the MongoDB `events`
+   collection.
 4. **SQL**: the read-only console: choose **Engine** and an **Example**, click **Run**. On Trino it
    only sees the `lakehouse` catalog (the Iceberg tables, read-only in the
    connector; writes, `ALTER TABLE ... EXECUTE` and session overrides are
    denied by Trino). On ClickHouse it runs as the read-only Grafana user (at
-   most 120 s and 500 MB per query). Typing `DROP TABLE ...` is refused.
+   most 120 s and 500 MB per query). On MongoDB the query is a JSON
+   aggregation pipeline (e.g. *Events per type*) run as `hospital_reader`,
+   which has only the read role; `$out`, `$merge` and server side JavaScript
+   are refused. Typing `DROP TABLE ...` is refused.
 5. **Grafana**: `/grafana/` on the same site, log in with `GRAFANA_ADMIN_USER` /
    `GRAFANA_ADMIN_PASSWORD` from `results/gke/gke.env`. Dashboards: Hospital
    Overview, Realtime Operations, Historical Analytics, Advanced Analytics,

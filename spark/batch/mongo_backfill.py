@@ -46,6 +46,7 @@ def main(argv=None):
     from spark.common.iceberg import create_spark_session
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--since", help="only events at or after this UTC date or timestamp")
+    parser.add_argument("--partitions", type=int, default=8, help="parallel MongoDB writers")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     config = mongo.settings("writer")
@@ -61,9 +62,15 @@ def main(argv=None):
         client.close()
     spark = create_spark_session("HospitalMongoBackfill")
     try:
-        frame = accepted_events(spark, args.since)
+        # The streaming tables hold many small files (one per micro-batch), so the scan
+        # has thousands of tiny partitions. Coalesce before writing so that each
+        # MongoDB connection writes thousands of documents, and persist so the
+        # files are read once for both the count and the write.
+        from pyspark import StorageLevel
+        frame = accepted_events(spark, args.since).coalesce(args.partitions).persist(StorageLevel.MEMORY_AND_DISK)
         rows = frame.count()
         mongo.write_frame(frame, config)
+        frame.unpersist()
     finally:
         spark.stop()
     client = mongo.connect(config)
