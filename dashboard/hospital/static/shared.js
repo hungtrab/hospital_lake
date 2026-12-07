@@ -28,7 +28,6 @@ let openJourney = 0;
 async function timeline(id) {
   const request = ++openJourney;
   $('journey-id').textContent = id;
-  $('track-journey').href = '/dashboard.html?' + new URLSearchParams({visit:id}) + '#tracking';
   $('events').replaceChildren(el('li', t('journey.loading')));
   $('journey').showModal();
   try {
@@ -39,3 +38,10 @@ async function timeline(id) {
   }
 }
 $('close-journey')?.addEventListener('click', () => $('journey').close());
+const visitStates = ['discharged', 'inpatient', 'completed', 'consulting', 'waiting'];
+const stateName = key => t('state.' + key);
+function empty(node, text, columns) {
+  node.replaceChildren();
+  if (columns) { const tr = el('tr'); const td = el('td', text); td.colSpan = columns; tr.append(td); node.append(tr); }
+  else node.append(el('p', text, 'muted'));
+}

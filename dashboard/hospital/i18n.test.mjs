@@ -43,9 +43,9 @@ test('every key used by markup and scripts exists', () => {
 test('defaults to English, switches to Vietnamese, translates API text', () => {
   const en = load(null), vi = load('vi');
   assert.equal(en.LANG, 'en');
-  assert.equal(en.t('map.people', {n: 1}), '1 person');
-  assert.equal(en.t('map.people', {n: 3}), '3 people');
-  assert.equal(vi.t('map.people', {n: 1}), '1 người');
+  assert.equal(en.t('index.patientsCount', {n: 1}), '1 patient');
+  assert.equal(en.t('index.patientsCount', {n: 3}), '3 patients');
+  assert.equal(vi.t('index.patientsCount', {n: 1}), '1 người');
   assert.equal(en.term('Tim mạch'), 'Cardiology');
   assert.equal(en.term('Buồng 012'), 'Room 012');
   assert.equal(vi.term('Tim mạch'), 'Tim mạch');

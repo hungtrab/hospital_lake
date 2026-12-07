@@ -1,4 +1,4 @@
-const READ_PATHS = new Set(['/api/status','/api/manual','/api/overview','/api/patients','/api/rooms','/api/history','/api/weekly','/api/timeline','/api/demo/storage','/api/demo/preview','/api/demo/metrics']);
+const READ_PATHS = new Set(['/api/status','/api/manual','/api/overview','/api/patients','/api/rooms','/api/history','/api/weekly','/api/gold','/api/timeline','/api/demo/storage','/api/demo/preview','/api/demo/metrics']);
 const CONTROL_PATHS = new Set(['/api/simulation','/api/manual','/api/demo/sql','/api/demo/batch','/api/demo/flush']);
 const SECURITY = {
   'X-Content-Type-Options':'nosniff',

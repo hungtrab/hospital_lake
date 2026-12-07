@@ -1,4 +1,4 @@
-"""Back end of the website's Demo page (dashboard/hospital/static/demo.html).
+"""Back end of the Manual entry, Batch import, Streaming and SQL pages (dashboard/hospital/static/demo.js).
 
 Everything here goes through the real platform:
 - batch example: generated rows are INSERTed into the Bronze Iceberg tables through

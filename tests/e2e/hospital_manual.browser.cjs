@@ -1,4 +1,4 @@
-// Opt-in: creates one synthetic visit, moves it, then discharges it on the target.
+// Opt-in: on the Manual entry page, admits one synthetic patient, moves it to ICU, then discharges it on the target.
 const {chromium} = require('playwright');
 const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
@@ -14,10 +14,11 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     await page.addInitScript(() => localStorage.setItem('hospital-lang', 'vi'));
     page.on('dialog', dialog => dialog.accept());
     await page.goto(base+'/manual.html');
-    await page.locator('#code').fill(code);
-    await page.locator('#ward').selectOption('EMERGENCY');
-    await page.locator('#age').fill('68');
-    await page.locator('#condition').selectOption('Tim mạch');
+    await page.locator('#flow-ward option[value=EMERGENCY]').waitFor({state:'attached'});
+    await page.locator('#flow-code').fill(code);
+    await page.locator('#flow-ward').selectOption('EMERGENCY');
+    await page.locator('#flow-age').fill('68');
+    await page.locator('#flow-condition').selectOption('Tim mạch');
     const action = async click => {
       const [response] = await Promise.all([
         page.waitForResponse(r => r.url().endsWith('/api/manual') && r.request().method() === 'POST'),
@@ -26,7 +27,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
       assert.equal(response.status(),200,await response.text());
       return response.json();
     };
-    const first = await action(() => page.getByRole('button',{name:'Nhập viện',exact:true}).click());
+    const first = await action(() => page.locator('#step-admit').click());
     console.log('admitted', first.patient_id, first.encounter_id);
     async function verify(caseRow, expectedTypes) {
       const deadline = Date.now()+240000;
@@ -48,16 +49,14 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     }
     const events = ['PATIENT_REGISTERED','ADMISSION','BED_ASSIGNED'];
     await verify(first,events);
-    await page.locator('#destination').selectOption('CARDIOLOGY');
-    const moved = await action(() => page.getByRole('button',{name:'Chuyển khoa',exact:true}).click());
+    const moved = await action(() => page.locator('#step-transfer').click());
+    assert.equal(moved.department,'ICU');
     events.push('TRANSFER');
     await verify(moved,events);
-    const done = await action(() => page.locator('#discharge').click());
+    const done = await action(() => page.locator('#step-discharge').click());
     events.push('BED_RELEASED','DISCHARGE');
     await verify(done,events);
-    await page.locator('#show-events').click();
-    await page.locator('#events').getByText('Xuất viện',{exact:true}).waitFor();
-    await page.locator('#events').getByText('68 tuổi · Tim mạch',{exact:true}).waitFor();
-    console.log('PASS manual web / Kafka / Silver / Trino room map and timeline');
+    await page.locator('#flow-events').getByText('Xuất viện',{exact:true}).waitFor({timeout:60000});
+    console.log('PASS manual entry page / Kafka / Silver / Trino room state and timeline');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,19 +1,23 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Manual entry · HospitalLake</title><meta name="i18n-title" content="manual.title"><link rel="stylesheet" href="/style.css"></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Manual entry · HospitalLake</title><meta name="i18n-title" content="manualPage.title"><link rel="stylesheet" href="/style.css"></head>
 <body><header><a class="brand" href="/"><span class="mark" aria-hidden="true">H</span><span>HospitalLake<small data-i18n="site.tagline">Group 22 · simulated hospital</small></span></a>
-<nav aria-label="Navigation" data-i18n-aria-label="nav.label"><a href="/#overview" data-i18n="nav.overview">Overview</a><a href="/dashboard.html" data-i18n="nav.dashboard">Dashboard</a><a href="/map.html" data-i18n="nav.map">Room map</a><a href="/#patients" data-i18n="nav.patients">Patients</a><a href="/manual.html" aria-current="page" data-i18n="nav.manual">Manual entry</a><a href="/demo.html" data-i18n="nav.demo">Demo</a><a href="/#reports" data-i18n="nav.reports">Reports</a></nav><button id="lang-toggle" class="lang" type="button" lang="vi">Tiếng Việt</button></header>
-<main><h1 data-i18n="manual.heading">Manual entry</h1><p class="muted" data-i18n="manual.lead">Use synthetic patient codes. Each action is saved at once; the map and journeys update after the pipeline processes the event.</p>
-<div class="two-column">
-<section class="panel"><h2 data-i18n="manual.intake">Admit a patient</h2><form id="intake" class="filter-bar">
-<label class="wide"><span data-i18n="manual.code">Demo patient code</span><input id="code" required maxlength="24" pattern="[A-Z0-9][A-Z0-9\-]{0,23}" placeholder="e.g. DEMO-22" data-i18n-placeholder="manual.codePlaceholder" autocomplete="off" title="Capital letters, digits or hyphens" data-i18n-title="manual.codeTitle"></label>
-<label><span data-i18n="manual.age">Age (optional)</span><input id="age" type="number" min="0" max="110" step="1" inputmode="numeric"></label>
-<label><span data-i18n="manual.condition">Condition group (optional)</span><select id="condition"><option value="" data-i18n="manual.notRecorded">Not recorded</option></select></label>
-<label><span data-i18n="manual.ward">Admitting department</span><select id="ward" required></select></label><button disabled data-i18n="manual.admit">Admit</button></form></section>
-<section class="panel"><h2 data-i18n="manual.selectedTitle">Selected stay</h2><p id="selected" data-i18n="manual.pickHint">Pick a stay below or admit a patient to start.</p>
-<form id="change" class="filter-bar" hidden><label><span data-i18n="manual.destination">Receiving department</span><select id="destination" required></select></label><button type="submit" data-i18n="manual.transfer">Transfer</button><button type="button" class="secondary" id="discharge" data-i18n="manual.discharge">Discharge</button></form>
-<div id="links" hidden><button type="button" id="show-events" class="secondary" data-i18n="manual.showEvents">View journey</button> <a id="locate" class="locate" data-i18n="manual.locate">Show on map</a></div></section></div>
-<p id="message" class="notice" role="status" data-i18n="manual.loadingList">Loading the list</p>
-<section class="panel"><div class="section-title"><h2 data-i18n="manual.casesTitle">Manual stays</h2><button type="button" id="reload" class="secondary" data-i18n="common.refresh">Refresh</button></div>
-<div class="table-wrap"><table><thead><tr><th data-i18n="manual.thPatient">Patient</th><th data-i18n="manual.thDepartment">Department</th><th data-i18n="manual.thBed">Bed</th><th data-i18n="manual.thStatus">Status</th><th data-i18n="manual.thUpdated">Updated</th><th data-i18n="manual.thAction">Action</th></tr></thead><tbody id="cases"></tbody></table></div><p class="muted small" data-i18n="manual.casesNote">Shows stays in progress and the 20 most recent discharges.</p></section>
-</main><dialog id="journey"><div class="section-title"><h2 data-i18n="journey.title">Visit journey</h2><button id="close-journey" class="secondary" data-i18n="common.close">Close</button></div><a id="track-journey" class="locate" data-i18n="journey.track">Follow on the dashboard</a><p id="journey-id" class="muted small"></p><ol id="events" class="timeline"></ol></dialog>
-<script defer src="/i18n.js"></script><script defer src="/shared.js"></script><script defer src="/manual.js"></script></body></html>
+<nav aria-label="Navigation" data-i18n-aria-label="nav.label"><a href="/" data-i18n="nav.overview">Overview</a><a href="/dashboard.html" data-i18n="nav.dashboard">Dashboard</a><a href="/patients.html" data-i18n="nav.patients">Patients</a><a href="/manual.html" aria-current="page" data-i18n="nav.manual">Manual entry</a><a href="/batch.html" data-i18n="nav.batch">Batch import</a><a href="/streaming.html" data-i18n="nav.streaming">Streaming</a><a href="/sql.html" data-i18n="nav.sql">SQL</a></nav><button id="lang-toggle" class="lang" type="button" lang="vi">Tiếng Việt</button></header>
+<main><h1 data-i18n="manualPage.heading">Manual entry</h1><p class="muted" data-i18n="demo.lead">Each button runs the real pipeline. All patients are synthetic.</p>
+<p id="demo-message" class="notice" role="status" hidden></p>
+<section class="panel" data-panel="flow"><h2 data-i18n="demo.flowTitle">One synthetic patient from admission to discharge</h2>
+<p class="muted small" data-i18n="demo.flowLead">Fill example → Admit → Transfer to ICU → Discharge. The journey appears from the lakehouse in 1–3 minutes.</p>
+<div class="two-column"><div>
+<form id="flow-form" class="filter-bar">
+<label class="wide"><span data-i18n="manual.code">Demo patient code</span><input id="flow-code" required maxlength="24" pattern="[A-Z0-9][A-Z0-9\-]{0,23}" autocomplete="off"></label>
+<label><span data-i18n="manual.age">Age (optional)</span><input id="flow-age" type="number" min="0" max="110" step="1"></label>
+<label><span data-i18n="manual.condition">Condition group (optional)</span><select id="flow-condition"><option value="" data-i18n="manual.notRecorded">Not recorded</option></select></label>
+<label><span data-i18n="manual.ward">Admitting department</span><select id="flow-ward" required></select></label>
+<button type="button" id="flow-example" class="secondary" data-i18n="demo.fillExample">Fill example</button></form>
+<ol class="steps" id="flow-steps">
+<li><button type="button" id="step-admit" data-i18n="demo.stepAdmit">1. Admit</button></li>
+<li><button type="button" id="step-transfer" disabled data-i18n="demo.stepTransfer">2. Transfer to ICU</button></li>
+<li><button type="button" id="step-discharge" disabled data-i18n="demo.stepDischarge">3. Discharge</button></li></ol>
+<p id="flow-state" class="muted small"></p></div>
+<div><h3 data-i18n="demo.journey">Journey in the lakehouse</h3><ol id="flow-events" class="timeline"><li data-i18n="demo.noJourney">Admit a patient to start.</li></ol></div></div></section>
+</main>
+<script defer src="/i18n.js"></script><script defer src="/shared.js"></script><script defer src="/demo.js"></script></body></html>

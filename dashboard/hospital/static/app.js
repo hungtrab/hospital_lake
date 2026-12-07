@@ -1,13 +1,6 @@
-const visitStates = ['discharged', 'inpatient', 'completed', 'consulting', 'waiting'];
-const stateName = key => t('state.' + key);
 let status = null, refreshing = false;
 const numberFormat = new Intl.NumberFormat(NUMBER_LOCALE);
 const number = n => numberFormat.format(Number(n));
-function empty(node, text, columns) {
-  node.replaceChildren();
-  if (columns) { const tr = el('tr'); const td = el('td', text); td.colSpan = columns; tr.append(td); node.append(tr); }
-  else node.append(el('p', text, 'muted'));
-}
 function showStatus(data) {
   status = data.simulation;
   const today = new Intl.DateTimeFormat('sv-SE', {timeZone: 'Asia/Ho_Chi_Minh'}).format(new Date());
@@ -33,7 +26,6 @@ function showOverview(data) {
   $('admissions').textContent = number(data.today.admissions);
   $('discharges').textContent = number(data.today.discharges);
   $('icu').textContent = data.state ? number(data.state.icu_occupancy) : '—';
-  $('icu-capacity').textContent = data.state ? t('index.icuBeds', {n: number(data.state.total_icu_beds)}) : t('index.icuNone');
   $('business-date').textContent = data.date.split('-').reverse().join('/');
   $('labs').textContent = number(data.today.labs);
   $('abnormal').textContent = number(data.today.abnormal_labs);
@@ -47,41 +39,14 @@ function showOverview(data) {
   }
   $('updated').textContent = t('index.updatedAt', {time: dateTime(data.queried_at)});
 }
-function showHistory(data) {
-  $('history').replaceChildren();
-  if (!data.length) empty($('history'), t('index.noHistory'));
-  const max = Math.max(1, ...data.flatMap(r => [r.admissions, r.discharges]));
-  for (const row of data.slice().reverse()) {
-    const node = el('div', undefined, 'history-row'), bars = el('div', undefined, 'bars');
-    for (const [key, cls] of [['admissions', 'bar'], ['discharges', 'bar out']]) {
-      const bar = el('div', undefined, cls);
-      bar.style.width = (100 * row[key] / max) + '%';
-      bars.append(bar);
-    }
-    node.append(el('span', row.date.slice(5).split('-').reverse().join('/')), bars,
-                el('strong', number(row.admissions) + ' / ' + number(row.discharges)));
-    $('history').append(node);
-  }
-}
-function showWeekly(data) {
-  $('weekly').replaceChildren();
-  if (!data.length) empty($('weekly'), t('index.weekShort'), 4);
-  for (const row of data) {
-    const tr = el('tr');
-    const change = row.change_pct === null ? '—' : (row.change_pct > 0 ? '+' : '') + number(row.change_pct) + '%';
-    tr.append(el('td', departments[row.department] || term(row.department)), el('td', number(row.previous_admissions), 'num'),
-              el('td', number(row.current_admissions), 'num'), el('td', change, 'num'));
-    $('weekly').append(tr);
-  }
-}
 async function refresh() {
   if (refreshing) return;
   refreshing = true;
-  const results = await Promise.allSettled(['status', 'overview', 'history', 'weekly'].map(path => api(path)));
+  const results = await Promise.allSettled(['status', 'overview'].map(path => api(path)));
   let error = false;
-  const show = [showStatus, showOverview, showHistory, showWeekly];
+  const show = [showStatus, showOverview];
   results.forEach((r, i) => {
-    if (r.status === 'rejected') { error = true; if (i === 3) empty($('weekly'), t('index.weekNotReady'), 4); return; }
+    if (r.status === 'rejected') { error = true; return; }
     show[i](r.value);
   });
   $('notice').className = 'notice' + (error ? ' error' : '');

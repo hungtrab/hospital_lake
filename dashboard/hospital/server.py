@@ -228,6 +228,22 @@ class Application:
             return [dict(date=r[0],admissions=r[1],discharges=r[2]) for r in rows]
         return self.cached('history',load)
 
+    def gold(self):
+        """Batch layer: the Gold tables over every Bronze batch (Spark recomputes them)."""
+        def load():
+            departments=self.sql("""SELECT department, sum(admissions), sum(discharges),
+                round(sum(avg_length_of_stay_hours*discharges)/nullif(sum(CASE WHEN avg_length_of_stay_hours IS NOT NULL THEN discharges END),0)/24,1)
+                FROM iceberg.gold.department_daily_metrics GROUP BY department ORDER BY 2 DESC""")
+            labs=self.sql("""SELECT test_name, sum(total_tests), sum(abnormal_tests),
+                round(100e0*sum(abnormal_tests)/nullif(sum(total_tests),0),1)
+                FROM iceberg.gold.lab_daily_metrics GROUP BY test_name ORDER BY 2 DESC""")
+            first,last=self.sql("SELECT CAST(min(date) AS VARCHAR),CAST(max(date) AS VARCHAR) FROM iceberg.gold.department_daily_metrics")[0]
+            return dict(first_date=first,last_date=last,
+                        departments=[dict(department=r[0],admissions=r[1],discharges=r[2],mean_stay_days=r[3]) for r in departments],
+                        labs=[dict(test=r[0],tests=r[1],abnormal=r[2],abnormal_pct=r[3]) for r in labs],
+                        queried_at=datetime.now(timezone.utc).isoformat())
+        return self.cached('gold',load,ttl=600)
+
     def weekly(self):
         def load():
             today=datetime.now(LOCAL).date().isoformat()
@@ -293,6 +309,7 @@ class Handler(BaseHTTPRequestHandler):
                 result=app.patients({k:v[0] for k,v in params.items()})
             elif path.path=='/api/history': result=app.history()
             elif path.path=='/api/weekly': result=app.weekly()
+            elif path.path=='/api/gold': result=app.gold()
             elif path.path=='/api/timeline': result=app.timeline(parse_qs(path.query).get('encounter_id',[''])[0])
             elif path.path=='/api/demo/storage': result=app.cached('demo-storage',lambda: demo_api.storage(app),ttl=60)
             elif path.path=='/api/demo/preview': result=demo_api.preview(app,parse_qs(path.query).get('table',[''])[0])
