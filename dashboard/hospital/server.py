@@ -28,6 +28,52 @@ LOG = logging.getLogger(__name__)
 DAY_SQL = "CAST(at_timezone(event_time, 'Asia/Ho_Chi_Minh') AS DATE)"
 
 
+
+ROOM_EVENTS = ['CONSULTATION_STARTED','OUTPATIENT_COMPLETED','ADMISSION','BED_ASSIGNED','BED_RELEASED','TRANSFER','DISCHARGE']
+ROOM_PRIORITY = {'DISCHARGE':8,'OUTPATIENT_COMPLETED':7,'TRANSFER':6,'BED_ASSIGNED':5,'BED_RELEASED':4,'ADMISSION':3}
+
+
+def room_rows(events, now=None):
+    """Current location per open encounter from the MongoDB event store.
+
+    Same rules as sql/trino/live_room_occupancy.sql: the last location event of an
+    encounter wins (ties broken by event priority), closed encounters are skipped and
+    a consultation only counts while it is still running.
+    """
+    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    branches = [{'case': {'$eq': ['$event_type', k]}, 'then': v} for k, v in ROOM_PRIORITY.items()]
+    pipeline = [
+        {'$match': {'event_type': {'$in': ROOM_EVENTS}, 'encounter_id': {'$ne': None}, 'event_time': {'$lte': now}}},
+        {'$project': {'encounter_id': 1, 'patient_id': 1, 'event_type': 1, 'event_time': 1, 'department': 1,
+                      'room': '$payload.room_id', 'bed': '$payload.bed_id', 'to_bed': '$payload.to_bed_id',
+                      'specialty': '$payload.specialty', 'doctor': '$payload.doctor_id',
+                      'seconds': '$payload.consultation_seconds',
+                      'prio': {'$switch': {'branches': branches, 'default': 1}}}},
+        {'$sort': {'encounter_id': 1, 'event_time': -1, 'prio': -1, '_id': -1}},
+        {'$group': {'_id': '$encounter_id', 'last': {'$first': '$$ROOT'},
+                    'closed': {'$sum': {'$cond': [{'$in': ['$event_type', ['DISCHARGE', 'OUTPATIENT_COMPLETED']]}, 1, 0]}}}},
+        {'$match': {'closed': 0}},
+    ]
+    rows = []
+    for item in events.aggregate(pipeline, allowDiskUse=True, maxTimeMS=20000):
+        e = item['last']
+        when = e['event_time'].replace(tzinfo=None) if hasattr(e['event_time'], 'replace') else e['event_time']
+        kind = e['event_type']
+        if kind == 'CONSULTATION_STARTED':
+            try:
+                seconds = int(e.get('seconds'))
+            except (TypeError, ValueError):
+                continue
+            if not 1 <= seconds <= 3600 or (now - when).total_seconds() >= seconds:
+                continue
+        elif kind not in ('BED_ASSIGNED', 'TRANSFER', 'ADMISSION'):
+            continue
+        bed = e.get('to_bed') if kind == 'TRANSFER' else e.get('bed')
+        rows.append((e['encounter_id'], e.get('patient_id'), kind, when.isoformat() + 'Z', e.get('department'),
+                     e.get('room'), bed, e.get('specialty'), e.get('doctor')))
+    rows.sort(key=lambda r: (r[3], r[0]))
+    return rows
+
 class Application:
     def __init__(self):
         self.service_token = os.environ['HOSPITAL_SERVICE_TOKEN']
@@ -237,6 +283,13 @@ class Application:
 
     def rooms(self):
         def load():
+            # MongoDB answers in well under a second; the Trino query scans raw Bronze and is the fallback.
+            try:
+                events = self.mongo_events()
+                if events is not None:
+                    return snapshot(self.daily.profile, room_rows(events))
+            except Exception:  # noqa: BLE001 - MongoDB is a serving copy; Iceberg still answers
+                LOG.exception('MongoDB room lookup failed; reading the lakehouse instead')
             sql = (ROOT/'sql/trino/live_room_occupancy.sql').read_text()
             return snapshot(self.daily.profile, self.sql(sql))
         return self.cached('rooms', load)

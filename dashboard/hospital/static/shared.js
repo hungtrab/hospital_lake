@@ -45,3 +45,26 @@ function empty(node, text, columns) {
   if (columns) { const tr = el('tr'); const td = el('td', text); td.colSpan = columns; tr.append(td); node.append(tr); }
   else node.append(el('p', text, 'muted'));
 }
+
+// Two areas: what hospital staff use every day, and the engineering views of the pipeline.
+const NAV = [
+  ['nav.clinical', [['/', 'nav.overview'], ['/wards.html', 'nav.wards'], ['/patients.html', 'nav.patients'],
+    ['/manual.html', 'nav.manual'], ['/patients.html?lab=abnormal', 'nav.labAlerts']]],
+  ['nav.engineering', [['/dashboard.html', 'nav.dashboard'], ['/batch.html', 'nav.batch'],
+    ['/streaming.html', 'nav.streaming'], ['/sql.html', 'nav.sql']]],
+];
+(function buildNav() {
+  const nav = document.querySelector('header nav');
+  if (!nav) return;
+  const here = location.pathname.replace(/\/index\.html$/, '/') + (location.search.includes('lab=abnormal') ? '?lab=abnormal' : '');
+  nav.replaceChildren(...NAV.map(([group, links]) => {
+    const box = el('div', undefined, 'nav-group');
+    box.append(el('span', t(group), 'nav-label'));
+    for (const [href, key] of links) {
+      const a = el('a', t(key)); a.href = href;
+      if (href === here) a.setAttribute('aria-current', 'page');
+      box.append(a);
+    }
+    return box;
+  }));
+})();
