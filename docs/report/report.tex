@@ -242,7 +242,8 @@ only visits that occupy a bed (emergency, inpatient and ICU); outpatient visits
 have their own column. Daily tables use calendar days in Hanoi (UTC+7) and keep
 only days that ended before the cutoff. Bed capacity grows with the dataset: a
 number of beds per 1{,}000 patients in Silver for each department, chosen so
-that the busiest month of the generator averages about 90\,\% occupancy. Each batch run
+that the busiest month of a sample of 20{,}000 generated patients averages about
+90\,\% occupancy. Each batch run
 appends new data to Bronze only; Silver is rebuilt from all Bronze batches and
 Gold is recomputed from Silver with a full overwrite. A recorded rerun produced
 the same result. Checksums are compared for Bronze (identifiers against the
@@ -711,7 +712,7 @@ Three stress runs failed & \code{FAIL}: Bronze gate exit 1, connection reset, OO
 Node test reported \code{FAIL} & check of every event once in Bronze: false & the count had no upper bound and included later events from the website & recount on the window of the test: PASS, 16{,}797 events once & 7, 11 \\
 SQL console bypass & comments and quoted names passed the keyword filter & checks on the text of the query & read only users and rules in Trino, ClickHouse and MongoDB & 10 \\
 ICU above 100\,\% & live ICU census of 169 patients for 20 configured beds & the stream assumed 20 ICU beds, the simulated hospital has 160; a load test stopped on 5 December had left 423 visits open, 45 of them in the ICU & 160 beds; the producer now discharges its open visits when it stops, also on SIGTERM; the 423 visits were discharged through Kafka (\code{close-run}) & 9 \\
-Serving pods evicted & ClickHouse, and six hours earlier Trino, restarted on another node while batch jobs ran & memory requests of 128\,MiB for about 1.0 and 1.2\,GiB in use: Spark executors were placed next to them, and the kubelet evicts the pods furthest above their request first & requests set to the measured use (1 and 1.25\,GiB) & 11 \\
+Serving pods evicted & ClickHouse, and six hours earlier Trino, restarted on another node while batch jobs ran & memory requests of 128\,MiB for about 0.9 to 1.0 and 1.2\,GiB in use: Spark executors were placed next to them, and the kubelet evicts the pods furthest above their request first & requests set to the measured use (1 and 1.25\,GiB) & 11 \\
 \bottomrule
 \end{tabularx}
 \caption{Incidents met while building and running the platform.}
@@ -903,11 +904,17 @@ again reached 9{,}040 small files and a micro-batch took a median of 118\,s; a
 compaction job (\code{make gke-compact}) stops the stream, rewrites the four
 tables and restarts it, after which the median was 25\,s
 (Figure~\ref{fig:compaction}).
+\item Compaction is still started by hand. Three days later the Bronze stream
+table had 14{,}933 files again, and micro-batches of 4 to 13 events took 196 to
+256\,s. A second compaction stopped the stream for about 18 minutes and kept
+every row count and checksum; the next seven micro-batches took 16 to 34\,s
+(\code{artifacts/stream/compaction-gke-2026-12-10/}).
 \end{itemize}
 \lpart{Key Takeaways}
 \begin{itemize}
 \item A streaming table needs snapshot expiry and compaction from the first
-day, not after the disk is full.
+day, not after the disk is full, and both on a schedule: done by hand,
+compaction was needed again after three days.
 \item Measure where the space goes before deleting anything, and compare row
 counts afterwards.
 \item Choose partitions from the periods that queries filter on, not from
@@ -1345,6 +1352,8 @@ once.
 node failure scenarios, not for the whole pipeline.
 \item The number of Spark executors is configured manually; it does not follow
 Kafka lag.
+\item Compaction of the stream tables is started by hand and stops the stream
+while it runs (about 18 minutes on 10 December); it is not scheduled.
 \item Only daily admissions and discharges are merged across the two layers
 (a Trino view). The batch layer does not correct late or corrected events of
 the speed layer, and the batch and stream generators describe two separate

@@ -23,7 +23,9 @@ live census; `--keep-open` skips this. Runs from before this change left visits
 open. On GKE they are discharged through Kafka with
 `HOSPITAL_K8S_TARGET=gke python -m scripts.k8s --env-file results/gke/gke.env close-run --run-id <run>`.
 The run ID is the 12 digits after `ES` in the encounter ID. The event ID comes
-from the encounter ID, so a second run does not discharge a visit twice. On
+from the encounter ID, so a second run does not discharge a visit twice. It
+sends no BED_RELEASED: the census and the live room map
+(`sql/trino/live_room_occupancy.sql`) close a visit on its DISCHARGE. On
 2026-12-10 this discharged the 423 visits of run `261205123013`, 45 of them in
 the ICU.
 

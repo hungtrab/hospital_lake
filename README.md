@@ -397,15 +397,17 @@ make gold-docker   # GOLD_AS_OF / GOLD_BEDS_PER_1000_PATIENTS from .env (default
 The defaults use the generator's `end_date` (`2026-09-01T00:00:00Z`) as the
 cutoff. Bed capacity scales with the dataset: `GOLD_BEDS_PER_1000_PATIENTS`
 gives beds per 1,000 patients in `silver.patients`, sized with
-`python -m scripts.bed_ratios` so that the busiest month of the batch generator
-averages about 90 % occupancy. A small dataset therefore has few beds, and a
+`python -m scripts.bed_ratios` so that the busiest month of a 20,000 patient
+sample averages about 90 % occupancy (the full GKE dataset peaks lower, below).
+A small dataset therefore has few beds, and a
 single day can go above 100 %. `GOLD_BED_CAPACITIES` (fixed beds per
 department) overrides the ratios when it is set. On GKE, `make gke-gold`
 recomputes Gold from the existing Silver tables and then creates the Trino views.
 
 Measured on GKE on 2026-12-10 (4,700,015 patients and 14,068,555 visits in
 Silver, 3 executors, 592 s): 33,370 ICU beds and 4,700 to 22,560 beds per other
-department; 608 complete Hanoi days per department (2025-01-01 to 2026-08-31);
+department; 608 Hanoi days per department (2025-01-01 to 2026-08-31; the
+generated data starts at 07:00 Hanoi time on the first day);
 mean daily bed use 0.41 to 0.43 and the busiest day 0.84 to 0.89 per department;
 ICU occupancy 0.41 on average and 0.85 at its busiest hour. Outpatient visits
 (5,621,816) are counted only in `outpatient_visits`.
