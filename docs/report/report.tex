@@ -187,11 +187,15 @@ one indexed lookup instead of a Trino query that joins Silver events with Bronze
 payloads. Like ClickHouse, MongoDB is a serving copy: a Spark job can rebuild it
 from Iceberg.
 
-The design follows the Lambda architecture, with one difference from its classic
-form: the two layers are not merged into one serving view. The website and
-Grafana read historical figures from Gold through Trino and the current state
-from ClickHouse, and no automatic reconciliation between the two layers is
-implemented.
+The design follows the Lambda architecture. The website and Grafana read
+historical figures from Gold through Trino and the current state from
+ClickHouse. For admissions and discharges per department and day, a Trino view
+(\code{gold.department\_daily\_unified}) merges the two layers: batch Gold
+answers every day it has computed, and live Gold, recomputed every hour from the
+event ledger, answers the days after; a \code{source} column names the layer.
+The batch layer does not yet correct the speed layer (late events, corrected
+records), and the batch and stream generators describe two separate hospitals
+(Section~\ref{sec:limits}).
 
 \begin{table}[h]
 \centering\small
@@ -233,7 +237,12 @@ rows reached Silver (Table~\ref{tab:import}).
 
 \paragraph{Gold.} Four tables provide the data behind the dashboards: hourly
 hospital metrics, daily department metrics (admissions, discharges, length of
-stay, bed utilisation), daily lab metrics and ICU occupancy. Each batch run
+stay, bed utilisation), daily lab metrics and ICU occupancy. Bed measures count
+only visits that occupy a bed (emergency, inpatient and ICU); outpatient visits
+have their own column. Daily tables use calendar days in Hanoi (UTC+7) and keep
+only days that ended before the cutoff. Bed capacity grows with the dataset: a
+number of beds per 1{,}000 patients in Silver for each department, chosen so
+that the busiest month of the generator averages about 90\,\% occupancy. Each batch run
 appends new data to Bronze only; Silver is rebuilt from all Bronze batches and
 Gold is recomputed from Silver with a full overwrite. A recorded rerun produced
 the same result. Checksums are compared for Bronze (identifiers against the
@@ -448,7 +457,16 @@ predicts the mean of each encounter type reaches $R^2=0.7424$ with the same
 RMSE, and a random forest scores 0.722. In the generated data, length of stay
 depends mainly on the encounter type, so the model learns the rule of the
 generator: it demonstrates Spark MLlib on the lakehouse, not clinical
-prediction.
+prediction. A second model serves the long-stay assistant of the website: will
+a bed visit last more than 72 hours? A \code{MultilayerPerceptronClassifier}
+with hidden layers of 16 and 8 units reads the visit type, department, gender,
+age and the first value of seven lab tests and five vital signs. On GKE it was
+trained on 159{,}587 and tested on 40{,}105 of 8.4 million labelled visits in
+464\,s: ROC AUC 0.922, accuracy 0.899 and Brier score 0.0805, against 0.924,
+0.899 and 0.0799 for the long-stay rate of the same visit type and department.
+The network is not better than this rate, for the same reason. It is stored as
+JSON in \code{gold.los\_risk\_model}, and the API scores it in Python; the
+scores matched Spark within $10^{-15}$.
 
 \subsection{Deployment environment}\label{sec:env}
 \begin{table}[h]
@@ -476,16 +494,25 @@ cluster and deploys the platform. \texttt{make gke-pause} resizes the cluster to
 zero VMs while the disks keep the data, and \texttt{make gke-resume} restores
 it. Deployments restart crashed stateless services, StatefulSets with volume
 claims keep MinIO and ClickHouse data across restarts, and Strimzi and the
-Spark Operator run Kafka and Spark from YAML. The website has seven pages that
-also serve as the demonstration. \emph{Overview} shows today's figures.
-\emph{Dashboard} shows the current state from ClickHouse next to the Gold history
-from Trino. \emph{Patients} searches visits and shows the journey of one.
-\emph{Manual entry} takes one synthetic patient from admission through an ICU
-transfer to discharge. \emph{Batch import} writes an example batch to Bronze,
-runs SQL versions of the Silver checks on it and lists the size of every table.
-\emph{Streaming} starts, pauses and flushes the event feed and shows the
-Prometheus metrics. \emph{SQL} is a console for Trino and ClickHouse with
-example queries; it accepts only read queries.
+Spark Operator run Kafka and Spark from YAML. The website, which also serves
+as the demonstration, has a clinical area and an engineering area. In the
+clinical area, \emph{Overview} shows today's figures with the time of the data
+and of its next update; \emph{Wards and beds} shows who is in which room and
+bed, read from MongoDB; \emph{Patients} searches visits, shows the journey of
+one visit and the record of one patient, from the batch history
+(\code{silver.encounters}) or from the live event ledger; \emph{Admission desk}
+takes one synthetic patient from admission through an ICU transfer to
+discharge; \emph{Lab alerts} lists visits with a result outside the reference
+range; and the \emph{Long-stay assistant} scores an admission with the network
+of Section~\ref{sec:spark}, marked as an illustration on synthetic data, not a
+diagnosis. In the engineering area, \emph{Dashboard} shows the current state
+from ClickHouse next to the Gold history, the merged daily view and an update
+schedule with the last and next update of each layer; \emph{Batch import}
+writes an example batch to Bronze, runs SQL versions of the Silver checks on it
+and lists the size of every table; \emph{Streaming} starts, pauses and flushes
+the event feed and shows the Prometheus metrics; \emph{SQL} is a console for
+Trino, ClickHouse and MongoDB with example queries that accepts only read
+queries.
 
 \paragraph{Data volumes.} The real dataset is small: 100 patients and about
 34{,}000 events. To test scale we used generated data in the same contract.
@@ -530,7 +557,7 @@ Streaming stress (single host) & 100 events/s for 30 minutes, stream restarted h
 Batch grid (GKE) & 10{,}000 and 30{,}000 patients $\times$ 2 and 4 executors: 13 to 16 minutes from generation to Gold; 4 executors about 10\,\% faster. \\
 Large batch (GKE) & 3.7 M patients (131.6 M rows) generated on 74 Spark tasks and loaded into Bronze in 21.8 minutes; a later batch of 1 M patients in 9.8 minutes. Silver and Gold over all of Bronze (4.7 M patients) in 10{,}701\,s, run in two parts with 2 and then 4 executors. \\
 Node failure (GKE) & One VM deleted at 50 events/s: Kafka and MinIO kept accepting writes; drives, brokers and executors ready again after 302\,s. \\
-Spark features & MLlib model of length of stay, pivot and unpivot, pandas UDAF, Iceberg bucketed join (Section~\ref{sec:spark}). \\
+Spark features & MLlib regression of length of stay and MLP classifier of long stays, pivot and unpivot, pandas UDAF, Iceberg bucketed join, broadcast join (Section~\ref{sec:spark}). \\
 \bottomrule
 \end{tabularx}
 \caption{Experiments and benchmarks.}\label{tab:results}
@@ -616,10 +643,15 @@ signs and then all Gold tables in 5{,}078\,s. Together this is 10{,}701\,s,
 about 2\,h 58\,min. Silver holds 4{,}700{,}015 patients: the 4.7 million distinct
 generated patients and the 15 patients of the example batch imported from the
 website. The repeated batch of one million patients was removed as duplicates.
-Gold \code{department\_daily\_metrics} covers 1 January 2025 to 31 August 2026
-with 14.07 million admissions, and \code{lab\_daily\_metrics} covers 58.94
-million lab tests. Each part ran once with a different number of executors, so
-the total is not a throughput figure for one configuration.
+Each part ran once with a different number of executors, so the total is not
+a throughput figure for one configuration. After the Gold rules changed
+(Section~\ref{sec:batch}), Gold alone was recomputed from Silver in 592\,s with
+three executors. \code{department\_daily\_metrics} covers the Hanoi days from
+1 January 2025 to 31 August 2026 with 8.43 million bed admissions and 5.62
+million outpatient visits, and \code{lab\_daily\_metrics} covers 58.77 million
+lab tests. With 33{,}370 ICU beds and 4{,}700 to 22{,}560 beds in the other
+departments, the busiest day used 84 to 89\,\% of the beds of each department
+and the busiest hour 85\,\% of the ICU beds.
 
 \subsection{Node failure recovery}\label{sec:node}
 \begin{figure}[h]
@@ -678,6 +710,8 @@ Slow micro-batches on GKE & median 118\,s per micro-batch of about 120 events & 
 Three stress runs failed & \code{FAIL}: Bronze gate exit 1, connection reset, OOM & probes started a JVM per query; Trino out of memory; catalog lock & HTTP probes, smaller heaps: fourth run PASS, 180{,}000 of 180{,}000 & 7 \\
 Node test reported \code{FAIL} & check of every event once in Bronze: false & the count had no upper bound and included later events from the website & recount on the window of the test: PASS, 16{,}797 events once & 7, 11 \\
 SQL console bypass & comments and quoted names passed the keyword filter & checks on the text of the query & read only users and rules in Trino, ClickHouse and MongoDB & 10 \\
+ICU above 100\,\% & live ICU census of 169 patients for 20 configured beds & the stream assumed 20 ICU beds, the simulated hospital has 160; a load test stopped on 5 December had left 423 visits open, 45 of them in the ICU & 160 beds; the producer now discharges its open visits when it stops, also on SIGTERM; the 423 visits were discharged through Kafka (\code{close-run}) & 9 \\
+Serving pods evicted & ClickHouse, and six hours earlier Trino, restarted on another node while batch jobs ran & memory requests of 128\,MiB for about 1.0 and 1.2\,GiB in use: Spark executors were placed next to them, and the kubelet evicts the pods furthest above their request first & requests set to the measured use (1 and 1.25\,GiB) & 11 \\
 \bottomrule
 \end{tabularx}
 \caption{Incidents met while building and running the platform.}
@@ -1292,6 +1326,9 @@ disaster recovery to another zone or region.
 \item Check the data after a failure, not only the pods.
 \item Replicate stateful services first. ClickHouse, Trino, MongoDB and the
 Iceberg catalog still run as single replicas and are not covered by this test.
+\item Request the memory a pod really uses. With requests far below use, the
+scheduler fills the node with Spark executors and the kubelet evicts the
+single replicas first, as happened to ClickHouse and Trino.
 \end{itemize}
 
 \section{System Limitations}\label{sec:limits}
@@ -1308,8 +1345,11 @@ once.
 node failure scenarios, not for the whole pipeline.
 \item The number of Spark executors is configured manually; it does not follow
 Kafka lag.
-\item The batch and speed layers are served side by side, without
-reconciliation.
+\item Only daily admissions and discharges are merged across the two layers
+(a Trino view). The batch layer does not correct late or corrected events of
+the speed layer, and the batch and stream generators describe two separate
+hospitals, so the batch history and the live state cannot be compared for the
+same patients.
 \item The real dataset has only 100 patients, so its Gold numbers describe that
 sample, not a hospital. Historical occupancy and bed utilisation are reported
 only to demonstrate the analytical pipeline: the shifted patient timestamps and
@@ -1320,8 +1360,9 @@ hospital system.
 \item No alert rules and no log aggregation are configured; security relies on
 access control, and no encryption at rest or audit log is configured
 (Lesson~10).
-\item Spark coverage: broadcast joins, the ordering of multiple joins and
-graph processing (GraphFrames) were not studied; the hourly census is stored as
+\item Spark coverage: a broadcast join is used only for the small capacity
+table; the ordering of multiple joins and graph processing (GraphFrames) were
+not studied; the hourly census is stored as
 a time series but not analysed for trend or forecast; the cost based optimiser
 was not used.
 \end{itemize}
