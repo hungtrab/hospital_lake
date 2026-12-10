@@ -34,10 +34,13 @@ spec:
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 8080
+        # Requests match the measured use (1 GiB heap, about 1.2 GiB in total): with
+        # 128Mi the scheduler packed Spark executors next to it, and the kubelet
+        # evicted this single replica first when the node ran out of memory.
         resources:
           requests:
             cpu: 100m
-            memory: 128Mi
+            memory: 1280Mi
           limits:
             memory: 2Gi
         envFrom:
