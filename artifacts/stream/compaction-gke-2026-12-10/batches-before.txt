@@ -1,0 +1,3 @@
+job=realtime batch_id=4201 rows=13 current_patients=3328 duration_seconds=255.609
+job=realtime batch_id=4202 rows=5 current_patients=3326 duration_seconds=195.827
+job=realtime batch_id=4203 rows=4 current_patients=3324 duration_seconds=195.932

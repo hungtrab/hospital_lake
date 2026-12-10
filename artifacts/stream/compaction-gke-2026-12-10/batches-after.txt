@@ -1,0 +1,8 @@
+job=realtime batch_id=4204 rows=429 current_patients=2903 duration_seconds=102.040
+job=realtime batch_id=4205 rows=17 current_patients=2896 duration_seconds=33.855
+job=realtime batch_id=4207 rows=2 current_patients=2895 duration_seconds=30.645
+job=realtime batch_id=4208 rows=2 current_patients=2894 duration_seconds=26.024
+job=realtime batch_id=4210 rows=2 current_patients=2893 duration_seconds=26.425
+job=realtime batch_id=4212 rows=2 current_patients=2892 duration_seconds=18.522
+job=realtime batch_id=4214 rows=2 current_patients=2891 duration_seconds=19.118
+job=realtime batch_id=4216 rows=2 current_patients=2891 duration_seconds=16.358
