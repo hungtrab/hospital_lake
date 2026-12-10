@@ -17,6 +17,7 @@ TABLES = (
     "icu_occupancy",
 )
 DDL = Path(__file__).resolve().parents[2] / "sql" / "iceberg" / "create_gold_tables.sql"
+COMMENTS = DDL.with_name("table_comments.sql")
 
 
 def parse_as_of(value):
@@ -143,11 +144,12 @@ def build_gold(spark, encounters, labs, bed_events, *, as_of, capacities):
                    .groupBy("date", "department").agg(F.count("*").alias("admissions")))
     daily_discharge = (encounters.where(F.col("discharge_time") <= end)
                        .withColumn("date", F.to_date("discharge_time"))
+                       .withColumn("stay_hours", (F.unix_timestamp("discharge_time")
+                                                  - F.unix_timestamp("admission_time")) / 3600.0)
                        .groupBy("date", "department")
                        .agg(F.count("*").alias("discharges"),
-                            F.avg((F.unix_timestamp("discharge_time")
-                                   - F.unix_timestamp("admission_time")) / 3600.0)
-                            .alias("avg_length_of_stay_hours")))
+                            F.avg("stay_hours").alias("avg_length_of_stay_hours"),
+                            F.stddev_samp("stay_hours").alias("stddev_length_of_stay_hours")))
     keys = (occupied.select("date", "department")
             .unionByName(daily_admit.select("date", "department"))
             .unionByName(daily_discharge.select("date", "department")).distinct())
@@ -157,13 +159,14 @@ def build_gold(spark, encounters, labs, bed_events, *, as_of, capacities):
     daily = (keys.join(occupied, ["date", "department"], "left")
              .join(daily_admit, ["date", "department"], "left")
              .join(daily_discharge, ["date", "department"], "left")
-             .join(capacity_frame, "department")
+             # A few departments: broadcast them instead of shuffling the daily keys.
+             .join(F.broadcast(capacity_frame), "department")
              .select("date", "department", F.coalesce("admissions", F.lit(0)).alias("admissions"),
                      F.coalesce("discharges", F.lit(0)).alias("discharges"),
                      F.coalesce("unique_patients", F.lit(0)).alias("unique_patients"),
                      "avg_length_of_stay_hours",
                      (F.coalesce("occupied_hours", F.lit(0.0)) / (F.col("capacity") * 24.0))
-                     .alias("bed_utilization")))
+                     .alias("bed_utilization"), "stddev_length_of_stay_hours"))
     lab_daily = (labs.withColumn("date", F.to_date("measured_at"))
                  .groupBy("date", "test_name")
                  .agg(F.count("*").alias("total_tests"),
@@ -178,6 +181,25 @@ def build_gold(spark, encounters, labs, bed_events, *, as_of, capacities):
         "icu_occupancy": icu,
     }
 
+
+
+def apply_comments(spark, catalog):
+    """Set table and column descriptions; a Silver table that does not exist yet is skipped."""
+    from pyspark.errors import AnalysisException
+
+    text = "\n".join(line for line in COMMENTS.read_text(encoding="utf-8").splitlines()
+                     if not line.lstrip().startswith("--"))
+    applied = 0
+    for statement in text.split(";\n"):
+        statement = statement.strip().rstrip(";").replace("iceberg.", f"{catalog}.", 1)
+        if not statement:
+            continue
+        try:
+            spark.sql(statement)
+            applied += 1
+        except AnalysisException as exc:
+            LOG.warning("job=silver_to_gold comment skipped: %s", str(exc).splitlines()[0])
+    LOG.info("job=silver_to_gold comments_applied=%d", applied)
 
 def main(argv=None):
     from pyspark.sql import functions as F
@@ -212,10 +234,18 @@ def main(argv=None):
         for statement in ddl.split(";"):
             if statement.strip():
                 spark.sql(statement.strip())
+        # Tables created before a column was added get it here (additive, readers select by name).
+        for name in TABLES:
+            existing = set(spark.table(f"{args.catalog}.gold.{name}").columns)
+            for field in gold[name].schema.fields:
+                if field.name not in existing:
+                    spark.sql(f"ALTER TABLE {args.catalog}.gold.{name} ADD COLUMN {field.name} "
+                              f"{field.dataType.simpleString()}")
         for name in TABLES:
             rows = gold[name].count()
             gold[name].writeTo(f"{args.catalog}.gold.{name}").overwrite(F.lit(True))
             LOG.info("job=silver_to_gold table=%s output_rows=%d as_of=%s", name, rows, args.as_of)
+        apply_comments(spark, args.catalog)
         LOG.info("job=silver_to_gold input_rows=%s invalid_rows=0 duplicate_rows=0 duration_seconds=%.2f",
                  inputs, time.monotonic() - started)
     finally:

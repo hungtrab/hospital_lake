@@ -1,0 +1,383 @@
+# spark.batch.silver_to_gold department_daily_metrics, test fixture, local[2]
+== Physical Plan ==
+AdaptiveSparkPlan (65)
++- Project (64)
+   +- BroadcastHashJoin Inner BuildRight (63)
+      :- Project (59)
+      :  +- SortMergeJoin LeftOuter (58)
+      :     :- Project (50)
+      :     :  +- SortMergeJoin LeftOuter (49)
+      :     :     :- Project (41)
+      :     :     :  +- SortMergeJoin LeftOuter (40)
+      :     :     :     :- Sort (26)
+      :     :     :     :  +- HashAggregate (25)
+      :     :     :     :     +- Exchange (24)
+      :     :     :     :        +- HashAggregate (23)
+      :     :     :     :           +- Union (22)
+      :     :     :     :              :- HashAggregate (9)
+      :     :     :     :              :  +- Exchange (8)
+      :     :     :     :              :     +- HashAggregate (7)
+      :     :     :     :              :        +- Project (6)
+      :     :     :     :              :           +- Filter (5)
+      :     :     :     :              :              +- Generate (4)
+      :     :     :     :              :                 +- Project (3)
+      :     :     :     :              :                    +- Filter (2)
+      :     :     :     :              :                       +- Scan ExistingRDD (1)
+      :     :     :     :              :- HashAggregate (15)
+      :     :     :     :              :  +- Exchange (14)
+      :     :     :     :              :     +- HashAggregate (13)
+      :     :     :     :              :        +- Project (12)
+      :     :     :     :              :           +- Filter (11)
+      :     :     :     :              :              +- Scan ExistingRDD (10)
+      :     :     :     :              +- HashAggregate (21)
+      :     :     :     :                 +- Exchange (20)
+      :     :     :     :                    +- HashAggregate (19)
+      :     :     :     :                       +- Project (18)
+      :     :     :     :                          +- Filter (17)
+      :     :     :     :                             +- Scan ExistingRDD (16)
+      :     :     :     +- Sort (39)
+      :     :     :        +- HashAggregate (38)
+      :     :     :           +- Exchange (37)
+      :     :     :              +- HashAggregate (36)
+      :     :     :                 +- HashAggregate (35)
+      :     :     :                    +- Exchange (34)
+      :     :     :                       +- HashAggregate (33)
+      :     :     :                          +- Project (32)
+      :     :     :                             +- Filter (31)
+      :     :     :                                +- Generate (30)
+      :     :     :                                   +- Project (29)
+      :     :     :                                      +- Filter (28)
+      :     :     :                                         +- Scan ExistingRDD (27)
+      :     :     +- Sort (48)
+      :     :        +- HashAggregate (47)
+      :     :           +- Exchange (46)
+      :     :              +- HashAggregate (45)
+      :     :                 +- Project (44)
+      :     :                    +- Filter (43)
+      :     :                       +- Scan ExistingRDD (42)
+      :     +- Sort (57)
+      :        +- HashAggregate (56)
+      :           +- Exchange (55)
+      :              +- HashAggregate (54)
+      :                 +- Project (53)
+      :                    +- Filter (52)
+      :                       +- Scan ExistingRDD (51)
+      +- BroadcastExchange (62)
+         +- Filter (61)
+            +- Scan ExistingRDD (60)
+
+
+(1) Scan ExistingRDD
+Output [5]: [encounter_id#0, patient_id#1, department#2, admission_time#3, discharge_time#4]
+Arguments: [encounter_id#0, patient_id#1, department#2, admission_time#3, discharge_time#4], MapPartitionsRDD[4] at applySchemaToPythonRDD at NativeMethodAccessorImpl.java:0, ExistingRDD, UnknownPartitioning(0)
+
+(2) Filter
+Input [5]: [encounter_id#0, patient_id#1, department#2, admission_time#3, discharge_time#4]
+Condition : ((isnotnull(admission_time#3) AND ((admission_time#3 <= 2026-10-02 04:00:00) AND (least(coalesce(discharge_time#4, 2026-10-02 04:00:00), 2026-10-02 04:00:00) > admission_time#3))) AND isnotnull(department#2))
+
+(3) Project
+Output [3]: [department#2, admission_time#3, least(coalesce(discharge_time#4, 2026-10-02 04:00:00), 2026-10-02 04:00:00) AS effective_end#103]
+Input [5]: [encounter_id#0, patient_id#1, department#2, admission_time#3, discharge_time#4]
+
+(4) Generate
+Input [3]: [department#2, admission_time#3, effective_end#103]
+Arguments: explode(sequence(cast(admission_time#3 as date), cast(effective_end#103 as date), None, Some(UTC))), [department#2, admission_time#3, effective_end#103], false, [date#105]
+
+(5) Filter
+Input [4]: [department#2, admission_time#3, effective_end#103, date#105]
+Condition : (greatest(0, (least(unix_timestamp(effective_end#103, yyyy-MM-dd HH:mm:ss, Some(UTC), true), unix_timestamp(date_add(date#105, 1), yyyy-MM-dd HH:mm:ss, Some(UTC), true)) - greatest(unix_timestamp(admission_time#3, yyyy-MM-dd HH:mm:ss, Some(UTC), true), unix_timestamp(date#105, yyyy-MM-dd HH:mm:ss, Some(UTC), true)))) > 0)
+
+(6) Project
+Output [2]: [department#2, date#105]
+Input [4]: [department#2, admission_time#3, effective_end#103, date#105]
+
+(7) HashAggregate
+Input [2]: [department#2, date#105]
+Keys [2]: [date#105, department#2]
+Functions: []
+Aggregate Attributes: []
+Results [2]: [date#105, department#2]
+
+(8) Exchange
+Input [2]: [date#105, department#2]
+Arguments: hashpartitioning(date#105, department#2, 200), ENSURE_REQUIREMENTS, [plan_id=484]
+
+(9) HashAggregate
+Input [2]: [date#105, department#2]
+Keys [2]: [date#105, department#2]
+Functions: []
+Aggregate Attributes: []
+Results [2]: [date#105, department#2]
+
+(10) Scan ExistingRDD
+Output [5]: [encounter_id#159, patient_id#160, department#161, admission_time#162, discharge_time#163]
+Arguments: [encounter_id#159, patient_id#160, department#161, admission_time#162, discharge_time#163], MapPartitionsRDD[4] at applySchemaToPythonRDD at NativeMethodAccessorImpl.java:0, ExistingRDD, UnknownPartitioning(0)
+
+(11) Filter
+Input [5]: [encounter_id#159, patient_id#160, department#161, admission_time#162, discharge_time#163]
+Condition : ((isnotnull(admission_time#162) AND (admission_time#162 <= 2026-10-02 04:00:00)) AND isnotnull(department#161))
+
+(12) Project
+Output [2]: [department#161, cast(admission_time#162 as date) AS date#119]
+Input [5]: [encounter_id#159, patient_id#160, department#161, admission_time#162, discharge_time#163]
+
+(13) HashAggregate
+Input [2]: [department#161, date#119]
+Keys [2]: [date#119, department#161]
+Functions: []
+Aggregate Attributes: []
+Results [2]: [date#119, department#161]
+
+(14) Exchange
+Input [2]: [date#119, department#161]
+Arguments: hashpartitioning(date#119, department#161, 200), ENSURE_REQUIREMENTS, [plan_id=486]
+
+(15) HashAggregate
+Input [2]: [date#119, department#161]
+Keys [2]: [date#119, department#161]
+Functions: []
+Aggregate Attributes: []
+Results [2]: [date#119, department#161]
+
+(16) Scan ExistingRDD
+Output [5]: [encounter_id#164, patient_id#165, department#166, admission_time#167, discharge_time#168]
+Arguments: [encounter_id#164, patient_id#165, department#166, admission_time#167, discharge_time#168], MapPartitionsRDD[4] at applySchemaToPythonRDD at NativeMethodAccessorImpl.java:0, ExistingRDD, UnknownPartitioning(0)
+
+(17) Filter
+Input [5]: [encounter_id#164, patient_id#165, department#166, admission_time#167, discharge_time#168]
+Condition : (((isnotnull(admission_time#167) AND isnotnull(discharge_time#168)) AND ((admission_time#167 <= 2026-10-02 04:00:00) AND (discharge_time#168 <= 2026-10-02 04:00:00))) AND isnotnull(department#166))
+
+(18) Project
+Output [2]: [department#166, cast(discharge_time#168 as date) AS date#128]
+Input [5]: [encounter_id#164, patient_id#165, department#166, admission_time#167, discharge_time#168]
+
+(19) HashAggregate
+Input [2]: [department#166, date#128]
+Keys [2]: [date#128, department#166]
+Functions: []
+Aggregate Attributes: []
+Results [2]: [date#128, department#166]
+
+(20) Exchange
+Input [2]: [date#128, department#166]
+Arguments: hashpartitioning(date#128, department#166, 200), ENSURE_REQUIREMENTS, [plan_id=488]
+
+(21) HashAggregate
+Input [2]: [date#128, department#166]
+Keys [2]: [date#128, department#166]
+Functions: []
+Aggregate Attributes: []
+Results [2]: [date#128, department#166]
+
+(22) Union
+
+(23) HashAggregate
+Input [2]: [date#105, department#2]
+Keys [2]: [date#105, department#2]
+Functions: []
+Aggregate Attributes: []
+Results [2]: [date#105, department#2]
+
+(24) Exchange
+Input [2]: [date#105, department#2]
+Arguments: hashpartitioning(date#105, department#2, 200), ENSURE_REQUIREMENTS, [plan_id=493]
+
+(25) HashAggregate
+Input [2]: [date#105, department#2]
+Keys [2]: [date#105, department#2]
+Functions: []
+Aggregate Attributes: []
+Results [2]: [date#105, department#2]
+
+(26) Sort
+Input [2]: [date#105, department#2]
+Arguments: [date#105 ASC NULLS FIRST, department#2 ASC NULLS FIRST], false, 0
+
+(27) Scan ExistingRDD
+Output [5]: [encounter_id#171, patient_id#172, department#173, admission_time#174, discharge_time#175]
+Arguments: [encounter_id#171, patient_id#172, department#173, admission_time#174, discharge_time#175], MapPartitionsRDD[4] at applySchemaToPythonRDD at NativeMethodAccessorImpl.java:0, ExistingRDD, UnknownPartitioning(0)
+
+(28) Filter
+Input [5]: [encounter_id#171, patient_id#172, department#173, admission_time#174, discharge_time#175]
+Condition : ((isnotnull(admission_time#174) AND ((admission_time#174 <= 2026-10-02 04:00:00) AND (least(coalesce(discharge_time#175, 2026-10-02 04:00:00), 2026-10-02 04:00:00) > admission_time#174))) AND isnotnull(department#173))
+
+(29) Project
+Output [4]: [patient_id#172, department#173, admission_time#174, least(coalesce(discharge_time#175, 2026-10-02 04:00:00), 2026-10-02 04:00:00) AS effective_end#176]
+Input [5]: [encounter_id#171, patient_id#172, department#173, admission_time#174, discharge_time#175]
+
+(30) Generate
+Input [4]: [patient_id#172, department#173, admission_time#174, effective_end#176]
+Arguments: explode(sequence(cast(admission_time#174 as date), cast(effective_end#176 as date), None, Some(UTC))), [patient_id#172, department#173, admission_time#174, effective_end#176], false, [date#177]
+
+(31) Filter
+Input [5]: [patient_id#172, department#173, admission_time#174, effective_end#176, date#177]
+Condition : (greatest(0, (least(unix_timestamp(effective_end#176, yyyy-MM-dd HH:mm:ss, Some(UTC), true), unix_timestamp(date_add(date#177, 1), yyyy-MM-dd HH:mm:ss, Some(UTC), true)) - greatest(unix_timestamp(admission_time#174, yyyy-MM-dd HH:mm:ss, Some(UTC), true), unix_timestamp(date#177, yyyy-MM-dd HH:mm:ss, Some(UTC), true)))) > 0)
+
+(32) Project
+Output [4]: [patient_id#172, department#173, date#177, greatest(0, (least(unix_timestamp(effective_end#176, yyyy-MM-dd HH:mm:ss, Some(UTC), true), unix_timestamp(date_add(date#177, 1), yyyy-MM-dd HH:mm:ss, Some(UTC), true)) - greatest(unix_timestamp(admission_time#174, yyyy-MM-dd HH:mm:ss, Some(UTC), true), unix_timestamp(date#177, yyyy-MM-dd HH:mm:ss, Some(UTC), true)))) AS occupied_seconds#178L]
+Input [5]: [patient_id#172, department#173, admission_time#174, effective_end#176, date#177]
+
+(33) HashAggregate
+Input [4]: [patient_id#172, department#173, date#177, occupied_seconds#178L]
+Keys [3]: [date#177, department#173, patient_id#172]
+Functions [1]: [partial_sum(occupied_seconds#178L)]
+Aggregate Attributes [1]: [sum(occupied_seconds#178L)#118L]
+Results [4]: [date#177, department#173, patient_id#172, sum#246L]
+
+(34) Exchange
+Input [4]: [date#177, department#173, patient_id#172, sum#246L]
+Arguments: hashpartitioning(date#177, department#173, patient_id#172, 200), ENSURE_REQUIREMENTS, [plan_id=495]
+
+(35) HashAggregate
+Input [4]: [date#177, department#173, patient_id#172, sum#246L]
+Keys [3]: [date#177, department#173, patient_id#172]
+Functions [1]: [merge_sum(occupied_seconds#178L)]
+Aggregate Attributes [1]: [sum(occupied_seconds#178L)#118L]
+Results [4]: [date#177, department#173, patient_id#172, sum#246L]
+
+(36) HashAggregate
+Input [4]: [date#177, department#173, patient_id#172, sum#246L]
+Keys [2]: [date#177, department#173]
+Functions [2]: [merge_sum(occupied_seconds#178L), partial_count(distinct patient_id#172)]
+Aggregate Attributes [2]: [sum(occupied_seconds#178L)#118L, count(patient_id#172)#117L]
+Results [4]: [date#177, department#173, sum#246L, count#249L]
+
+(37) Exchange
+Input [4]: [date#177, department#173, sum#246L, count#249L]
+Arguments: hashpartitioning(date#177, department#173, 200), ENSURE_REQUIREMENTS, [plan_id=499]
+
+(38) HashAggregate
+Input [4]: [date#177, department#173, sum#246L, count#249L]
+Keys [2]: [date#177, department#173]
+Functions [2]: [sum(occupied_seconds#178L), count(distinct patient_id#172)]
+Aggregate Attributes [2]: [sum(occupied_seconds#178L)#118L, count(patient_id#172)#117L]
+Results [4]: [date#177, department#173, count(patient_id#172)#117L AS unique_patients#179L, (cast(sum(occupied_seconds#178L)#118L as double) / 3600.0) AS occupied_hours#180]
+
+(39) Sort
+Input [4]: [date#177, department#173, unique_patients#179L, occupied_hours#180]
+Arguments: [date#177 ASC NULLS FIRST, department#173 ASC NULLS FIRST], false, 0
+
+(40) SortMergeJoin
+Left keys [2]: [date#105, department#2]
+Right keys [2]: [date#177, department#173]
+Join type: LeftOuter
+Join condition: None
+
+(41) Project
+Output [4]: [date#105, department#2, unique_patients#179L, occupied_hours#180]
+Input [6]: [date#105, department#2, date#177, department#173, unique_patients#179L, occupied_hours#180]
+
+(42) Scan ExistingRDD
+Output [5]: [encounter_id#181, patient_id#182, department#183, admission_time#184, discharge_time#185]
+Arguments: [encounter_id#181, patient_id#182, department#183, admission_time#184, discharge_time#185], MapPartitionsRDD[4] at applySchemaToPythonRDD at NativeMethodAccessorImpl.java:0, ExistingRDD, UnknownPartitioning(0)
+
+(43) Filter
+Input [5]: [encounter_id#181, patient_id#182, department#183, admission_time#184, discharge_time#185]
+Condition : ((isnotnull(admission_time#184) AND (admission_time#184 <= 2026-10-02 04:00:00)) AND (isnotnull(cast(admission_time#184 as date)) AND isnotnull(department#183)))
+
+(44) Project
+Output [2]: [department#183, cast(admission_time#184 as date) AS date#186]
+Input [5]: [encounter_id#181, patient_id#182, department#183, admission_time#184, discharge_time#185]
+
+(45) HashAggregate
+Input [2]: [department#183, date#186]
+Keys [2]: [date#186, department#183]
+Functions [1]: [partial_count(1)]
+Aggregate Attributes [1]: [count#251L]
+Results [3]: [date#186, department#183, count#252L]
+
+(46) Exchange
+Input [3]: [date#186, department#183, count#252L]
+Arguments: hashpartitioning(date#186, department#183, 200), ENSURE_REQUIREMENTS, [plan_id=507]
+
+(47) HashAggregate
+Input [3]: [date#186, department#183, count#252L]
+Keys [2]: [date#186, department#183]
+Functions [1]: [count(1)]
+Aggregate Attributes [1]: [count(1)#127L]
+Results [3]: [date#186, department#183, count(1)#127L AS admissions#187L]
+
+(48) Sort
+Input [3]: [date#186, department#183, admissions#187L]
+Arguments: [date#186 ASC NULLS FIRST, department#183 ASC NULLS FIRST], false, 0
+
+(49) SortMergeJoin
+Left keys [2]: [date#105, department#2]
+Right keys [2]: [date#186, department#183]
+Join type: LeftOuter
+Join condition: None
+
+(50) Project
+Output [5]: [date#105, department#2, unique_patients#179L, occupied_hours#180, admissions#187L]
+Input [7]: [date#105, department#2, unique_patients#179L, occupied_hours#180, date#186, department#183, admissions#187L]
+
+(51) Scan ExistingRDD
+Output [5]: [encounter_id#188, patient_id#189, department#190, admission_time#191, discharge_time#192]
+Arguments: [encounter_id#188, patient_id#189, department#190, admission_time#191, discharge_time#192], MapPartitionsRDD[4] at applySchemaToPythonRDD at NativeMethodAccessorImpl.java:0, ExistingRDD, UnknownPartitioning(0)
+
+(52) Filter
+Input [5]: [encounter_id#188, patient_id#189, department#190, admission_time#191, discharge_time#192]
+Condition : (((isnotnull(admission_time#191) AND isnotnull(discharge_time#192)) AND ((admission_time#191 <= 2026-10-02 04:00:00) AND (discharge_time#192 <= 2026-10-02 04:00:00))) AND (isnotnull(cast(discharge_time#192 as date)) AND isnotnull(department#190)))
+
+(53) Project
+Output [3]: [department#190, cast(discharge_time#192 as date) AS date#193, (cast((unix_timestamp(discharge_time#192, yyyy-MM-dd HH:mm:ss, Some(UTC), true) - unix_timestamp(admission_time#191, yyyy-MM-dd HH:mm:ss, Some(UTC), true)) as double) / 3600.0) AS stay_hours#194]
+Input [5]: [encounter_id#188, patient_id#189, department#190, admission_time#191, discharge_time#192]
+
+(54) HashAggregate
+Input [3]: [department#190, date#193, stay_hours#194]
+Keys [2]: [date#193, department#190]
+Functions [3]: [partial_count(1), partial_avg(stay_hours#194), partial_stddev_samp(stay_hours#194)]
+Aggregate Attributes [6]: [count#253L, sum#254, count#255L, n#195, avg#196, m2#197]
+Results [8]: [date#193, department#190, count#256L, sum#257, count#258L, n#200, avg#201, m2#202]
+
+(55) Exchange
+Input [8]: [date#193, department#190, count#256L, sum#257, count#258L, n#200, avg#201, m2#202]
+Arguments: hashpartitioning(date#193, department#190, 200), ENSURE_REQUIREMENTS, [plan_id=514]
+
+(56) HashAggregate
+Input [8]: [date#193, department#190, count#256L, sum#257, count#258L, n#200, avg#201, m2#202]
+Keys [2]: [date#193, department#190]
+Functions [3]: [count(1), avg(stay_hours#194), stddev_samp(stay_hours#194)]
+Aggregate Attributes [3]: [count(1)#140L, avg(stay_hours#194)#141, stddev_samp(stay_hours#194)#150]
+Results [5]: [date#193, department#190, count(1)#140L AS discharges#203L, avg(stay_hours#194)#141 AS avg_length_of_stay_hours#204, stddev_samp(stay_hours#194)#150 AS stddev_length_of_stay_hours#205]
+
+(57) Sort
+Input [5]: [date#193, department#190, discharges#203L, avg_length_of_stay_hours#204, stddev_length_of_stay_hours#205]
+Arguments: [date#193 ASC NULLS FIRST, department#190 ASC NULLS FIRST], false, 0
+
+(58) SortMergeJoin
+Left keys [2]: [date#105, department#2]
+Right keys [2]: [date#193, department#190]
+Join type: LeftOuter
+Join condition: None
+
+(59) Project
+Output [8]: [date#105, department#2, unique_patients#179L, occupied_hours#180, admissions#187L, discharges#203L, avg_length_of_stay_hours#204, stddev_length_of_stay_hours#205]
+Input [10]: [date#105, department#2, unique_patients#179L, occupied_hours#180, admissions#187L, date#193, department#190, discharges#203L, avg_length_of_stay_hours#204, stddev_length_of_stay_hours#205]
+
+(60) Scan ExistingRDD
+Output [2]: [department#169, capacity#170L]
+Arguments: [department#169, capacity#170L], MapPartitionsRDD[44] at applySchemaToPythonRDD at NativeMethodAccessorImpl.java:0, ExistingRDD, UnknownPartitioning(0)
+
+(61) Filter
+Input [2]: [department#169, capacity#170L]
+Condition : isnotnull(department#169)
+
+(62) BroadcastExchange
+Input [2]: [department#169, capacity#170L]
+Arguments: HashedRelationBroadcastMode(List(input[0, string, false]),false), [plan_id=522]
+
+(63) BroadcastHashJoin
+Left keys [1]: [department#2]
+Right keys [1]: [department#169]
+Join type: Inner
+Join condition: None
+
+(64) Project
+Output [8]: [date#105, department#2, coalesce(admissions#187L, 0) AS admissions#214L, coalesce(discharges#203L, 0) AS discharges#215L, coalesce(unique_patients#179L, 0) AS unique_patients#216L, avg_length_of_stay_hours#204, (coalesce(occupied_hours#180, 0.0) / (cast(capacity#170L as double) * 24.0)) AS bed_utilization#217, stddev_length_of_stay_hours#205]
+Input [10]: [date#105, department#2, unique_patients#179L, occupied_hours#180, admissions#187L, discharges#203L, avg_length_of_stay_hours#204, stddev_length_of_stay_hours#205, department#169, capacity#170L]
+
+(65) AdaptiveSparkPlan
+Output [8]: [date#105, department#2, admissions#214L, discharges#215L, unique_patients#216L, avg_length_of_stay_hours#204, bed_utilization#217, stddev_length_of_stay_hours#205]
+Arguments: isFinalPlan=false
+

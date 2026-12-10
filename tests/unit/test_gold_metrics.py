@@ -94,6 +94,10 @@ class GoldMetricTests(unittest.TestCase):
         self.assertAlmostEqual(icu_day.avg_length_of_stay_hours, 2.25)
         self.assertAlmostEqual(icu_day.bed_utilization, 2.25 / 48)
         self.assertAlmostEqual(dept["2026-10-02", "CARDIOLOGY"].bed_utilization, 1 / 48)
+        # One discharge in the group: the sample standard deviation is undefined.
+        self.assertIsNone(icu_day.stddev_length_of_stay_hours)
+        plan = result["department_daily_metrics"]._jdf.queryExecution().executedPlan().toString()
+        self.assertIn("BroadcastHashJoin", plan)
         labs = {(str(row.date), row.test_name): row
                 for row in result["lab_daily_metrics"].collect()}
         self.assertEqual((labs["2026-10-01", "Glucose"].total_tests,
