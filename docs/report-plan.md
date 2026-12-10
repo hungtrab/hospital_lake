@@ -124,6 +124,46 @@ pipeline với đáp án, thay vì chỉ kiểm tra "bảng có dữ liệu".
 - Phần **[Có thể làm]** thêm loại sự kiện mới, nên cả nhóm phải thống nhất trước
   (`AGENTS.md` §34).
 
+#### [Suggestion] Bản tối giản làm ngay: nối hai bộ giả lập tại T0
+
+Ước lượng khoảng 2–2,5 ngày (chưa đo). Phủ tình huống 1, 2, 3. Không đổi hợp đồng
+sự kiện hay schema.
+
+Bộ giả lập batch **đã sinh sẵn lượt khám còn mở** tại `end_date`: bệnh nhân chưa
+xuất viện có `status = 'admitted'`, `discharge_time = null`
+(`generators/batch_generator/generate.py:214-226`). Vì vậy không cần viết lại,
+chỉ cần nối:
+
+| Bước | Việc | Ước lượng |
+|---|---|---|
+| 1 | **Một mốc T0 chung:** `end_date` của batch bằng ngày stream bắt đầu (hiện là `2026-09-01` trong `config.yaml` và `2026-11-21` trong `daily_service.py`) | vài giờ |
+| 2 | **Nạp trạng thái tại T0:** một job Spark nhỏ đọc `silver.encounters` có `status = 'admitted'`, MERGE theo `encounter_id` vào `silver.realtime_encounters` (`event_type = 'ADMISSION'`, `event_time = admission_time`, `event_id = 'SEED-' + encounter_id`, `seen_admission = true`). Số bệnh nhân hiện tại tại T0 = X ngay ở lần công bố đầu tiên. Chạy lại không nhân đôi | 0,5–1 ngày |
+| 3 | **Stream tiếp tục X người đó:** khi khởi động, bộ giả lập stream đọc file lượt khám batch, lấy các lượt còn mở, coi giường của họ là đang có người, rồi lên lịch DISCHARGE (một phần có TRANSFER trước) trong vài ngày tới với đúng `encounter_id` và `patient_id`. MERGE hiện có giữ `seen_admission` và chuyển `event_type` sang DISCHARGE, nên số tự giảm | 0,5–1 ngày |
+| 4 | **Bệnh nhân cũ quay lại:** một tỉ lệ lượt khám mới (giả định của nhóm, cấu hình được, ví dụ 20%) dùng `patient_id` lấy từ danh sách bệnh nhân batch thay cho `P-<visit>`. `encounter_id` vẫn là mã mới | 0,5 ngày |
+| 5 | **Đáp án và kiểm tra:** bộ giả lập ghi X và danh sách lượt khám còn mở. Một test so số bệnh nhân hiện tại tại T0 với X. Một truy vấn Trino cho một bệnh nhân quay lại thấy cả lượt cũ (`silver.encounters`) và lượt mới | 0,5 ngày |
+
+Sau khi làm, project trả lời được:
+- Vì sao cần batch: hệ thống cũ chỉ có bản ghi trạng thái cuối (critic mục 8,
+  lý do 1).
+- Stream nối tiếp đúng những người đang nằm viện, số bệnh nhân đúng ngay từ phút
+  đầu.
+- Bệnh nhân cũ quay lại vẫn là một người.
+
+Chưa làm trong bản tối giản:
+- File sửa đổi (tình huống 4, 5): cần sửa Silver trước (critic mục 5.2).
+- Huỷ, gộp hồ sơ.
+- Website đọc lịch sử batch: khi demo dùng truy vấn Trino thay thế.
+- Bảng giường trên MongoDB không có X người được nạp. Ghi rõ là hạn chế.
+
+Cần kiểm tra trước khi làm:
+- Tên khoa hai bên có khớp không. Batch có `EMERGENCY`, `ICU`, `CARDIOLOGY`,
+  `INTERNAL_MEDICINE`, `SURGERY`; stream dùng danh sách khoa của profile bệnh
+  viện.
+- X phụ thuộc quy mô batch. Với cấu hình hiện tại (1.000 bệnh nhân) X rất nhỏ;
+  muốn X gần 3.500 thì phải tăng quy mô hoặc chỉnh tỉ lệ nhập viện của batch.
+- Báo người phụ trách generator và streaming trước, vì bước 2–4 động vào phần
+  của họ.
+
 ### Attributes / format / fields
 
 - **Format:** batch là Parquet (MIMIC chuyển từ CSV.gz sang Parquet); stream là
