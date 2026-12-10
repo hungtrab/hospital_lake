@@ -321,3 +321,58 @@ theo khoảng `event_time` để Iceberg bỏ qua file) và đưa bản xung đ�
 
 D1 và D2 nên sửa trước view ghép (mục 5.3, Phần 3a); nếu không, view sẽ đặt
 cạnh nhau hai con số khác định nghĩa. Các ước lượng ở mục 6 là của TV4, chưa đo.
+
+## 7. Độ phủ theo use case thật
+
+Bổ sung ngày 10/12/2026, đối chiếu với `main` tại `3d09434`. Các mục trên rà
+theo đường đi của dữ liệu (nạp, làm sạch, tổng hợp). Mục này rà theo ba tình
+huống sử dụng thật của bệnh viện. Điểm đánh dấu **MỚI** là phát hiện thêm.
+
+### 7.1 Khách hiện tại
+
+| Tình huống | Kết quả |
+|---|---|
+| Bệnh nhân mới đến, nhập viện | Stream đếm đúng nếu sự kiện không trễ (mục 5.1) |
+| Khám ngoại trú, không nhập viện | Stream không đếm (đúng); batch đếm vào "nhập viện" (D1) |
+| Chuyển khoa, xuất viện | Stream theo TRANSFER; batch không theo (D5); xuất viện trễ sinh bệnh nhân ma (mục 5.1) |
+| Đang nằm viện lúc hệ thống bắt đầu chạy | Không được đếm (mục 5.1, Phần 3b) |
+| Nhập tay trên website | Ổn: chống gửi trùng theo `request_id`, khoá lạc quan bằng `revision` (`generators/stream_generator/manual_visits.py`). Chỉ có ba thao tác: nhập viện, chuyển khoa, xuất viện |
+| **MỚI:** xét nghiệm/sinh hiệu của lượt khám không tồn tại | Stream vẫn nhận, vì `update_state` chỉ kiểm tra xung đột chủ sở hữu và sự kiện sau xuất viện; batch quarantine `UNKNOWN_ENCOUNTER`. Hai nhánh xử lý khác nhau |
+| Bệnh nhân cũ quay lại | Ba không gian mã tách rời: batch `P00000001`, giả lập `P-<visit_id>`, nhập tay `P-MAN-<code>`. Một người quay lại không bao giờ được nhận ra là cùng người |
+
+### 7.2 Khách quá khứ
+
+| Tình huống | Kết quả |
+|---|---|
+| Nạp lịch sử: file → Bronze → Silver → Gold | Kiểm tra schema tốt; còn D1, D2, D3, D4 (mục 6) |
+| Số liệu lịch sử tổng hợp | Có: `/api/gold`, Grafana lịch sử |
+| **MỚI:** xem lịch sử của một bệnh nhân | Website chỉ đọc `silver.realtime_events`, `silver.realtime_encounters`, `bronze.stream_events_raw` và các bảng Gold (`dashboard/hospital/server.py`), không bao giờ đọc `silver.encounters`. Tra một bệnh nhân chỉ thấy các lần khám từ stream; lịch sử batch chỉ có dạng số tổng |
+| Lưu trữ lâu dài | `spark/batch/iceberg_maintenance.py` xoá snapshot cũ, nên mất khả năng xem lại "dashboard hôm đó hiện gì" sau thời hạn giữ |
+
+### 7.3 Cập nhật hiện tại và quá khứ
+
+| Tình huống | Kết quả |
+|---|---|
+| Sửa hồ sơ cũ bằng batch sau | Bị quarantine, bản ghi biến mất (mục 5.2) |
+| Sửa file cũ và nạp lại cùng `batch_id` | `spark/batch/ingest_bronze.py` báo lỗi; phải nạp với `batch_id` mới |
+| Bù sự kiện trễ | Chưa có; thiết kế ở mục 5.3, Phần 1 |
+| Sửa thông tin lượt khám đang diễn ra (ví dụ ghi nhầm khoa) | Stream không có sự kiện "sửa"; website chỉ có ba thao tác. Chỉ có thể giả làm TRANSFER, sai nghĩa |
+| Huỷ nhập viện/xuất viện nhầm (HL7 A11, A13) | Không hỗ trợ ở stream lẫn website |
+| Gộp hai hồ sơ của cùng một người (HL7 A40) | Stream loại `ENCOUNTER_PATIENT_CONFLICT`; batch không có cơ chế gộp |
+| **MỚI:** bản sửa có lan tới lớp phục vụ không | Gold batch: có (ghi đè toàn bộ). Live Gold: có (tính lại mỗi giờ). ClickHouse: chỉ snapshot mới. MongoDB: **không bao giờ**, vì ghi bằng `$setOnInsert` (`spark/common/mongo.py`): document đã có thì không cập nhật. Thiết kế cố ý để chạy lại không sinh trùng, nhưng bản sửa không bao giờ tới MongoDB |
+| **MỚI:** xoá dữ liệu (nhập nhầm người, yêu cầu quyền riêng tư) | Không có đường xoá: Bronze chỉ thêm, snapshot Iceberg giữ bản cũ tới khi hết hạn, MongoDB và ClickHouse không có lệnh xoá. Với dữ liệu y tế thật, đây là yêu cầu pháp lý (Nghị định 13/2023/NĐ-CP về bảo vệ dữ liệu cá nhân) |
+
+### 7.4 Tóm tắt
+
+| Use case | Mức phủ của rà soát | Hệ thống hiện tại |
+|---|---|---|
+| 1. Khách hiện tại | Phần lớn | Chạy được; sai ở sự kiện trễ, lúc chuyển giao, bệnh nhân quay lại |
+| 2. Khách quá khứ | Phần lớn | Có số tổng; không xem được lịch sử từng bệnh nhân |
+| 3. Cập nhật | Đủ để thấy vấn đề | Gần như chưa hỗ trợ: sửa thì mất bản ghi, không có huỷ/gộp/xoá, MongoDB không nhận bản sửa |
+
+Hệ thống xử lý tốt luồng một chiều: dữ liệu mới đến và lịch sử nạp một lần.
+Việc cập nhật dữ liệu đã có (sửa, huỷ, gộp, xoá), vốn là việc hằng ngày ở bệnh
+viện thật, gần như chưa được thiết kế.
+
+Chưa rà: dữ liệu MIMIC (`generators/mimic_demo/convert.py`), thứ tự các sự kiện
+cùng một mili giây, và ghi đồng thời giữa stream và batch khi cả hai cùng chạy.
