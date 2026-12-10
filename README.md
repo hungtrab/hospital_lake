@@ -403,10 +403,18 @@ single day can go above 100 %. `GOLD_BED_CAPACITIES` (fixed beds per
 department) overrides the ratios when it is set. On GKE, `make gke-gold`
 recomputes Gold from the existing Silver tables and then creates the Trino views.
 
+Measured on GKE on 2026-12-10 (4,700,015 patients and 14,068,555 visits in
+Silver, 3 executors, 592 s): 33,370 ICU beds and 4,700 to 22,560 beds per other
+department; 608 complete Hanoi days per department (2025-01-01 to 2026-08-31);
+mean daily bed use 0.41 to 0.43 and the busiest day 0.84 to 0.89 per department;
+ICU occupancy 0.41 on average and 0.85 at its busiest hour. Outpatient visits
+(5,621,816) are counted only in `outpatient_visits`.
+
 `sql/trino/views.sql` also defines the Lambda serving view
 `gold.department_daily_unified`: batch Gold for every day it has computed, live
 Gold (`spark/batch/live_daily_gold.py`, hourly) for the days after, with a
-`source` column.
+`source` column. On GKE on 2026-12-10 it returned 608 batch days (2025-01-01 to
+2026-08-31) and 6 live days (2026-12-05 to 2026-12-10).
 
 For host-side Spark instead, install Spark 3.5 / PySpark 3.5, use Java 17, and make the Iceberg REST catalog,
 MinIO bucket, and Silver tables available. Export the settings in `.env.example`,

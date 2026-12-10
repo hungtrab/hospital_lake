@@ -79,3 +79,59 @@ The random forest does slightly worse because it splits on noise features.
 - The model file stays in the Spark container volume, not in MinIO (the image
   has no S3A filesystem). Predictions in Iceberg are the shared output.
 - Not scheduled and not deployed on Kubernetes; run on demand.
+
+# Long-stay risk with a multilayer perceptron
+
+`spark/ml/los_mlp.py` answers one question for the website assistant: **will this
+admission last more than 72 hours?** It is an illustration on synthetic data,
+not a diagnosis.
+
+```text
+iceberg.silver.encounters (emergency, inpatient, ICU visits) + silver.patients
+  + first value of each of 7 lab tests (silver.lab_results) + first vital signs (silver.vitals)
+  → hash sample (ML_MAX_ROWS, default 200,000 visits), hash train/test split (80/20)
+  → StringIndexer → OneHotEncoder, Imputer → StandardScaler → VectorAssembler
+  → MultilayerPerceptronClassifier, hidden layers 16 and 8
+  → iceberg.gold.los_risk_model (one row per run: metrics and the network as JSON)
+  → website /api/assistant (spark/ml/mlp_export.py scores the JSON in Python)
+```
+
+- **Label:** length of stay over 72 h. A visit still open at the cutoff
+  (`GOLD_AS_OF`) is a positive example once it has lasted more than 72 h and is
+  left out otherwise, because its label is not known yet. A discharge after the
+  cutoff is not used.
+- **Inputs:** visit type, department, gender, age at admission, the first value
+  of glucose, haemoglobin, white cells, sodium, potassium, creatinine and lactate,
+  and the first heart rate, SpO2, blood pressure and temperature. Nothing that
+  depends on the length of the visit (number of tests, discharge time) is used.
+- **Baseline:** the long-stay rate of the training visits with the same visit
+  type and department. The MLP is reported next to it on the same test visits:
+  ROC AUC, accuracy at 0.5 and Brier score.
+- **Export check:** the job scores 500 test visits with the pure-Python scorer
+  and fails if a feature differs by more than 1e-9 or a probability by more
+  than 1e-6 from Spark.
+
+```bash
+make ml-mlp          # Compose, after make batch
+make gke-ml          # GKE, on the existing Silver tables
+```
+
+## Measured on GKE (2026-12-10)
+
+Silver held 8,398,223 labelled bed visits; the hash sample kept 159,587 for
+training and 40,105 for testing. One run took 464 s with 3 executors (model run
+`51c60f2b77ba`, layers 30, 16, 8, 2).
+
+| Test visits (40,105) | ROC AUC | Accuracy at 0.5 | Brier score |
+|---|---|---|---|
+| MLP | 0.922 | 0.899 | 0.0805 |
+| Rate of the same visit type and department | 0.924 | 0.899 | 0.0799 |
+
+The MLP is **not better** than the baseline. In the batch generator the length
+of a visit depends only on its type: emergency visits last 2 to 12 hours (0 of
+20,234 test visits were long), inpatient visits 1 to 10 days (77.9 % long) and
+ICU visits 1 to 14 days (84.4 % long). The first lab values and vital signs carry
+no information about the stay, so the network can at best learn the rate of each
+visit type. On real data (MIMIC-IV) these inputs could matter; this was not
+measured. The pure-Python scorer reproduced Spark on 500 test visits within
+9e-16 (features) and 5e-16 (probability).

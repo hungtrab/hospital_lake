@@ -365,6 +365,12 @@ ml:
 ml-query:
 	COMPOSE="$(COMPOSE)" $(PYTHON) -m scripts.run_queries --compose --sql sql/trino/ml_queries.sql
 
+# Long-stay MLP and its baseline (spark/ml/los_mlp.py) in Compose, after make batch.
+GOLD_AS_OF ?= 2026-09-01T00:00:00Z
+.PHONY: ml-mlp
+ml-mlp:
+	$(COMPOSE) run --rm --build analytics spark/ml/los_mlp.py --as-of $(GOLD_AS_OF)
+
 # Week 4 integration gate; start `make stream-bronze-docker` first.
 GATE_RATE ?= 1000
 GATE_DURATION ?= 600
