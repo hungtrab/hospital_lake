@@ -713,6 +713,7 @@ Node test reported \code{FAIL} & check of every event once in Bronze: false & th
 SQL console bypass & comments and quoted names passed the keyword filter & checks on the text of the query & read only users and rules in Trino, ClickHouse and MongoDB & 10 \\
 ICU above 100\,\% & live ICU census of 169 patients for 20 configured beds & the stream assumed 20 ICU beds, the simulated hospital has 160; a load test stopped on 5 December had left 423 visits open, 45 of them in the ICU & 160 beds; the producer now discharges its open visits when it stops, also on SIGTERM; the 423 visits were discharged through Kafka (\code{close-run}) & 9 \\
 Serving pods evicted & ClickHouse, and six hours earlier Trino, restarted on another node while batch jobs ran & memory requests of 128\,MiB for about 0.9 to 1.0 and 1.2\,GiB in use: Spark executors were placed next to them, and the kubelet evicts the pods furthest above their request first & requests set to the measured use (1 and 1.25\,GiB) & 11 \\
+Monitoring down & Prometheus restarted in a loop after the autoscaler moved it to another node: no space left on device & its 2\,GiB volume was full; retention was limited by time (7 days) only & volume grown to 4\,GiB in place, retention also capped at 2.5\,GiB: all 7 targets up again & 4, 7 \\
 \bottomrule
 \end{tabularx}
 \caption{Incidents met while building and running the platform.}
