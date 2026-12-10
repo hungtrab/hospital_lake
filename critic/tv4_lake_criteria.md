@@ -432,3 +432,48 @@ Kịch bản **một bệnh viện, một dòng thời gian** trong `docs/report
 
 Câu (2) nói được ngay. Câu (1) và (3) chỉ thuyết phục khi đã có kịch bản một bệnh
 viện và job đếm bù.
+
+### 8.5 So sánh với dự án EEG (BrainWatch): stream đọc kết quả của batch
+
+Đối chiếu với `pqhhust/Big-Data-Project` (`CODE_PLAN.md`,
+`src/brainwatch/processing/speed_layer.py`, `src/brainwatch/processing/gold_layer.py`).
+Mới đọc các file này, chưa rà toàn bộ repo.
+
+- **Stream** chấm điểm bất thường EEG theo từng bệnh nhân (cửa sổ 1 phút, trượt
+  30 giây) và ghi cảnh báo vào Cassandra. Cần vài giây.
+- **Batch** dựng Bronze → Silver → Gold. `materialize_patient_enrichment`
+  (`gold_layer.py:63`) lấy bối cảnh mới nhất của từng bệnh nhân (có xét nghiệm
+  nguy kịch không, số lần đổi thuốc trong 24 giờ) và ghi vào bảng
+  `patient_state` của Cassandra.
+- **Chỗ nối:** stream đọc `patient_state` khi chấm điểm. Không có batch thì stream
+  chấm điểm thiếu bối cảnh, nên câu "tại sao cần batch" có câu trả lời cụ thể.
+
+| | EEG | HospitalLake |
+|---|---|---|
+| Stream dùng kết quả batch | Có (bối cảnh bệnh nhân) | Không |
+| Một nhóm bệnh nhân cho cả hai nhánh | Có | Không (mục 8.1) |
+| Hướng nối | Batch cung cấp dữ liệu cho stream | Chưa nối; đề xuất "batch sửa stream" (mục 5.3) |
+| Vai trò stream | Cảnh báo từng bệnh nhân | Số liệu toàn viện |
+| Vai trò batch | Báo cáo và cung cấp bối cảnh cho stream | Chỉ phân tích lịch sử |
+
+EEG cũng có điểm yếu: lý do chọn Lambda họ ghi là "Course requirements: both
+demonstrated", và trong các file đã đọc chưa thấy batch sửa chỗ stream sai hay
+ghép kết quả hai nhánh. Nhưng chỉ riêng việc stream cần dữ liệu của batch đã là
+lý do đứng vững.
+
+### 8.6 Đề xuất: nối kiểu EEG, rẻ hơn "batch sửa stream"
+
+1. **Nạp trạng thái tại T0** (`docs/report-plan.md`, mục 2, [Suggestion]): batch
+   tạo ra các lượt khám còn mở, stream đọc và đi tiếp từ đó. Cùng kiểu nối với
+   EEG.
+2. **"Bình thường" từ lịch sử đặt cạnh số hiện tại** (có thể thêm): batch tính số
+   nhập viện trung bình theo khoa × giờ × thứ trong tuần; dashboard hiện "Cấp
+   cứu: 42 ca, đông hơn bình thường 30%". Phục vụ đúng định nghĩa bài toán ("so
+   với lịch sử").
+   - Gần nhất hiện có là `gold.department_hourly_admissions`
+     (`spark/analytics/advanced_gold.py`). Bảng này chỉ là tổng theo khoa × giờ:
+     chưa chia cho số ngày, chưa tách thứ trong tuần, và còn lẫn lượt ngoại trú
+     (D1).
+   - **Phụ thuộc kịch bản một bệnh viện:** khi batch và stream còn là hai bệnh
+     viện khác nhau, so số hiện tại của bệnh viện này với "bình thường" của bệnh
+     viện kia là vô nghĩa. Làm sau đề xuất 1.
