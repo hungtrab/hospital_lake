@@ -38,6 +38,11 @@ function showOverview(data) {
     $('departments').append(node);
   }
   $('updated').textContent = t('index.updatedAt', {time: dateTime(data.queried_at)});
+  // Next speed layer update (/api/freshness); the page itself reloads every 20 s.
+  api('freshness').then(fresh => {
+    const speed = fresh.items.find(item => item.key === 'speed');
+    if (speed && speed.next) $('updated').textContent = t('index.updatedNext', {time: dateTime(data.queried_at), next: dateTime(speed.next)});
+  }).catch(() => {});
 }
 async function refresh() {
   if (refreshing) return;

@@ -58,14 +58,17 @@ class HospitalAPITests(unittest.TestCase):
             seen.append(text)
             if 'department_daily_metrics GROUP BY department' in text: return [['ICU',10,8,7.5]]
             if 'lab_daily_metrics' in text: return [['Glucose',100,27,27.0]]
+            if 'department_daily_unified' in text: return [['batch','2025-01-01','2026-08-31',608,900],['live','2026-12-05','2026-12-11',7,40]]
             return [['2025-01-01','2026-08-31']]
         app.sql=sql
         result=app.gold()
         self.assertEqual(result['departments'],[dict(department='ICU',admissions=10,discharges=8,mean_stay_days=7.5)])
         self.assertEqual(result['labs'],[dict(test='Glucose',tests=100,abnormal=27,abnormal_pct=27.0)])
         self.assertEqual((result['first_date'],result['last_date']),('2025-01-01','2026-08-31'))
+        self.assertEqual([layer['source'] for layer in result['layers']],['batch','live'])
+        self.assertEqual(result['layers'][1],dict(source='live',first_date='2026-12-05',last_date='2026-12-11',days=7,admissions=40))
         self.assertTrue(all('iceberg.gold.' in q for q in seen))
-        app.gold(); self.assertEqual(len(seen),3,'cached between calls')
+        app.gold(); self.assertEqual(len(seen),4,'cached between calls')
 
 
 if __name__=='__main__':unittest.main()

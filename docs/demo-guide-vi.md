@@ -1,8 +1,11 @@
 # Hướng dẫn demo HospitalLake (tiếng Việt)
 
 Bản tiếng Việt của mục 5 trong [demo-guide.md](demo-guide.md). Mọi dữ liệu đều
-là dữ liệu giả lập. Mở website, đăng nhập; menu trên cùng có 7 tab. Nút ngôn
-ngữ ở góc phải đổi giữa tiếng Anh và tiếng Việt.
+là dữ liệu giả lập. Mở website, đăng nhập. Menu trên cùng có hai nhóm:
+**Clinical** (Overview, Wards and beds, Patients, Admission desk, Lab alerts,
+Long-stay assistant) cho nhân viên y tế và **Engineering** (Dashboard, Batch
+import, Streaming, SQL) cho kỹ sư. Nút ngôn ngữ ở góc phải đổi giữa tiếng Anh
+và tiếng Việt.
 
 ## Trước khi khán giả vào (15 phút trước)
 
@@ -19,6 +22,11 @@ ngữ ở góc phải đổi giữa tiếng Anh và tiếng Việt.
 - **Nhập:** không. Không bấm *Start simulation* ở đây; stream bật ở tab **Streaming**.
 - **Thấy:** bệnh viện giả lập hôm nay: bệnh nhân nội trú theo khoa, xét nghiệm hôm nay.
 - **Nói:** "Bệnh viện giả lập khoảng 5.300 lượt khám mỗi ngày, hiệu chỉnh theo số liệu công bố hằng năm."
+
+### Wards and beds
+- **Chọn:** khu *Hồi sức tích cực* (mặc định) hoặc khu khác; tick *Free beds only* để chỉ xem buồng còn giường.
+- **Thấy:** mỗi khu có số giường đang dùng trên tổng số; mỗi buồng liệt kê người bệnh theo giường. Bấm vào người bệnh để mở hành trình.
+- **Nói:** "Bảng giường đọc MongoDB (sự kiện vị trí cuối cùng của mỗi lượt khám), cập nhật sau mỗi micro-batch; Trino là đường dự phòng."
 
 ### Streaming
 - **Bấm:** **Start stream**. Cuối buổi: **Flush** rồi xác nhận.
@@ -47,8 +55,8 @@ ngữ ở góc phải đổi giữa tiếng Anh và tiếng Việt.
 
 ### Dashboard
 - **Nhập:** không; bấm **Refresh** nếu cần.
-- **Thấy:** phía trên, *Right now · speed layer* từ ClickHouse (đang nằm viện, ICU, nhập và ra viện 5 phút gần nhất); phía dưới, *History · batch layer (Gold)* qua Trino; cuối trang là đường đi dữ liệu.
-- **Nói:** "Kiến trúc Lambda: hai layer được phục vụ song song."
+- **Thấy:** phía trên, *Right now · speed layer* từ ClickHouse (đang nằm viện, ICU, nhập và ra viện 5 phút gần nhất); phía dưới, *History · batch layer (Gold)* qua Trino, kèm dòng *Lambda serving view* cho biết batch trả lời những ngày nào, live trả lời những ngày nào; bảng *Update schedule* ghi lần cập nhật gần nhất và lần tới của từng phần (speed layer mỗi micro-batch, live Gold mỗi giờ phút 07, batch Gold và mô hình khi chạy lại); cuối trang là đường đi dữ liệu.
+- **Nói:** "Kiến trúc Lambda: batch là nguồn chuẩn cho các ngày đã tính, speed layer bù các ngày sau đó; view `gold.department_daily_unified` ghép hai phần bằng cột `source`."
 
 ### Patients
 
@@ -57,8 +65,14 @@ ngữ ở góc phải đổi giữa tiếng Anh và tiếng Việt.
 | Search | mã từ **Manual entry**, ví dụ `DEMO-48213` (một phần của mã cũng được) |
 | Status, department, lab, ngày | để trống; hoặc Status *Inpatient* để xem các lượt đang nằm viện |
 
-- **Bấm** vào lượt khám để mở hành trình; **Close** để quay lại.
-- **Nói:** "Lượt khám nào cũng tìm được theo mã bệnh nhân hoặc mã lượt khám."
+- **Bấm** **View** để mở hành trình; **Close** để quay lại. **Record** mở hồ sơ của người bệnh đó ở cuối trang.
+- **Hồ sơ người bệnh** (cuối trang): nhập `P00000005` rồi **Show record**. Thấy các lượt khám 2025 đến 2026 của bệnh nhân lịch sử từ `silver.encounters` (mất vài giây vì Trino quét bảng 14 triệu lượt).
+- **Nói:** "Lượt khám nào cũng tìm được theo mã bệnh nhân hoặc mã lượt khám; hồ sơ ghép lịch sử batch và lượt realtime."
+
+### Long-stay assistant
+- **Bấm:** **Fill example** rồi **Estimate**.
+- **Thấy:** xác suất lượt nhập viện kéo dài quá 72 giờ theo mạng MLP, tỉ lệ baseline của cùng loại lượt và khoa, bảng AUC, độ chính xác, điểm Brier của hai mô hình trên các lượt giữ lại để kiểm tra. Dòng cảnh báo: *minh hoạ trên dữ liệu giả lập, không phải chẩn đoán*.
+- **Nói:** "Spark MLlib huấn luyện MLP trên Silver; website chấm điểm bằng trọng số đã xuất, kiểm tra khớp với Spark. Trên dữ liệu này MLP không tốt hơn baseline, vì bộ sinh dữ liệu chọn thời gian nằm viện chỉ theo loại lượt."
 
 ### SQL
 Chọn **Engine**, rồi **Example**, rồi **Run**. Có thể sửa câu trong ô văn bản.
@@ -77,7 +91,7 @@ Hai câu tự gõ:
 - Trino, cho thấy console chỉ đọc: `DROP TABLE lakehouse.gold.department_daily_metrics` bị từ chối trước khi tới Trino. Trên MongoDB, `[{"$out": "copy"}]` cũng bị từ chối.
 - **Nói:** "Trino trả lời SQL lịch sử trên Iceberg, ClickHouse các số tổng hợp trực tiếp, MongoDB các event dạng document. Cả ba user đều chỉ đọc ngay trong engine, không chỉ chặn ở website."
 
-## Thứ tự đề xuất (khoảng 8 phút)
+## Thứ tự đề xuất (khoảng 10 phút)
 
 1. Terminal: `kubectl get pods -n hospital-lake -o wide` (Kubernetes, pod trên 4 VM).
 2. **Streaming** → **Start stream**.
@@ -86,8 +100,9 @@ Hai câu tự gõ:
 5. **Dashboard**.
 6. **SQL**: Trino *Admissions per department (Gold)*, rồi MongoDB *Events per type*.
 7. **Manual entry** → **2. Transfer to ICU** → **3. Discharge**; hành trình dài thêm.
-8. **Patients**: tìm mã `DEMO-`.
-9. **Streaming** → **Flush**.
+8. **Patients**: tìm mã `DEMO-`; hồ sơ `P00000005`.
+9. **Long-stay assistant** → **Fill example** → **Estimate**.
+10. **Streaming** → **Flush**.
 
 ## Nếu có bước chậm
 

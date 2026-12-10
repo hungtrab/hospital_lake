@@ -1,7 +1,8 @@
 """Hospital demo API and persistent daily producer; analytics come from Trino/ClickHouse."""
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+import math
 import fcntl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -21,12 +22,68 @@ from dashboard.hospital import demo_api
 from dashboard.hospital.room_map import WARD_LABELS, snapshot
 from spark.common.clickhouse import ClickHouse
 from spark.common import mongo as mongo_store
+from spark.common.normalization import BED_ENCOUNTER_TYPES, CANONICAL_DEPARTMENTS
 from spark.common.trino import query
+from spark.ml import mlp_export
 
 ROOT = Path(__file__).resolve().parents[2]
 LOG = logging.getLogger(__name__)
 DAY_SQL = "CAST(at_timezone(event_time, 'Asia/Ho_Chi_Minh') AS DATE)"
 
+
+
+# Batch generator patient IDs (silver.encounters); every other ID is a live visit.
+BATCH_PATIENT = re.compile(r'P[0-9]{1,12}')
+# Bounds of the assistant form: the Silver validation rules where they exist
+# (spark/batch/bronze_to_silver.py), wide physical limits otherwise.
+ASSISTANT_LIMITS = {'age': (0, 110), 'heart_rate': (1, 300), 'spo2': (0, 100), 'systolic_bp': (1, 300),
+                    'diastolic_bp': (1, 200), 'temperature': (25, 45), 'lab_GLU': (0, 2000), 'lab_HGB': (0, 30),
+                    'lab_WBC': (0, 500), 'lab_NA': (0, 250), 'lab_K': (0, 15), 'lab_CREA': (0, 30), 'lab_LACT': (0, 40)}
+
+
+def trigger_seconds(text):
+    """Seconds of a Spark processing-time trigger such as '10 seconds' or '1 minute', or None."""
+    match = re.fullmatch(r'\s*([0-9]+)\s*(seconds?|minutes?)\s*', text or '')
+    if not match:
+        return None
+    return int(match[1]) * (60 if match[2].startswith('minute') else 1)
+
+
+def next_hourly_run(schedule, now):
+    """Next start of an hourly cron schedule 'M * * * *' after now, or None for other schedules."""
+    match = re.fullmatch(r'([0-5]?[0-9]) \* \* \* \*', (schedule or '').strip())
+    if not match:
+        return None
+    start = now.replace(minute=int(match[1]), second=0, microsecond=0)
+    return start if start > now else start + timedelta(hours=1)
+
+
+def assistant_record(params, features):
+    """Validated inputs of the long-stay assistant; missing numbers stay None (the model imputes them)."""
+    kind = params.get('encounter_type', '')
+    if kind not in BED_ENCOUNTER_TYPES:
+        raise ValueError('Loại lượt điều trị không hợp lệ.')
+    department = params.get('department', '')
+    if department not in CANONICAL_DEPARTMENTS:
+        raise ValueError('Khoa không hợp lệ.')
+    gender = params.get('gender') or 'UNKNOWN'
+    genders = next((column['labels'] for column in features['categorical'] if column['name'] == 'gender'), [])
+    if gender != 'UNKNOWN' and gender not in genders:
+        raise ValueError('Giới tính không hợp lệ.')
+    record = dict(encounter_type=kind, department=department, gender=gender)
+    for name, (low, high) in ASSISTANT_LIMITS.items():
+        raw = (params.get(name) or '').strip()
+        if not raw:
+            record[name] = None
+            continue
+        try:
+            value = float(raw)
+        except ValueError:
+            raise ValueError('Giá trị số không hợp lệ.') from None
+        if not math.isfinite(value) or not low <= value <= high:
+            raise ValueError('Giá trị số nằm ngoài khoảng cho phép.')
+        record[name] = value
+    return record
 
 
 ROOM_EVENTS = ['CONSULTATION_STARTED','OUTPATIENT_COMPLETED','ADMISSION','BED_ASSIGNED','BED_RELEASED','TRANSFER','DISCHARGE']
@@ -310,11 +367,105 @@ class Application:
                 round(100e0*sum(abnormal_tests)/nullif(sum(total_tests),0),1)
                 FROM iceberg.gold.lab_daily_metrics GROUP BY test_name ORDER BY 2 DESC""")
             first,last=self.sql("SELECT CAST(min(date) AS VARCHAR),CAST(max(date) AS VARCHAR) FROM iceberg.gold.department_daily_metrics")[0]
-            return dict(first_date=first,last_date=last,
+            try:  # Lambda serving view (sql/trino/views.sql): which layer answers which days
+                layers=[dict(source=r[0],first_date=r[1],last_date=r[2],days=r[3],admissions=r[4]) for r in self.sql(
+                    """SELECT source, CAST(min(date) AS VARCHAR), CAST(max(date) AS VARCHAR), count(DISTINCT date), sum(admissions)
+                    FROM iceberg.gold.department_daily_unified GROUP BY source ORDER BY min(date)""")]
+            except Exception:  # noqa: BLE001 - the view is created by make gke-gold / make trino-views
+                LOG.exception('Lambda serving view unavailable')
+                layers=None
+            return dict(first_date=first,last_date=last,layers=layers,
                         departments=[dict(department=r[0],admissions=r[1],discharges=r[2],mean_stay_days=r[3]) for r in departments],
                         labs=[dict(test=r[0],tests=r[1],abnormal=r[2],abnormal_pct=r[3]) for r in labs],
                         queried_at=datetime.now(timezone.utc).isoformat())
         return self.cached('gold',load,ttl=600)
+
+    def patient_record(self, patient_id):
+        """Every visit of one patient: batch history (silver.encounters) or live visits (realtime_events)."""
+        patient_id = patient_id.strip().upper()
+        if patient_id.startswith('BN-'):
+            patient_id = 'P-VISIT-' + patient_id[3:]
+        if not re.fullmatch(r'[A-Z0-9_-]{1,64}', patient_id):
+            raise ValueError('Mã bệnh nhân không hợp lệ.')
+        batch = bool(BATCH_PATIENT.fullmatch(patient_id))
+        sql = ((ROOT/'sql/trino/patient_record.sql').read_text().replace('{patient_id}', patient_id)
+               .replace('{batch}', 'TRUE' if batch else 'FALSE').replace('{live}', 'FALSE' if batch else 'TRUE'))
+        rows = self.sql(sql)
+        keys = ['source', 'encounter_id', 'encounter_type', 'department', 'started', 'ended', 'status']
+        visits = [dict(zip(keys, row[:7])) for row in rows]
+        person = dict(full_name=rows[0][7], gender=rows[0][8], birth_year=rows[0][9]) if batch and rows else None
+        if not batch and rows:
+            person = identity(patient_id)
+        return dict(patient_id=patient_id, source='batch' if batch else 'live', person=person, visits=visits,
+                    queried_at=datetime.now(timezone.utc).isoformat())
+
+    def freshness(self):
+        """When each serving table was last updated and when its next update is expected."""
+        def snapshot_time(table):
+            try:
+                return self.sql(f'SELECT to_iso8601(max(committed_at)) FROM {table}')[0][0]
+            except Exception:  # noqa: BLE001 - a missing table shows as never updated
+                LOG.warning('freshness: no snapshot time for %s', table)
+                return None
+
+        def load():
+            now = datetime.now(timezone.utc)
+            trigger = trigger_seconds(os.environ.get('STREAM_TRIGGER', '10 seconds'))
+            speed_last = speed_next = None
+            try:
+                row = self.clickhouse.rows('SELECT max(published_at) AS published_at FROM hospital.published_snapshots')[0]
+                state = self.clickhouse.rows('SELECT batch_duration_seconds FROM hospital.realtime_hospital_state')
+                speed_last = row['published_at']
+                if speed_last and trigger:
+                    published = datetime.fromisoformat(str(speed_last).replace(' ', 'T').replace('Z', '+00:00'))
+                    if published.tzinfo is None:
+                        published = published.replace(tzinfo=timezone.utc)
+                    duration = float((state[0] if state else {}).get('batch_duration_seconds') or 0)
+                    speed_next = (published + timedelta(seconds=max(trigger, duration))).isoformat()
+                    speed_last = published.isoformat()
+            except Exception:  # noqa: BLE001 - the panel shows the speed layer as unknown
+                LOG.exception('freshness: speed layer state unavailable')
+            schedule = os.environ.get('LIVE_GOLD_SCHEDULE', '7 * * * *')
+            live_next = next_hourly_run(schedule, now)
+            items = [
+                dict(key='speed', last=speed_last, next=speed_next, cadence='stream', seconds=trigger),
+                dict(key='live_gold', last=snapshot_time('iceberg.gold."live_department_daily_metrics$snapshots"'),
+                     next=live_next.isoformat() if live_next else None, cadence='hourly', schedule=schedule),
+                dict(key='batch_gold', last=snapshot_time('iceberg.gold."department_daily_metrics$snapshots"'),
+                     next=None, cadence='on_demand'),
+                dict(key='model', last=snapshot_time('iceberg.gold."los_risk_model$snapshots"'),
+                     next=None, cadence='on_demand'),
+            ]
+            return dict(items=items, now=now.isoformat())
+        return self.cached('freshness', load, ttl=10)
+
+    def assistant_model(self):
+        """The newest long-stay model run (spark/ml/los_mlp.py), weights included."""
+        def load():
+            rows = self.sql("""SELECT model_run_id, to_iso8601(trained_at), train_rows, test_rows, positive_rate,
+                mlp_auc, mlp_accuracy, mlp_brier, baseline_auc, baseline_accuracy, baseline_brier, model_json
+                FROM iceberg.gold.los_risk_model ORDER BY trained_at DESC LIMIT 1""")
+            if not rows:
+                raise ValueError('Chưa có mô hình. Hãy chạy make gke-ml.')
+            row = rows[0]
+            model = json.loads(row[11])
+            card = dict(model_run_id=row[0], trained_at=row[1], train_rows=row[2], test_rows=row[3],
+                        positive_rate=row[4], long_stay_hours=model['long_stay_hours'],
+                        layers=model['network']['layers'],
+                        metrics=dict(mlp=dict(auc=row[5], accuracy=row[6], brier=row[7]),
+                                     baseline=dict(auc=row[8], accuracy=row[9], brier=row[10])),
+                        genders=next(c['labels'] for c in model['features']['categorical'] if c['name'] == 'gender'),
+                        numeric=[c['name'] for c in model['features']['numeric']])
+            return model, card
+        return self.cached('assistant-model', load, ttl=600)
+
+    def assistant_predict(self, params):
+        model, card = self.assistant_model()
+        record = assistant_record(params, model['features'])
+        result = mlp_export.predict(model, record)
+        imputed = [name for name in card['numeric'] if record.get(name) is None]
+        return dict(probability=result['probability'], baseline=result['baseline'], imputed=imputed,
+                    model_run_id=card['model_run_id'], long_stay_hours=card['long_stay_hours'])
 
     def weekly(self):
         def load():
@@ -383,6 +534,12 @@ class Handler(BaseHTTPRequestHandler):
             elif path.path=='/api/weekly': result=app.weekly()
             elif path.path=='/api/gold': result=app.gold()
             elif path.path=='/api/timeline': result=app.timeline(parse_qs(path.query).get('encounter_id',[''])[0])
+            elif path.path=='/api/patient-record': result=app.patient_record(parse_qs(path.query).get('patient_id',[''])[0])
+            elif path.path=='/api/freshness': result=app.freshness()
+            elif path.path=='/api/assistant/model': result=app.assistant_model()[1]
+            elif path.path=='/api/assistant/predict':
+                params=parse_qs(path.query, max_num_fields=20)
+                result=app.assistant_predict({k:v[0] for k,v in params.items()})
             elif path.path=='/api/demo/storage': result=app.cached('demo-storage',lambda: demo_api.storage(app),ttl=60)
             elif path.path=='/api/demo/preview': result=demo_api.preview(app,parse_qs(path.query).get('table',[''])[0])
             elif path.path=='/api/demo/metrics': result=app.cached('demo-metrics',lambda: demo_api.metrics(app),ttl=20)
