@@ -376,3 +376,59 @@ viện thật, gần như chưa được thiết kế.
 
 Chưa rà: dữ liệu MIMIC (`generators/mimic_demo/convert.py`), thứ tự các sự kiện
 cùng một mili giây, và ghi đồng thời giữa stream và batch khi cả hai cùng chạy.
+
+## 8. "Sao không stream hết dữ liệu quá khứ?": Lambda có đứng vững không
+
+Bổ sung ngày 11/12/2026, đối chiếu với `main` tại `1c57e45`.
+
+### 8.1 Vấn đề
+
+Hai bộ giả lập hiện là **hai bệnh viện độc lập chạy song song** (mục 5.1, 7.1):
+batch là quá khứ của bệnh viện A, stream là hiện tại của bệnh viện B. Không có gì
+buộc phải dùng batch: đổi các dòng lịch sử thành sự kiện rồi đẩy qua Kafka, nhìn
+bề ngoài vẫn được. Thế giới stream cũng không bao giờ cần batch. Vì vậy thiết kế
+hiện tại **không trả lời được** câu "tôi stream hết data quá khứ là được, các bạn
+đang làm gì?".
+
+Câu gợi ý đó là kiến trúc **Kappa**, một lựa chọn hợp lệ. Câu trả lời đúng không
+phải "Kappa không làm được" mà là "với bài toán này Lambda hợp hơn vì…", và các
+lý do chỉ thuyết phục khi project **cho thấy chúng xảy ra**.
+
+### 8.2 Lý do cần batch và mức thể hiện hiện tại
+
+| Lý do | Đã thể hiện? |
+|---|---|
+| 1. Quá khứ không tồn tại dưới dạng sự kiện: hệ thống cũ chỉ xuất trạng thái cuối (một dòng lượt khám có giờ vào, giờ ra), không có chuỗi sự kiện. Đổi thành sự kiện là tự tạo dữ liệu | Chưa: không có "hệ thống cũ chuyển sang hệ thống mới" |
+| 2. Stream trong project sẽ vứt bỏ quá khứ: watermark 10 phút (`spark/streaming/kafka_reader.py:173`) loại mọi sự kiện có `event_time` cũ. Muốn phát lại lịch sử phải chạy một job không watermark, mà job đó thực chất là batch | Chứng minh được ngay bằng code hiện có; demo: đẩy vài sự kiện cũ vào Kafka, panel Grafana "Rows dropped as late" tăng |
+| 3. Tính lại khi đổi định nghĩa chỉ số (ví dụ sửa D2): batch ghi đè Silver/Gold, khoảng 3 giờ trên 4 executor. Kappa phải phát lại log Kafka nhiều năm, và Kafka phải giữ được từng ấy dữ liệu | Một nửa: có số đo batch. Minh hoạ: ở tốc độ đã thử 100 sự kiện/s, 131,6 triệu dòng mất khoảng 15 ngày; tốc độ tối đa của stream chưa đo |
+| 4. Batch sửa chỗ stream sai: sự kiện trễ (2%), hồ sơ được sửa sau | Chưa: chưa có job đếm bù (mục 5.3, Phần 1), bản sửa còn bị quarantine (mục 5.2) |
+| 5. Phân tích cần cả tập dữ liệu: percentile thời gian nằm viện, huấn luyện ML, pivot | Có (`spark/analytics/advanced_gold.py`, `spark/ml/length_of_stay.py`) |
+
+Hiện mới có lý do 5 và một nửa lý do 3; các lý do mạnh nhất (1, 2, 4) chưa thể
+hiện được.
+
+### 8.3 Cách khắc phục
+
+Kịch bản **một bệnh viện, một dòng thời gian** trong `docs/report-plan.md` mục 2:
+
+- Trước T0: hệ thống cũ chỉ có database và file xuất, nên phải nạp bằng batch
+  (lý do 1).
+- Tại T0: khoảng 3.500 bệnh nhân đang nằm viện; stream bắt đầu từ con số batch
+  cung cấp. Đây là chỗ hai nhánh phải nối nhau.
+- Sau T0: stream cho số tức thời; batch đếm bù sự kiện trễ và nhận file sửa đổi
+  (lý do 4).
+- Đổi định nghĩa chỉ số thì chạy lại batch, không phát lại Kafka (lý do 3).
+
+### 8.4 Câu trả lời đề xuất
+
+> Stream hết dữ liệu quá khứ là cách của kiến trúc Kappa, và nó hợp lệ. Nhóm chọn
+> Lambda vì: (1) hệ thống cũ chỉ xuất bản ghi trạng thái cuối, không có chuỗi sự
+> kiện, đổi thành sự kiện là tự tạo dữ liệu; (2) nhánh stream dùng watermark
+> 10 phút để có số nhanh, nên sự kiện quá khứ bị loại vì quá trễ, muốn phát lại
+> phải chạy một job không watermark, mà đó chính là batch; (3) khi sửa định nghĩa
+> chỉ số hoặc nhận hồ sơ được sửa, batch tính lại toàn bộ trong khoảng 3 giờ, không
+> cần giữ và phát lại log Kafka nhiều năm. Stream lo số "bây giờ", batch lo số
+> đúng và sửa chỗ stream sai.
+
+Câu (2) nói được ngay. Câu (1) và (3) chỉ thuyết phục khi đã có kịch bản một bệnh
+viện và job đếm bù.
