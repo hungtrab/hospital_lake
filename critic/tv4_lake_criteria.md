@@ -135,3 +135,94 @@ của mục 3. Chỉ mục 7 thêm thư viện mới.
    nhóm đồng ý (`AGENTS.md` §5). Ước lượng 1–2 ngày.
 
 Các ước lượng thời gian là của TV4, chưa đo.
+
+## 5. Phát hiện thêm: batch và stream chưa nối, bản sửa hồ sơ bị mất
+
+Bổ sung ngày 10/12/2026, cũng đối chiếu với `main` tại `908b1ec`. Mục này
+chưa sửa code; đề xuất cần cả nhóm thống nhất.
+
+### 5.1 Hai nhánh Lambda chưa nối: ba tình huống nguy hiểm
+
+`publish()` (`spark/streaming/realtime_aggregates.py`) chỉ đếm lượt khám mà
+stream đã thấy ADMISSION và chưa thấy DISCHARGE
+(`seen_admission AND event_type <> 'DISCHARGE'`). Không có job nào nối batch
+với stream, nên:
+
+| Tình huống | Sai thế nào | Hậu quả với bài toán điều phối giường |
+|---|---|---|
+| Bệnh nhân nhập viện trước khi stream chạy | Không được đếm; giường ICU trống = `REALTIME_ICU_BEDS` − số stream đếm, nên bị thổi phồng | Báo còn giường ICU khi đã đầy |
+| DISCHARGE đến trễ quá watermark 10 phút | Lượt khám không bao giờ đóng; `realtime_encounters` không tự dọn nên "bệnh nhân ma" tích luỹ | Báo ICU đầy giả, từ chối hoặc chuyển bệnh nhân không cần thiết |
+| ADMISSION đến trễ | Bệnh nhân không bao giờ được đếm | Đếm thiếu |
+| Batch Gold và live cho hai số khác nhau, không có đối chiếu | Silver và ClickHouse khớp nhau (418 = 418 trên GKE) nhưng cùng thiếu dữ liệu; không có cảnh báo | Sai mà không ai biết, mất niềm tin vào dashboard |
+
+Trong mô phỏng hiện tại, tình huống đầu chưa xảy ra: batch phủ 2025-01-01 →
+2026-09-01 (`generators/batch_generator/config.yaml`), stream bắt đầu với bệnh
+viện rỗng từ 2026-11-21, và hai bên dùng mã khác nhau (`P00000001` so với
+`P-<visit_id>`). Nó sẽ xảy ra khi triển khai ở bệnh viện thật. Sự kiện trễ đến
+từ producer (`generators/stream_generator/event_models.py`,
+`late_event_probability=0.02`); bộ giả lập trên website (`daily_service.py`)
+không cố ý tạo sự kiện trễ.
+
+### 5.2 Bản sửa hồ sơ ở batch sau bị đưa vào quarantine
+
+Bệnh viện thật thường sửa sổ sách: sửa giờ xuất viện, khoa ghi nhầm, huỷ nhập
+viện nhầm, gộp hồ sơ trùng (HL7 v2 có A08, A11, A13, A40). Project xử lý như
+sau:
+
+- Bronze nhận bản sửa nếu nó đến trong batch mới (`_batch_id` khác). Đúng.
+- Silver gộp bản giống hệt nhau, nhưng cùng khoá mà khác nội dung thì **mọi**
+  bản đều vào quarantine `DUPLICATE_KEY` (`spark/common/data_quality.py:31`,
+  `spark/batch/bronze_to_silver.py:13`). Không phân biệt "xung đột trong cùng
+  một batch" với "batch sau sửa batch trước".
+- Hậu quả: sửa giờ xuất viện của lượt khám E123 làm E123 **biến mất** khỏi
+  Silver và Gold thay vì được sửa.
+- Stream không có loại sự kiện sửa hay huỷ; mã lượt khám gắn với bệnh nhân khác
+  bị loại `ENCOUNTER_PATIENT_CONFLICT`.
+
+Đề xuất sửa, không cần đổi schema (Bronze đã có `_ingested_at`, `_batch_id`):
+
+1. Gộp bản giống hệt như cũ, nhưng mỗi phiên bản giữ thêm lần nạp gần nhất
+   (`max(_ingested_at)`).
+2. Theo từng khoá: **batch gần nhất chứa khoá đó quyết định nội dung**. Phiên
+   bản cũ hơn không phải lỗi: không vào quarantine, đếm vào metric mới
+   `superseded_rows` (vẫn còn nguyên trong Bronze để truy vết).
+3. Hai phiên bản khác nhau trong cùng batch gần nhất vẫn là xung đột thật:
+   giữ `DUPLICATE_KEY`.
+4. Phiên bản mới nhất không hợp lệ thì vào quarantine với lý do của nó, **không**
+   quay về bản cũ (nguồn đã nói bản cũ sai).
+5. Dòng thiếu khoá (null hoặc rỗng) không bao giờ bị thay thế; vẫn vào
+   quarantine `MISSING_<KEY>`.
+
+Phải cập nhật cùng lúc: `docs/data-model.md:187,361`,
+`docs/data-cleaning.md:60`, bất biến số dòng trong
+`scripts/data_quality_demo.py:107` (cộng thêm `superseded_rows`),
+`next_step.md:144` và test `tests/unit/test_bronze_to_silver.py`,
+`tests/unit/test_silver_clinical.py`. Về lâu dài, nguồn nên gửi `updated_at`
+hoặc `record_version` để không phụ thuộc thứ tự nạp; generator batch nên sinh
+khoảng 0,5% bản sửa ở một batch sau để demo.
+
+### 5.3 Lộ trình nối hai nhánh
+
+| Phần | Làm gì | Sửa tình huống | Ước lượng |
+|---|---|---|---|
+| 1. Sửa sai từ Bronze | Mỗi giờ, trong tiến trình stream: đọc `bronze.stream_events_raw` lọc theo **`_ingested_at`** 6 giờ qua (không lọc theo `event_time`, để trễ bao lâu cũng bắt được); kiểm tra bằng `parse_kafka_events` + `validate_payload`; lấy sự kiện chưa có trong `realtime_events` / `realtime_rejected` / quarantine; ghi bằng chính `update_state()`. Chạy trong tiến trình stream để chỉ có một tiến trình ghi (catalog SQLite đã từng lỗi lock, `artifacts/stream/catalog-recovery.json`). Metric `hospital_stream_repaired_events` đặt cạnh "Rows dropped as late" | Bệnh nhân ma, đếm thiếu do trễ. Số hiện tại đúng lại sau tối đa khoảng 1 giờ; cửa sổ 5 phút đã công bố không tính lại | 1–2 ngày |
+| 2. Đối chiếu | Ngay sau Phần 1, chỉ đọc, xuất qua cổng metric sẵn có (`stream:8090`): `hospital_unreconciled_events` (Bronze 24 giờ có mà Silver/rejected/quarantine không có), `hospital_stale_open_encounters` (mở quá `STALE_ENCOUNTER_HOURS=48`; generator tối đa 32 giờ), `hospital_census_drift` (Silver trừ ClickHouse). Panel Grafana đỏ khi khác 0. Không tự cho xuất viện (không suy đoán lâm sàng, `realtime_aggregates.py:27`) | Sai mà không biết; sự kiện mất hẳn hoặc quá khoảng 6 giờ | 0,5–1 ngày |
+| 3a. View ghép | View Trino `gold.department_daily_unified`: trước mốc lấy batch Gold, từ mốc lấy live Gold, cột `source`; khoảng trống giữa hai mốc hiện rõ | Hai số khác nhau | 0,5–1 ngày |
+| 3b. Nạp trạng thái ban đầu (tuỳ chọn) | Tại mốc T, MERGE lượt khám còn mở của `silver.encounters` vào `realtime_encounters`; bộ giả lập phải sinh DISCHARGE cho họ, nếu không họ thành bệnh nhân ma (Phần 2 sẽ bắt). Cần dùng chung mã bệnh nhân giữa batch và stream | Thiếu bệnh nhân lúc chuyển giao | 1–2 ngày |
+
+Gói tối thiểu: Phần 1 + 3a. Gói nên làm: Phần 1 + 2 + 3a. Phần 3b chỉ cần khi
+nói tới triển khai ở bệnh viện đang vận hành; trong mô phỏng có thể ghi rõ giới
+hạn "bệnh viện mô phỏng bắt đầu rỗng từ 21/11/2026".
+
+### 5.4 NoSQL: đạt tối thiểu, chưa thuyết phục
+
+MongoDB đáp ứng ô "Database: NoSQL" (có trên GKE, nằm trong luồng chạy, có số
+đo 3 ms so với 4,8 s, tách user đọc/ghi). Còn thiếu: 1 replica, không có
+`make gke-kill-mongo`, không có test tích hợp với MongoDB thật. Bước rẻ nhất:
+replica set 3 node + bài thử kill khi stream đang ghi (khoảng 1,5 ngày). Nếu
+nhóm muốn NoSQL làm database vận hành chính, Cassandra thay được cả MongoDB lẫn
+ClickHouse (Spark tính sẵn số dashboard; Trino connector Cassandra cho truy vấn
+tuỳ ý, Grafana đã có datasource Trino), nhưng tốn khoảng 5–8 ngày và trái
+`AGENTS.md` §5, §54 nếu không có quyết định của nhóm.
+
+Các ước lượng ở mục 5 cũng là của TV4, chưa đo.
