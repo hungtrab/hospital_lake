@@ -31,7 +31,7 @@ k8s-up: k8s-tools k8s-image
 # GKE_ENV holds the project id, web host and generated secrets; keep it private.
 GKE_ENV ?= results/gke/gke.env
 GKE_K8S = HOSPITAL_K8S_TARGET=gke $(PYTHON) -m scripts.k8s --env-file $(GKE_ENV)
-.PHONY: gke-up gke-status gke-batch gke-stream gke-mongo-backfill gke-smoke gke-produce gke-pause gke-resume gke-delete
+.PHONY: gke-up gke-status gke-batch gke-stream gke-mongo-backfill gke-compact gke-smoke gke-produce gke-pause gke-resume gke-delete
 # The deploy pushes local images, so build all five first (never push stale ones).
 .PHONY: gke-images
 gke-images: k8s-image
@@ -48,6 +48,11 @@ gke-stream:
 # Copy accepted stream events from Iceberg to the MongoDB event store (safe to rerun).
 gke-mongo-backfill:
 	$(GKE_K8S) mongo-backfill --executors $(K8S_EXECUTORS)
+# Merge the small files of the streaming tables; stops the stream, then starts it again.
+gke-compact:
+	$(GKE_KUBECTL) delete sparkapplication hospital-stream --ignore-not-found --wait=true
+	$(GKE_K8S) compact --executors $(K8S_EXECUTORS)
+	$(GKE_K8S) stream --executors $(K8S_EXECUTORS)
 gke-smoke:
 	$(GKE_K8S) smoke
 gke-produce:
