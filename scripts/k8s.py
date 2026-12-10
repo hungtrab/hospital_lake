@@ -64,6 +64,25 @@ def trino_views():
     kubectl('exec','-i','deploy/trino','--','trino',body=TRINO_VIEWS.read_text())
 
 
+# Visits of one producer run (IDs ES<run>-...) that are still open in the live state.
+OPEN_RUN_VISITS = """SELECT encounter_id, patient_id, department FROM iceberg.silver.realtime_encounters
+WHERE seen_admission AND event_type <> 'DISCHARGE' AND encounter_id LIKE 'ES{run}-%'
+ORDER BY encounter_id"""
+
+
+def close_run(run_id):
+    """Discharge, through Kafka, the visits a stopped producer run left open (GKE: API pod)."""
+    if not re.fullmatch(r'[A-Za-z0-9]{1,24}', run_id or ''):
+        raise SystemExit('close-run needs --run-id: 1 to 24 letters or digits (the producer run ID)')
+    rows = kubectl('exec','deploy/trino','--','trino','--output-format','TSV','--execute',
+                   OPEN_RUN_VISITS.format(run=run_id), capture=True)
+    count = sum(1 for line in rows.splitlines() if line.strip())
+    print(f'run {run_id}: {count} open visits')
+    if count:
+        kubectl('exec','-i','deploy/hospital-api','--','python','-m','generators.stream_generator.close_visits',
+                body=rows)
+
+
 def image(name):
     return gke.image_ref(GKE, name) if TARGET == 'gke' else name
 
@@ -287,12 +306,13 @@ def smoke():
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action',choices=['create','deploy','status','batch','stream',*SPARK_JOBS,'views','smoke','produce',
-                                          'stop-producer','stop','resume','delete','forward'])
+                                          'stop-producer','close-run','stop','resume','delete','forward'])
     parser.add_argument('--yes',action='store_true',help='confirm delete (GKE: removes the cluster; see docs/gke.md for leftovers)')
     parser.add_argument('--env-file',type=Path,default=ROOT/'.env')
     parser.add_argument('--patients',type=int,default=1000)
     parser.add_argument('--executors',type=int,default=2)
     parser.add_argument('--rate',type=int,default=100)
+    parser.add_argument('--run-id',help='close-run: producer run ID whose open visits are discharged')
     parser.add_argument('--batch-id',help='batch action: Bronze batch id (default k8s-demo-<patients>-42)')
     parser.add_argument('--start-at',choices=['generate','silver'],default='generate',help='batch: silver = rebuild Silver/Gold from existing Bronze only')
     parser.add_argument('--first-shard',type=int,default=0,help='batch: continue patient IDs after an earlier sharded batch')
@@ -404,6 +424,7 @@ def main():
         kubectl('patch','deployment','stream-generator','--type=strategic','-p',json.dumps({'spec':{'replicas':1,
             'template':{'spec':{'containers':[{'name':'stream-generator','args':['--rate',str(args.rate),'--duration','3600']}]}}}}))
     elif args.action=='stop-producer':kubectl('scale','deployment/stream-generator','--replicas=0')
+    elif args.action=='close-run':close_run(args.run_id)
     elif args.action=='stop':
         if TARGET=='gke':gke.pause(GKE)
         else:run(['docker','stop',CLUSTER+'-control-plane'])

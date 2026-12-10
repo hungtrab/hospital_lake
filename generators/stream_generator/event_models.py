@@ -69,6 +69,14 @@ def iso(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
+def envelope(event_id: str, event_type: str, event_time: datetime, payload: dict) -> bytes:
+    """Serialised event in the shared envelope (the producer and close_visits use it)."""
+    return json.dumps({
+        "event_id": event_id, "event_type": event_type, "event_time": iso(event_time),
+        "source": SOURCE, "version": SCHEMA_VERSION, "payload": payload,
+    }, separators=(",", ":"), sort_keys=True).encode()
+
+
 @dataclass(frozen=True)
 class SimulatorConfig:
     seed: int = 42
@@ -227,6 +235,29 @@ class HospitalSimulator:
             if encounter.bed_id:
                 self._emit("BED_RELEASED", encounter.patient_id, self._bed_payload(encounter))
 
+    def close_open(self) -> List[Message]:
+        """Messages still pending, then a DISCHARGE (and BED_RELEASED) for every open encounter.
+
+        A producer run sends these when it stops, so the patients it admitted do
+        not stay in the live census after the run. The discharges carry no
+        defects.
+        """
+        now = self.clock()
+        messages = list(self._pending)
+        self._pending.clear()
+        for encounter in self._active:
+            ids = {"patient_id": encounter.patient_id, "encounter_id": encounter.encounter_id}
+            messages.append(Message(encounter.patient_id, envelope(
+                self._event_id(), "DISCHARGE", now, {**ids, "department": encounter.department}),
+                "valid", "DISCHARGE"))
+            if encounter.bed_id:
+                messages.append(Message(encounter.patient_id, envelope(
+                    self._event_id(), "BED_RELEASED", now, self._bed_payload(encounter)),
+                    "valid", "BED_RELEASED"))
+            self._returning.append(encounter.patient_id)
+        self._active.clear()
+        return messages
+
     @staticmethod
     def _bed_payload(encounter: _Encounter) -> dict:
         return {"patient_id": encounter.patient_id, "encounter_id": encounter.encounter_id,
@@ -250,11 +281,7 @@ class HospitalSimulator:
             low, high = self.config.late_delay_minutes
             event_time -= timedelta(minutes=self._defects.uniform(low, high))
             kind = "late"
-        envelope = {
-            "event_id": self._event_id(), "event_type": event_type, "event_time": iso(event_time),
-            "source": SOURCE, "version": SCHEMA_VERSION, "payload": payload,
-        }
-        value = json.dumps(envelope, separators=(",", ":"), sort_keys=True).encode()
+        value = envelope(self._event_id(), event_type, event_time, payload)
         self._pending.append(Message(patient_id, value, kind, event_type))
         if self._defects.random() < self.config.duplicate_probability:
             self._pending.append(Message(patient_id, value, "duplicate", event_type))

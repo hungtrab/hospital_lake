@@ -10,8 +10,8 @@ from collections import Counter, defaultdict
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 
-from generators.stream_generator.event_models import EVENT_TYPES, HospitalSimulator, SimulatorConfig
-from generators.stream_generator.producer import main, run
+from generators.stream_generator.event_models import EVENT_TYPES, HospitalSimulator, Message, SimulatorConfig
+from generators.stream_generator.producer import close_run, main, run
 
 NOW = datetime(2026, 10, 22, 10, 0, tzinfo=timezone.utc)
 CLEAN = SimulatorConfig(seed=7, late_event_probability=0, duplicate_probability=0, invalid_event_probability=0)
@@ -227,10 +227,99 @@ class PacingTests(unittest.TestCase):
     def test_dry_run_cli_prints_json_lines(self):
         out = io.StringIO()
         with redirect_stdout(out):
-            self.assertEqual(main(["--dry-run", "--max-events", "25", "--rate", "10000"]), 0)
+            self.assertEqual(main(["--dry-run", "--max-events", "25", "--rate", "10000", "--keep-open"]), 0)
         lines = out.getvalue().splitlines()
         self.assertEqual(len(lines), 25)
         self.assertEqual(json.loads(lines[0])["event_type"], "PATIENT_REGISTERED")
+
+    def test_a_finished_run_leaves_no_visit_open(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(main(["--dry-run", "--max-events", "300", "--rate", "100000", "--run-id", "T1"]), 0)
+        admitted, discharged = Counter(), Counter()
+        for line in out.getvalue().splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue  # invalid-message defects
+            payload = event.get("payload")
+            if not isinstance(payload, dict) or "encounter_id" not in payload:
+                continue
+            if event["event_type"] == "ADMISSION":
+                admitted[payload["encounter_id"]] += 1
+            elif event["event_type"] == "DISCHARGE":
+                discharged[payload["encounter_id"]] += 1
+        self.assertTrue(admitted)
+        self.assertEqual(set(admitted), set(discharged))
+
+    def test_kafka_run_discharges_open_visits_and_restores_sigterm(self):
+        import signal
+
+        sent = []
+
+        class Future:
+            def add_errback(self, callback):
+                pass
+
+        class FakeProducer:
+            def __init__(self, **kwargs):
+                pass
+
+            def send(self, topic, key, value):
+                sent.append(value)
+                return Future()
+
+            def flush(self):
+                pass
+
+            def close(self):
+                pass
+
+        fake = types.ModuleType("kafka")
+        fake.KafkaProducer = FakeProducer
+        previous = sys.modules.get("kafka")
+        sys.modules["kafka"] = fake
+        handler = signal.getsignal(signal.SIGTERM)
+        try:
+            code = main(["--bootstrap-servers", "broker:9092", "--max-events", "60", "--rate", "100000"])
+        finally:
+            if previous is None:
+                del sys.modules["kafka"]
+            else:
+                sys.modules["kafka"] = previous
+        self.assertEqual(code, 0)
+        self.assertIs(signal.getsignal(signal.SIGTERM), handler)
+        self.assertGreater(len(sent), 60)
+        self.assertIn(json.loads(sent[-1])["event_type"], ("DISCHARGE", "BED_RELEASED"))
+
+
+class ClosingTests(unittest.TestCase):
+    def test_close_open_discharges_every_open_encounter_once(self):
+        sim = simulator()
+        earlier = [decode(m) for m in sim.messages(200)]
+        open_ids = {e.encounter_id for e in sim._active}
+        self.assertTrue(open_ids)
+        closing = sim.close_open()
+        discharged = Counter(decode(m)["payload"]["encounter_id"] for m in closing
+                             if m.event_type == "DISCHARGE")
+        self.assertEqual(set(discharged), open_ids)
+        self.assertEqual(set(discharged.values()), {1})
+        self.assertTrue(all(m.kind == "valid" for m in closing))
+        events = [decode(m) for m in closing]
+        self.assertTrue(all(e["event_time"] == "2026-10-22T10:00:00.000Z" for e in events))
+        ids = [e["event_id"] for e in earlier + events]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(sim.close_open(), [])
+
+    def test_close_run_sends_pending_messages_first(self):
+        sim = simulator()
+        sim.next_message()  # PATIENT_REGISTERED; the ADMISSION is still pending
+        pending = list(sim._pending)
+        sent = []
+        count = close_run(sim, lambda key, value: sent.append(value))
+        self.assertEqual(count, len(sent))
+        self.assertEqual(sent[:len(pending)], [m.value for m in pending])
+        self.assertIn(json.loads(sent[-1])["event_type"], ("DISCHARGE", "BED_RELEASED"))
 
 
 @unittest.skipUnless(importlib.util.find_spec("pyspark"), "pyspark is not installed")
@@ -248,7 +337,13 @@ class KafkaReaderContractTests(unittest.TestCase):
         spark.sparkContext.setLogLevel("ERROR")
         config = SimulatorConfig(seed=5, late_event_probability=0.05, duplicate_probability=0.05,
                                  invalid_event_probability=0.05)
-        messages = HospitalSimulator(config).messages(3000)
+        sim = HospitalSimulator(config)
+        # A run's own events, the discharges it sends when it stops, and the
+        # discharges close_visits sends for an older run.
+        messages = sim.messages(3000) + sim.close_open()
+        from generators.stream_generator.close_visits import discharges
+        messages += [Message(key, value, "valid", "DISCHARGE") for key, value in
+                     discharges(["ESOLD-000000001\tPSOLD-00000001\tICU"], NOW)]
         rows = [("hospital.events", 0, offset, NOW, bytearray(m.value), m.kind)
                 for offset, m in enumerate(messages)]
         records = spark.createDataFrame(

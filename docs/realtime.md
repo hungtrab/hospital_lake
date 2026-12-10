@@ -16,6 +16,17 @@ make realtime-recovery PYTHON=.venv/bin/python
 make produce PYTHON=.venv/bin/python KAFKA_BOOTSTRAP_SERVERS=localhost:9092 RATE=100 DURATION=60
 ```
 
+When a producer run ends (its duration or event limit, Ctrl+C, or SIGTERM when
+Kubernetes stops the `stream-generator` pod), it sends a DISCHARGE (and
+BED_RELEASED) for every visit it left open, so its patients do not stay in the
+live census; `--keep-open` skips this. Runs from before this change left visits
+open. On GKE they are discharged through Kafka with
+`HOSPITAL_K8S_TARGET=gke python -m scripts.k8s --env-file results/gke/gke.env close-run --run-id <run>`.
+The run ID is the 12 digits after `ES` in the encounter ID. The event ID comes
+from the encounter ID, so a second run does not discharge a visit twice. On
+2026-12-10 this discharged the 423 visits of run `261205123013`, 45 of them in
+the ICU.
+
 Copy new ClickHouse settings from `.env.example` if upgrading an older `.env`.
 The example passwords are only for the local synthetic demo. `realtime-up`
 creates the writer and the Grafana read-only account. The latter may change only

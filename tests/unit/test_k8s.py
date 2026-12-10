@@ -56,3 +56,25 @@ def test_views_are_sent_to_trino_on_stdin():
     args, kwargs = kubectl.call_args
     assert args == ('exec', '-i', 'deploy/trino', '--', 'trino')
     assert 'CREATE OR REPLACE VIEW iceberg.gold.department_daily_unified' in kwargs['body']
+
+
+def test_close_run_discharges_only_open_visits_of_that_run():
+    rows = 'ES261205123013-000000005\tPS261205123013-00000005\tICU\n'
+    with patch.object(k8s, 'kubectl', side_effect=[rows, None]) as kubectl:
+        k8s.close_run('261205123013')
+    query = kubectl.call_args_list[0].args[-1]
+    assert "encounter_id LIKE 'ES261205123013-%'" in query
+    assert "seen_admission AND event_type <> 'DISCHARGE'" in query
+    args, kwargs = kubectl.call_args_list[1]
+    assert args[:3] == ('exec', '-i', 'deploy/hospital-api')
+    assert args[-1] == 'generators.stream_generator.close_visits'
+    assert kwargs['body'] == rows
+
+
+def test_close_run_rejects_unsafe_run_ids_and_skips_empty_runs():
+    for run_id in (None, '', "x' OR 1=1 --", 'a%', 'a' * 25):
+        with pytest.raises(SystemExit):
+            k8s.close_run(run_id)
+    with patch.object(k8s, 'kubectl', return_value='') as kubectl:
+        k8s.close_run('261205123013')
+    assert kubectl.call_count == 1
