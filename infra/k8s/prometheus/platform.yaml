@@ -8,7 +8,9 @@ spec:
   - ReadWriteOnce
   resources:
     requests:
-      storage: 2Gi
+      # 2Gi filled up with 7 days of metrics on GKE (2026-12-10). Kubernetes can
+      # grow a claim but never shrink it, so this value only ever goes up.
+      storage: 4Gi
 ---
 apiVersion: v1
 kind: Service
@@ -46,10 +48,12 @@ spec:
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 9090
+        # Request the measured use (about 425Mi), so the scheduler and the kubelet
+        # account for this single replica (see Trino and ClickHouse).
         resources:
           requests:
             cpu: 100m
-            memory: 128Mi
+            memory: 448Mi
           limits:
             memory: 512Mi
         envFrom:
@@ -60,6 +64,9 @@ spec:
         args:
         - --config.file=/etc/prometheus/prometheus.yml
         - --storage.tsdb.retention.time=7d
+        # Delete the oldest blocks above this size (WAL and head chunks count
+        # too), leaving room on the 4Gi volume for compaction.
+        - --storage.tsdb.retention.size=2560MB
         volumeMounts:
         - name: prometheus-data
           mountPath: /prometheus
