@@ -74,5 +74,13 @@ patientForm.addEventListener('submit', e => { e.preventDefault(); changePatientF
 patientForm.addEventListener('reset', () => changePatientFilters());
 $('previous-patients').onclick = () => { patientPage--; loadPatients(true); };
 $('next-patients').onclick = () => { patientPage++; loadPatients(true); };
+const preset = new URLSearchParams(location.search);
+if (preset.get('lab')) {
+  $('patient-lab').value = preset.get('lab');
+  if (preset.get('lab') === 'abnormal') {
+    const h = document.querySelector('#patients h2'); if (h) h.textContent = t('labs.heading');
+    const c = document.querySelector('#patients .context'); if (c) c.textContent = t('labs.lead');
+  }
+}
 loadPatients();
 setInterval(() => { if (!document.hidden && patientPage === 1) loadPatients(); }, 20000);

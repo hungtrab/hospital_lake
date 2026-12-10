@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Wards and beds · HospitalLake</title><meta name="i18n-title" content="wards.title"><link rel="stylesheet" href="/style.css"></head>
+<body><header><a class="brand" href="/"><span class="mark" aria-hidden="true">H</span><span>HospitalLake<small data-i18n="site.tagline">Group 22 · simulated hospital</small></span></a>
+<nav aria-label="Navigation" data-i18n-aria-label="nav.label"><a href="/" data-i18n="nav.overview">Overview</a><a href="/dashboard.html" data-i18n="nav.dashboard">Dashboard</a><a href="/patients.html" aria-current="page" data-i18n="nav.patients">Patients</a><a href="/manual.html" data-i18n="nav.manual">Manual entry</a><a href="/batch.html" data-i18n="nav.batch">Batch import</a><a href="/streaming.html" data-i18n="nav.streaming">Streaming</a><a href="/sql.html" data-i18n="nav.sql">SQL</a></nav><button id="lang-toggle" class="lang" type="button" lang="vi">Tiếng Việt</button></header>
+<main>
+<div class="section-title"><div><h1 data-i18n="wards.heading">Wards and beds</h1><p class="muted" data-i18n="wards.lead"></p></div><span id="wards-note" class="muted small" role="status"></span></div>
+<form id="ward-filters" class="filter-bar"><label><span data-i18n="wards.wing">Area</span><select id="ward-wing"><option value="" data-i18n="wards.all">All areas</option></select></label>
+<label class="check"><input type="checkbox" id="ward-free"> <span data-i18n="wards.free">Free beds only</span></label></form>
+<section id="ward-summary" class="ward-summary"></section>
+<section id="rooms" class="room-grid"><p class="muted" data-i18n="index.loading">Loading</p></section>
+</main>
+<dialog id="journey"><div class="section-title"><h2 data-i18n="journey.title">Visit journey</h2><button id="close-journey" class="secondary" data-i18n="common.close">Close</button></div><p id="journey-id" class="muted small"></p><ol id="events" class="timeline"></ol></dialog>
+<script defer src="/i18n.js"></script><script defer src="/shared.js"></script><script defer src="/wards.js"></script></body></html>
