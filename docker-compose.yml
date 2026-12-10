@@ -375,7 +375,8 @@ services:
       # Defaults match generators/batch_generator/config.yaml (end_date) and the
       # five canonical departments; override in .env.
       GOLD_AS_OF: ${GOLD_AS_OF:-2026-09-01T00:00:00Z}
-      GOLD_BED_CAPACITIES: ${GOLD_BED_CAPACITIES:-ICU=20,EMERGENCY=40,CARDIOLOGY=50,INTERNAL_MEDICINE=60,SURGERY=50}
+      GOLD_BEDS_PER_1000_PATIENTS: ${GOLD_BEDS_PER_1000_PATIENTS:-ICU=7.1,EMERGENCY=1.0,CARDIOLOGY=4.8,INTERNAL_MEDICINE=4.6,SURGERY=4.6}
+      GOLD_BED_CAPACITIES: ${GOLD_BED_CAPACITIES:-}
     entrypoint:
       - /opt/spark/bin/spark-submit
       - --driver-memory
@@ -512,7 +513,7 @@ services:
       CLICKHOUSE_USER: hospital_writer
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-hospital_local_writer}
       REALTIME_CHECKPOINT_LOCATION: /tmp/checkpoints/realtime
-      REALTIME_ICU_BEDS: ${REALTIME_ICU_BEDS:-20}
+      REALTIME_ICU_BEDS: ${REALTIME_ICU_BEDS:-160}
       KAFKA_STARTING_OFFSETS: ${KAFKA_STARTING_OFFSETS:-earliest}
     volumes:
       - realtime-state:/tmp

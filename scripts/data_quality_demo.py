@@ -151,8 +151,9 @@ def run_demo(spark, output_dir, fixture=FIXTURE):
         print(f"PASS {entity.name}: {len(before)} raw -> {len(valid)} Silver, "
               f"{len(rejected)} quarantine, {report['exact_duplicate_rows']} exact copies", flush=True)
 
+    # Midnight at the start of 3 Jan in Hanoi: daily Gold keeps only complete hospital days.
     gold = build_gold(spark, silver["encounters"], silver["lab_results"], silver["bed_events"],
-                      as_of="2026-01-02T12:00:00Z", capacities={name: 10 for name in CANONICAL_DEPARTMENTS})
+                      as_of="2026-01-02T17:00:00Z", capacities={name: 10 for name in CANONICAL_DEPARTMENTS})
     gold_observed = {}
     for name, frame in gold.items():
         path = output / "gold" / name
