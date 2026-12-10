@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS iceberg.gold.department_daily_metrics (
     discharges BIGINT,
     unique_patients BIGINT,
     avg_length_of_stay_hours DOUBLE,
-    bed_utilization DOUBLE
+    bed_utilization DOUBLE,
+    stddev_length_of_stay_hours DOUBLE
 ) USING iceberg;
 
 CREATE TABLE IF NOT EXISTS iceberg.gold.lab_daily_metrics (
