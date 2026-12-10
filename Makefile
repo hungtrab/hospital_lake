@@ -31,7 +31,7 @@ k8s-up: k8s-tools k8s-image
 # GKE_ENV holds the project id, web host and generated secrets; keep it private.
 GKE_ENV ?= results/gke/gke.env
 GKE_K8S = HOSPITAL_K8S_TARGET=gke $(PYTHON) -m scripts.k8s --env-file $(GKE_ENV)
-.PHONY: gke-up gke-status gke-batch gke-stream gke-mongo-backfill gke-compact gke-smoke gke-produce gke-pause gke-resume gke-delete
+.PHONY: gke-up gke-status gke-batch gke-stream gke-mongo-backfill gke-compact gke-gold gke-ml gke-smoke gke-produce gke-pause gke-resume gke-delete
 # The deploy pushes local images, so build all five first (never push stale ones).
 .PHONY: gke-images
 gke-images: k8s-image
@@ -53,6 +53,13 @@ gke-compact:
 	$(GKE_KUBECTL) delete sparkapplication hospital-stream --ignore-not-found --wait=true
 	$(GKE_K8S) compact --executors $(K8S_EXECUTORS)
 	$(GKE_K8S) stream --executors $(K8S_EXECUTORS)
+# Recompute Gold from the existing Silver tables (no generation, no Bronze or
+# Silver rewrite), then create the Trino views. Push the Spark image first.
+gke-gold:
+	$(GKE_K8S) gold --executors $(K8S_EXECUTORS)
+# Long-stay MLP and its baseline on a hash sample of Silver (spark/ml/los_mlp.py).
+gke-ml:
+	$(GKE_K8S) ml --executors $(K8S_EXECUTORS)
 gke-smoke:
 	$(GKE_K8S) smoke
 gke-produce:
@@ -327,8 +334,13 @@ verify-bronze:
 gold:
 	$(PYTHON) -m scripts.run_gold
 
+# Trino views over Gold (sql/trino/views.sql: the Lambda serving view).
+.PHONY: trino-views
+trino-views:
+	$(COMPOSE) exec -T trino trino < sql/trino/views.sql
+
 # Historical Silver/Gold queries through Trino; fails on any error or empty result.
-query:
+query: trino-views
 	COMPOSE="$(COMPOSE)" $(PYTHON) -m scripts.run_queries --compose
 
 # Full Gold overwrite from Silver inside the Compose Spark image (GOLD_* from .env).

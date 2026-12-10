@@ -52,6 +52,16 @@ def kubectl(*args, body=None, capture=False):
 
 STREAM_TABLES = ['iceberg.bronze.stream_events_raw', 'iceberg.bronze.stream_events_quarantine',
                  'iceberg.silver.realtime_events', 'iceberg.silver.realtime_encounters']
+# Spark jobs that reuse the batch SparkApplication (image, catalog, secrets) with another entry point.
+SPARK_JOBS = {'mongo-backfill': 'spark/batch/mongo_backfill.py', 'compact': 'spark/batch/compact_tables.py',
+              'gold': 'spark/batch/silver_to_gold.py', 'ml': 'spark/ml/los_mlp.py'}
+# Trino views over Gold, created after every Gold run.
+TRINO_VIEWS = ROOT/'sql/trino/views.sql'
+
+
+def trino_views():
+    """Create or replace the Trino views (the Lambda serving view) through the Trino pod."""
+    kubectl('exec','-i','deploy/trino','--','trino',body=TRINO_VIEWS.read_text())
 
 
 def image(name):
@@ -98,7 +108,8 @@ def configure(settings):
         SPARK_MASTER='k8s://https://kubernetes.default.svc:443', REALTIME_CHECKPOINT_LOCATION='/state/checkpoints/realtime',
         REALTIME_ICU_BEDS=settings['REALTIME_ICU_BEDS'], STREAM_MAX_OFFSETS=settings['STREAM_MAX_OFFSETS'],
         STREAM_TRIGGER=settings['STREAM_TRIGGER'], GOLD_AS_OF=settings['GOLD_AS_OF'],
-        GOLD_BED_CAPACITIES=settings['GOLD_BED_CAPACITIES'])
+        GOLD_BED_CAPACITIES=settings.get('GOLD_BED_CAPACITIES',''),
+        GOLD_BEDS_PER_1000_PATIENTS=settings['GOLD_BEDS_PER_1000_PATIENTS'])
     if TARGET == 'gke':
         # No volume is shared by pods on different machines: use MinIO through S3A.
         config.update(REALTIME_CHECKPOINT_LOCATION=gke.CHECKPOINT_URI, BATCH_LANDING_URI=gke.LANDING_URI)
@@ -275,8 +286,8 @@ def smoke():
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['create','deploy','status','batch','stream','mongo-backfill','compact','smoke','produce','stop-producer',
-                                          'stop','resume','delete','forward'])
+    parser.add_argument('action',choices=['create','deploy','status','batch','stream',*SPARK_JOBS,'views','smoke','produce',
+                                          'stop-producer','stop','resume','delete','forward'])
     parser.add_argument('--yes',action='store_true',help='confirm delete (GKE: removes the cluster; see docs/gke.md for leftovers)')
     parser.add_argument('--env-file',type=Path,default=ROOT/'.env')
     parser.add_argument('--patients',type=int,default=1000)
@@ -289,9 +300,9 @@ def main():
     parser.add_argument('--stop-after',choices=['bronze','gold'],default='gold',help='batch: stop after Bronze')
     parser.add_argument('--shuffle-partitions',type=int,default=0,help='batch: spark.sql.shuffle.partitions')
     parser.add_argument('--silver-entities',nargs='+',default=[],choices=['patients','encounters','lab_results','bed_events','medications','vitals'],help='batch: rebuild only these Silver tables, then Gold')
-    parser.add_argument('--executor-cores',type=int,help='batch: cores per executor (GKE requests the same)')
-    parser.add_argument('--executor-memory',help='batch: executor heap, e.g. 6g')
-    parser.add_argument('--node-pool',help='batch: schedule driver and executors on this GKE node pool')
+    parser.add_argument('--executor-cores',type=int,help='batch jobs: cores per executor (GKE requests the same)')
+    parser.add_argument('--executor-memory',help='batch jobs: executor heap, e.g. 6g')
+    parser.add_argument('--node-pool',help='batch jobs: schedule driver and executors on this GKE node pool')
     parser.add_argument('--timeout',type=int,help='seconds to wait for batch COMPLETED (3600) or stream RUNNING (1200)')
     parser.add_argument('--service',default='grafana')
     parser.add_argument('--port',type=int,default=3000)
@@ -319,19 +330,19 @@ def main():
         else:create_cluster()
     elif args.action=='deploy':deploy(settings)
     elif args.action=='status':kubectl('get','pods,svc,pvc,sparkapplications')
-    elif args.action in ('batch','stream','mongo-backfill','compact'):
+    elif args.action=='views':trino_views()
+    elif args.action in ('batch','stream',*SPARK_JOBS):
         name='hospital-'+args.action
         obj=yaml.safe_load((ROOT/f'infra/k8s/spark/hospital-{"stream" if args.action=="stream" else "batch"}.yaml').read_text())
-        if args.action in ('mongo-backfill','compact'):
+        if args.action in SPARK_JOBS:
             # Same image and settings as the batch job; only the entry point differs.
             obj['metadata']['name']=name
             for role in ('driver','executor'):
                 obj['spec'][role]['labels']={'app':name}
-            script={'mongo-backfill':'mongo_backfill.py','compact':'compact_tables.py'}[args.action]
-            obj['spec']['mainApplicationFile']=f'local:///opt/hospital-lake/spark/batch/{script}'
+            obj['spec']['mainApplicationFile']=f'local:///opt/hospital-lake/{SPARK_JOBS[args.action]}'
             # Compaction rewrites the streaming tables: stop the stream first (make gke-stop-stream).
-            obj['spec']['arguments']=[] if args.action=='mongo-backfill' else [
-                arg for table in STREAM_TABLES for arg in ('--table',table)]
+            obj['spec']['arguments']=[arg for table in STREAM_TABLES for arg in ('--table',table)] \
+                if args.action=='compact' else []
         image_id = run(['docker','image','inspect','--format','{{.Id}}',obj['spec']['image']],capture=True).strip()
         if TARGET=='gke':
             obj['spec']=gke.spark_application(obj['spec'])
@@ -340,7 +351,7 @@ def main():
             obj['spec'][role]['labels']['hospital-image-revision'] = image_id.split(':')[-1][:32]
         obj['spec']['executor']['instances']=args.executors
         previous_submission=None
-        if args.action in ('mongo-backfill','compact'):
+        if args.action in SPARK_JOBS:
             kubectl('delete','sparkapplication',name,'--ignore-not-found=true','--wait=true')
         elif args.action=='batch':
             obj['spec']['arguments']=['--patients',str(args.patients),'--seed','42','--batch-id',args.batch_id or f'k8s-demo-{args.patients}-42']
@@ -358,6 +369,14 @@ def main():
                 obj['spec']['arguments']+=['--shuffle-partitions',str(args.shuffle_partitions)]
             if args.silver_entities:
                 obj['spec']['arguments']+=['--silver-entities',*args.silver_entities]
+            kubectl('delete','sparkapplication',name,'--ignore-not-found=true','--wait=true')
+        else:
+            current=kubectl('get','sparkapplication',name,'--ignore-not-found=true','-o','json',capture=True)
+            if current:
+                current=json.loads(current)
+                if not spec_matches(current.get('spec',{}),obj['spec']):
+                    previous_submission=current.get('status',{}).get('submissionID','')
+        if args.action!='stream':
             executor=obj['spec']['executor']
             if args.executor_cores:
                 executor['cores']=args.executor_cores
@@ -371,13 +390,6 @@ def main():
                     obj['spec'][role]['nodeSelector']={'cloud.google.com/gke-nodepool':args.node_pool}
                     # A temporary batch pool is tainted so live services stay on the default pool.
                     obj['spec'][role]['tolerations']=[{'key':'hospital-lake/batch','operator':'Exists','effect':'NoSchedule'}]
-            kubectl('delete','sparkapplication',name,'--ignore-not-found=true','--wait=true')
-        else:
-            current=kubectl('get','sparkapplication',name,'--ignore-not-found=true','-o','json',capture=True)
-            if current:
-                current=json.loads(current)
-                if not spec_matches(current.get('spec',{}),obj['spec']):
-                    previous_submission=current.get('status',{}).get('submissionID','')
         # Applying an existing SparkApplication spec lets its operator handle
         # resubmission; checkpoints/state are deliberately preserved.
         apply([obj])
@@ -385,6 +397,8 @@ def main():
                          timeout=args.timeout or (1200 if args.action=='stream' else 3600),
                          previous_submission=previous_submission,
                          expected_executors=args.executors if args.action=='stream' else None)
+        if args.action=='gold':
+            trino_views()  # idempotent; the views read the newest Gold snapshot at query time
     elif args.action=='smoke':smoke()
     elif args.action=='produce':
         kubectl('patch','deployment','stream-generator','--type=strategic','-p',json.dumps({'spec':{'replicas':1,
