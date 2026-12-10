@@ -4,6 +4,14 @@ Ngày: 10/12/2026. Đối chiếu với `main` tại `908b1ec` (đã gồm Mongo
 store, PR #56 và #57). Mọi nhận định dưới đây đều được kiểm tra trên code; chỗ
 nào là ước lượng thì ghi rõ.
 
+**Cập nhật khi merge (`main` tại `38f3ae4`):** PR #61 (`b9ca99d`) đã làm ba đề
+xuất của mục 4: `COMMENT` cho bảng và cột (`sql/iceberg/table_comments.sql`,
+áp dụng sau mỗi lần chạy Gold), broadcast join cho bảng công suất khoa
+(`spark/batch/silver_to_gold.py`) và `stddev_length_of_stay_hours` trong
+`gold.department_daily_metrics`. Các dòng tương ứng ở mục 2, 3 và 4 được đánh
+dấu "Đã làm". PR #61 không đổi cách tính ngày hay lọc loại lượt khám, nên D1 và
+D2 ở mục 6 vẫn đúng.
+
 Bộ tiêu chí lấy từ Inmon (data pond, metadata), Gorelik (*The Enterprise Big
 Data Lake*), bài Lakehouse (CIDR 2021), *Fundamentals of Data Engineering* và
 nguyên tắc FAIR. Mục 3 đối chiếu với "Guidelines for Milestone Project" của
@@ -42,7 +50,7 @@ làm cho phần tích hợp và quản trị chỉ được làm ở mức minh 
 | 5 | Dữ liệu đáng tin | Phần lớn đạt | Iceberg ACID: không có ghi dở dang. `ingest_bronze` kiểm tra schema chặt, sai là huỷ cả batch trước lần commit đầu. Silver kiểm tra dữ liệu, dòng lỗi vào quarantine kèm mã lý do. Khử trùng theo `event_id`. MERGE và upsert MongoDB (`$setOnInsert`) chạy lại không sinh trùng; đã đối chiếu Silver 53 927 = MongoDB 53 927 sự kiện. ClickHouse chỉ công bố snapshot đã ghi đủ (`published_snapshots`) | Sự kiện trễ bị bỏ **im lặng**, trái với `AGENTS.md` §14 "avoid silently dropping". Không có bước đối chiếu số giữa batch và live |
 | 7 | Truy nguồn gốc, tái lập | Một phần | Tái lập tốt: generator có seed cố định, `make batch`, `_batch_id` cho phép chạy lại an toàn, snapshot Iceberg để xem lại phiên bản cũ, Bronze giữ nguyên dữ liệu thô để chạy lại, hạ tầng là code (`infra/k8s/`), số liệu báo cáo có file gốc trong `artifacts/` | Nguồn gốc dữ liệu chỉ có trên tài liệu (docs, ERD), không có công cụ tự ghi lại. Snapshot cũ mất sau khi `iceberg_maintenance` xoá |
 | 4 | Tự phục vụ | Một phần | Trino SQL; website có SQL console chỉ đọc (user `hospital-demo-console`, `infra/docker/trino/rules.json`); Grafana dựng bằng code; truy vấn mẫu trong `sql/trino/*.sql` | Chưa có catalog nghiệp vụ, nên muốn tự lấy dữ liệu vẫn phải biết trước tên bảng và cột |
-| 1 | Tìm được dữ liệu | Một phần | Iceberg REST catalog cho biết danh sách bảng, schema, snapshot; `SHOW TABLES` / `DESCRIBE` qua Trino. Bronze có `_source`, `_ingested_at`, `_batch_id`. Có `docs/data-model.md` | Không có `COMMENT` nào trên bảng hay cột trong `sql/iceberg/` (chỉ có comment SQL `--`). Không có tìm kiếm, không ghi chủ sở hữu. Phép thử "người mới tìm được bảng trong 5 phút": làm được nếu đọc docs, nhưng catalog không tự giải thích được |
+| 1 | Tìm được dữ liệu | Một phần | Iceberg REST catalog cho biết danh sách bảng, schema, snapshot; `SHOW TABLES` / `DESCRIBE` qua Trino. Bronze có `_source`, `_ingested_at`, `_batch_id`. Có `docs/data-model.md` | **Đã làm** ở PR #61: `COMMENT` cho bảng và cột (`sql/iceberg/table_comments.sql`). Còn thiếu: không có tìm kiếm, không ghi chủ sở hữu. Phép thử "người mới tìm được bảng trong 5 phút": làm được nếu đọc docs, nhưng catalog không tự giải thích được |
 | 8 | Bảo mật, chi phí, vận hành | Vận hành tốt, bảo mật yếu | Vận hành: Prometheus + Grafana theo dõi pipeline (Kafka lag, sự kiện trễ, CPU); đã thử phục hồi khi kill pod/node trên GKE; có dọn snapshot và file mồ côi; `make gke-*` cho mọi thao tác demo. Mật khẩu để trong K8s Secret, không commit | Không có cảnh báo (`infra/k8s/prometheus/` không có rule hay Alertmanager). Không TLS. MinIO dùng một khoá chung. MongoDB 1 replica. Chi phí chưa đo |
 | 3 | Phân quyền | Yếu | Trino có phân quyền theo file `rules.json`: user console chỉ đọc catalog `lakehouse`. MongoDB tách user `hospital_writer` (readWrite, cho Spark) và `hospital_reader` (read, cho website) (`infra/docker/mongodb/create-users.js`) | Trino không xác thực: người gọi tự khai tên user qua `X-Trino-User`, nên ai gọi được tới Trino cũng khai được user khác. Ngoài user console, mọi user đều `"allow": "all"`. Không phân quyền theo dòng/cột, không che dữ liệu nhạy cảm |
 
@@ -79,7 +87,7 @@ hoặc không nằm trong luồng chính; **Chưa** = không có.
 | | Hàm tổng hợp tự viết | Có | pandas UDAF tính percentile chính xác (`advanced_gold.py:61`), đối chiếu với `percentile_approx` |
 | 2. Biến đổi nâng cao | Nhiều tầng, nối chuỗi thao tác | Có | Bronze → Silver → Gold |
 | | UDF cho logic nghiệp vụ | Yếu | UDF duy nhất (`realtime_aggregates.py:82`) tách JSON, chưa phải logic nghiệp vụ |
-| 3. Join | Broadcast join | Chưa | Không có `broadcast()` hay hint. Spark có thể tự broadcast bảng công suất 5 khoa (`silver_to_gold.py:160`) nhưng chưa có plan làm bằng chứng; thí nghiệm bucketing còn tắt broadcast |
+| 3. Join | Broadcast join | Đã làm (PR #61) | `F.broadcast(capacity_frame)` trong `spark/batch/silver_to_gold.py`. Còn thiếu: chưa lưu plan `BroadcastHashJoin` vào `artifacts/spark/` làm bằng chứng |
 | | Sort-merge join | Có | `spark/analytics/bucketing_experiment.py`: Exchange từ 2 xuống 0, plan trong `artifacts/spark/` |
 | | Tối ưu nhiều join | Chưa | Không có gì về thứ tự join hay AQE |
 | 4. Tối ưu hiệu năng | Partition pruning | Yếu | Bảng partition theo ngày (`sql/iceberg/create_bronze_tables.sql:35,56`), MERGE thêm điều kiện pruning (`spark/streaming/bronze_sink.py:43`), nhưng chưa đo số file được bỏ qua |
@@ -108,7 +116,7 @@ hoặc không nằm trong luồng chính; **Chưa** = không có.
 Mục 1–3 nâng các tiêu chí data lake ở mục 2; mục 4–7 lấp các ô "Chưa"/"Yếu"
 của mục 3. Chỉ mục 7 thêm thư viện mới.
 
-1. **Thêm `COMMENT` cho bảng và cột Silver/Gold** trong `sql/iceberg/*.sql`
+1. **(Đã làm ở PR #61)** **Thêm `COMMENT` cho bảng và cột Silver/Gold** trong `sql/iceberg/*.sql`
    (`COMMENT ON TABLE`, `COMMENT ON COLUMN` qua Trino, hoặc
    `ALTER TABLE … ALTER COLUMN … COMMENT` qua Spark). `DESCRIBE` trên Trino sẽ
    hiện mô tả, nâng tiêu chí 1, 4 và chữ F của FAIR. Ước lượng nửa ngày, không
@@ -122,13 +130,13 @@ của mục 3. Chỉ mục 7 thêm thư viện mới.
    thu hẹp luật `"allow": "all"` theo vai trò (Spark ghi, website đọc, Grafana
    đọc). Nâng tiêu chí 3. Phải sửa mọi client (Spark, website, Grafana,
    scripts), nên cần cả nhóm thống nhất. Ước lượng 1–2 ngày.
-4. **Broadcast join có bằng chứng:** dùng `F.broadcast()` cho bảng công suất
+4. **(Đã làm ở PR #61; còn thiếu file plan trong `artifacts/spark/`)** **Broadcast join có bằng chứng:** dùng `F.broadcast()` cho bảng công suất
    khoa ở `silver_to_gold.py:160`, lưu `explain()` cho thấy
    `BroadcastHashJoin` vào `artifacts/spark/`. Ước lượng vài giờ.
 5. **Bằng chứng partition pruning:** `EXPLAIN ANALYZE` trên Trino (hoặc
    `explain()` trên Spark) cho truy vấn lọc theo ngày, so số file và byte đọc
    với truy vấn không lọc. Ước lượng vài giờ.
-6. **Thống kê:** thêm `stddev` / `corr` vào Gold (ví dụ tương quan tuổi và
+6. **(`stddev` đã làm ở PR #61; `corr` chưa)** **Thống kê:** thêm `stddev` / `corr` vào Gold (ví dụ tương quan tuổi và
    thời gian nằm viện). Ước lượng nửa ngày.
 7. **GraphFrames:** đồ thị chuyển khoa (đỉnh = khoa, cạnh = lượt chuyển),
    chạy PageRank hoặc tìm đường chuyển khoa phổ biến. Thư viện mới nên cần cả
