@@ -226,3 +226,90 @@ tuỳ ý, Grafana đã có datasource Trino), nhưng tốn khoảng 5–8 ngày 
 `AGENTS.md` §5, §54 nếu không có quyết định của nhóm.
 
 Các ước lượng ở mục 5 cũng là của TV4, chưa đo.
+
+## 6. Lỗi xử lý dữ liệu khác
+
+Bổ sung ngày 10/12/2026, đối chiếu với `main` tại `908b1ec`. Ngoài sự kiện trễ
+(mục 5.1) và bản sửa hồ sơ bị quarantine (mục 5.2). Chưa sửa code.
+
+### Mức cao: con số trên dashboard sai nghĩa
+
+**D1. "Nhập viện" và thời gian nằm viện của batch trộn khám ngoại trú.**
+`spark/batch/silver_to_gold.py` đếm mọi lượt khám, không lọc
+`encounter_type`, cho `admissions`, `current_patients`, `unique_patients`,
+`avg_length_of_stay_hours` và `bed_utilization`. Bộ giả lập batch có 40% lượt
+ngoại trú dài 0,5–3 giờ, gán vào khoa nội trú
+(`generators/batch_generator/generate.py:59`), dù config ghi "outpatient
+encounters do not occupy beds". Hậu quả: "nhập viện" bị thổi phồng khoảng 40%;
+thời gian nằm viện trung bình của khoa bị kéo xuống (TV4 ước tính khoa Tim mạch
+khoảng 48 giờ so với khoảng 132 giờ của nội trú, tính theo trọng số profile,
+chưa đo); `bed_utilization` tính cả người không nằm giường. Stream chỉ đếm
+ADMISSION nội trú/ICU (`generators/stream_generator/provincial.py`), nên batch
+và live đo hai thứ khác nhau dưới cùng tên `admissions`. Sửa: chỉ số giường và
+thời gian nằm viện lọc `encounter_type IN ('inpatient','icu')`, ngoại trú thành
+chỉ số riêng; áp dụng cả LOS percentile ở `spark/analytics/advanced_gold.py` và
+`/api/gold`.
+
+**D2. "Ngày" của batch theo UTC, của live theo giờ Việt Nam.** Batch dùng
+`to_date(...)` với session UTC (`silver_to_gold.py`), nên một ngày batch là
+07:00 hôm đó đến 07:00 hôm sau theo giờ Việt Nam. `spark/batch/live_daily_gold.py`
+dùng `Asia/Ho_Chi_Minh`. Cùng nhãn `date` nhưng lệch 7 giờ: bệnh nhân vào lúc
+02:00 ngày 5 bị tính vào ngày 4. Ảnh hưởng `department_daily_metrics`,
+`lab_daily_metrics`, `/api/gold`, Grafana lịch sử và view ghép (mục 5.3, Phần
+3a). Sửa: `to_date(from_utc_timestamp(..., 'Asia/Ho_Chi_Minh'))` cho các bảng
+theo ngày.
+
+### Mức trung bình–cao: mất dữ liệu dây chuyền
+
+**D3. Một trường sai làm mất cả hồ sơ.** Lượt khám có giờ xuất viện trước giờ
+nhập viện (bộ giả lập cố ý tạo 0,2%) bị quarantine nguyên lượt, nên lần nhập
+viện không được đếm dù giờ nhập viện hợp lệ. Mọi xét nghiệm, giường, thuốc, sinh
+hiệu của lượt khám đó bị `UNKNOWN_ENCOUNTER` (`spark/batch/bronze_to_silver.py:165`).
+Tương tự, bệnh nhân sai giới tính kéo theo mọi lượt khám (`UNKNOWN_PATIENT`) và
+toàn bộ dữ liệu lâm sàng. Quarantine không phân biệt lỗi gốc với bị kéo theo.
+Sửa (cần nhóm thống nhất): giữ bản ghi và đánh dấu trường sai (ví dụ để
+`discharge_time` null kèm cờ `discharge_time_invalid`); bản ghi con chỉ bị loại
+khi cha thật sự không tồn tại, còn cha bị cách ly thì dùng mã riêng như
+`PARENT_QUARANTINED`.
+
+### Mức trung bình: số giường không khớp nguồn
+
+**D4. Công suất giường cấu hình rời khỏi bộ giả lập.** Stream: `.env.example`
+đặt `SIM_PROFILE=bach-mai-v1` (ICU 160 giường,
+`generators/stream_generator/provincial.py:91`) nhưng `REALTIME_ICU_BEDS=20`,
+nên giường ICU trống có thể âm; chỉ `infra/deploy/compose.live.yml` đặt 160.
+Batch: bộ giả lập không giới hạn số người nằm cùng lúc theo công suất, còn
+`GOLD_BED_CAPACITIES` cố định (ICU=20) bất kể quy mô. TV4 ước tính khoảng 3
+bệnh nhân ICU cùng lúc ở 1 000 bệnh nhân, tăng tuyến tính theo quy mô; ở bộ
+4,7 triệu bệnh nhân `occupancy_rate` có thể vượt 1 rất xa (chưa kiểm tra trên
+dữ liệu GKE). Sửa: lấy công suất từ một nguồn (profile) và cảnh báo khi vượt
+công suất.
+
+**D5. Batch không theo dõi chuyển khoa.** Silver `encounters` chỉ có một
+`department`; Gold tính toàn bộ thời gian nằm vào khoa đó. Bộ giả lập batch chỉ
+chuyển giường trong cùng khoa (`generate.py:303`), nên lỗi bị che. Stream thì đi
+theo TRANSFER. Ở bệnh viện thật (ER → khoa → ICU), công suất ICU của batch sẽ
+sai. Sửa: tính công suất từ các khoảng thời gian trong `bed_events`.
+
+### Mức thấp–trung bình
+
+**D6. Stream xử lý trùng `event_id` không nhất quán.** MERGE vào
+`silver.realtime_events` khớp theo cặp (`event_id`, `event_time`)
+(`spark/streaming/realtime_aggregates.py`), nên một `event_id` gửi lại sau hơn
+10 phút với `event_time` khác thành dòng thứ hai và live Gold đếm hai lần. Hai
+bản cùng `event_id` khác nội dung: stream giữ bản đầu và bỏ im lặng bản sau,
+còn batch quarantine `DUPLICATE_KEY`. Sửa: khớp theo `event_id` (vẫn giới hạn
+theo khoảng `event_time` để Iceberg bỏ qua file) và đưa bản xung đột vào
+`silver.realtime_rejected`.
+
+### Thứ tự sửa đề xuất
+
+1. D2 (vài giờ, ít rủi ro).
+2. D1 (khoảng 1 ngày, phải sửa test Gold).
+3. Bản sửa hồ sơ (mục 5.2).
+4. D3 (cần nhóm thống nhất).
+5. D4.
+6. D5, D6.
+
+D1 và D2 nên sửa trước view ghép (mục 5.3, Phần 3a); nếu không, view sẽ đặt
+cạnh nhau hai con số khác định nghĩa. Các ước lượng ở mục 6 là của TV4, chưa đo.
