@@ -51,10 +51,13 @@ spec:
         ports:
         - containerPort: 8123
         - containerPort: 9000
+        # Requests match the measured use (about 0.9 to 1.0 GiB): with 128Mi the
+        # kubelet evicted this single replica first under node memory pressure
+        # while batch jobs ran (2026-12-10).
         resources:
           requests:
             cpu: 100m
-            memory: 128Mi
+            memory: 1Gi
           limits:
             memory: 1536Mi
         envFrom:

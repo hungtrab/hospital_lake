@@ -72,6 +72,11 @@ spec:
           valueFrom: {configMapKeyRef: {name: hospital-web-config, key: SIM_PROFILE}}
         - name: SIM_DAILY_VISITS
           valueFrom: {configMapKeyRef: {name: hospital-web-config, key: SIM_DAILY_VISITS}}
+        # The update schedule panel: micro-batch trigger and the live-daily-gold CronJob below.
+        - name: STREAM_TRIGGER
+          valueFrom: {configMapKeyRef: {name: hospital-config, key: STREAM_TRIGGER, optional: true}}
+        - name: LIVE_GOLD_SCHEDULE
+          value: '7 * * * *'
         resources:
           requests:
             cpu: 50m

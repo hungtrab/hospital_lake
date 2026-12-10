@@ -378,22 +378,45 @@ non-key values. A live run requires completed Bronze ingestion with `_batch_id`.
 daily department demand/utilization, and daily lab abnormal rates from
 `iceberg.silver.encounters`, `lab_results`, and `bed_events`. It creates and fully
 replaces four Iceberg Gold tables using `sql/iceberg/create_gold_tables.sql`.
-`make query` runs the 11 Silver/Gold queries in `sql/trino/queries.sql` through
-Trino and fails on any error or empty result. The checkpoint demo is scripted in
+Admissions, census, length of stay and bed use count only visits that occupy a
+bed (emergency, inpatient, ICU); outpatient visits are a separate
+`outpatient_visits` column. Daily tables use hospital calendar days in
+`Asia/Ho_Chi_Minh` (`GOLD_TIMEZONE`) and keep only days that ended before the
+cutoff. `make query` creates the Trino views in `sql/trino/views.sql`, then runs
+the 12 Silver/Gold queries in `sql/trino/queries.sql` through Trino and fails on
+any error or empty result. The checkpoint demo is scripted in
 `scripts/checkpoint_demo.sh` ([demo script](docs/demo-script.md)).
 
 In Compose (no host Spark needed), `make batch` ends with `make gold-docker`,
 which can also be run alone after Silver exists:
 
 ```bash
-make gold-docker   # GOLD_AS_OF / GOLD_BED_CAPACITIES from .env (defaults in .env.example)
+make gold-docker   # GOLD_AS_OF / GOLD_BEDS_PER_1000_PATIENTS from .env (defaults in .env.example)
 ```
 
 The defaults use the generator's `end_date` (`2026-09-01T00:00:00Z`) as the
-cutoff and a bed capacity for each of the five canonical departments. Measured
-on the 1,000-patient / seed 42 dataset (3,058 Silver encounters, 12,719 labs,
-3,934 bed events): 14,343 hourly rows, 2,373 department-day rows, 3,258
-lab-day rows and 14,343 ICU rows in about 18 s.
+cutoff. Bed capacity scales with the dataset: `GOLD_BEDS_PER_1000_PATIENTS`
+gives beds per 1,000 patients in `silver.patients`, sized with
+`python -m scripts.bed_ratios` so that the busiest month of a 20,000 patient
+sample averages about 90 % occupancy (the full GKE dataset peaks lower, below).
+A small dataset therefore has few beds, and a
+single day can go above 100 %. `GOLD_BED_CAPACITIES` (fixed beds per
+department) overrides the ratios when it is set. On GKE, `make gke-gold`
+recomputes Gold from the existing Silver tables and then creates the Trino views.
+
+Measured on GKE on 2026-12-10 (4,700,015 patients and 14,068,555 visits in
+Silver, 3 executors, 592 s): 33,370 ICU beds and 4,700 to 22,560 beds per other
+department; 608 Hanoi days per department (2025-01-01 to 2026-08-31; the
+generated data starts at 07:00 Hanoi time on the first day);
+mean daily bed use 0.41 to 0.43 and the busiest day 0.84 to 0.89 per department;
+ICU occupancy 0.41 on average and 0.85 at its busiest hour. Outpatient visits
+(5,621,816) are counted only in `outpatient_visits`.
+
+`sql/trino/views.sql` also defines the Lambda serving view
+`gold.department_daily_unified`: batch Gold for every day it has computed, live
+Gold (`spark/batch/live_daily_gold.py`, hourly) for the days after, with a
+`source` column. On GKE on 2026-12-10 it returned 608 batch days (2025-01-01 to
+2026-08-31) and 6 live days (2026-12-05 to 2026-12-10).
 
 For host-side Spark instead, install Spark 3.5 / PySpark 3.5, use Java 17, and make the Iceberg REST catalog,
 MinIO bucket, and Silver tables available. Export the settings in `.env.example`,
@@ -402,7 +425,7 @@ using host-reachable endpoints when running Spark on the host. For example:
 ```bash
 export MINIO_ENDPOINT=http://localhost:9000 ICEBERG_CATALOG_URI=http://localhost:8181
 export MINIO_ACCESS_KEY=... MINIO_SECRET_KEY=... ICEBERG_WAREHOUSE=s3://warehouse/
-export GOLD_AS_OF=2026-09-01T00:00:00Z GOLD_BED_CAPACITIES=ICU=20,EMERGENCY=40,CARDIOLOGY=50,INTERNAL_MEDICINE=60,SURGERY=50
+export GOLD_AS_OF=2026-09-01T00:00:00Z GOLD_BEDS_PER_1000_PATIENTS=ICU=7.1,EMERGENCY=1.0,CARDIOLOGY=4.8,INTERNAL_MEDICINE=4.6,SURGERY=4.6
 make gold
 python -m unittest discover -s tests/unit -p 'test_gold_metrics.py' -v
 ```

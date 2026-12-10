@@ -23,7 +23,9 @@ function displayVisits(rows) {
     const actions = el('td');
     const button = el('button', t('common.view'));
     button.onclick = () => timeline(visit.encounter_id);
-    actions.append(button);
+    const record = el('button', t('record.open'));
+    record.onclick = () => { $('record-id').value = visit.patient_id; loadRecord(); $('record').scrollIntoView(); };
+    actions.append(button, ' ', record);
     tr.append(state, el('td', dateTime(visit.event_time)), actions);
     body.append(tr);
   }
@@ -84,3 +86,44 @@ if (preset.get('lab')) {
 }
 loadPatients();
 setInterval(() => { if (!document.hidden && patientPage === 1) loadPatients(); }, 20000);
+
+// Patient record: every visit of one patient, live (event ledger) or batch history (/api/patient-record).
+let recordRequest = 0;
+const hoursFormat = new Intl.NumberFormat(NUMBER_LOCALE, {maximumFractionDigits: 1});
+function recordStatus(status) { return status === 'open' ? t('record.open.status') : stateName(status); }
+async function loadRecord() {
+  const id = $('record-id').value.trim();
+  if (!id) return;
+  const request = ++recordRequest;
+  $('record-status').textContent = t('record.searching');
+  $('record-head').replaceChildren(); $('record-rows').replaceChildren();
+  try {
+    const data = await api('patient-record?' + new URLSearchParams({patient_id: id}));
+    if (request !== recordRequest) return;
+    const head = [];
+    if (data.person) {
+      head.push(el('strong', data.person.full_name || data.patient_id));
+      if (data.person.gender) head.push(el('span', t('record.gender', {g: data.person.gender})));
+      if (data.person.birth_year) head.push(el('span', t('record.born', {y: data.person.birth_year})));
+      if (data.person.national_id) head.push(el('span', t('common.nationalId', {id: data.person.national_id})));
+    }
+    head.push(el('span', data.patient_id, 'code muted'));
+    $('record-head').replaceChildren(...head);
+    if (!data.visits.length) { $('record-status').textContent = t('record.none'); return; }
+    $('record-rows').replaceChildren(...data.visits.map(v => {
+      const tr = el('tr');
+      const hours = v.started && v.ended ? (new Date(v.ended) - new Date(v.started)) / 3600000 : null;
+      const status = el('td'); status.append(el('span', recordStatus(v.status), 'badge' + (v.status === 'discharged' ? ' closed' : '')));
+      const action = el('td');
+      if (v.source === 'live') { const b = el('button', t('common.view')); b.onclick = () => timeline(v.encounter_id); action.append(b); }
+      tr.append(el('td', v.encounter_id, 'code'), el('td', t('assistant.type.' + v.encounter_type)), el('td', departmentName(v.department) || '—'),
+        el('td', dateTime(v.started)), el('td', dateTime(v.ended)), el('td', hours == null ? '—' : hoursFormat.format(hours), 'num'),
+        status, el('td', t('record.source.' + v.source)), action);
+      return tr;
+    }));
+    $('record-status').textContent = t('record.count', {n: data.visits.length});
+  } catch (err) {
+    if (request === recordRequest) $('record-status').textContent = err.message;
+  }
+}
+$('record-form').addEventListener('submit', e => { e.preventDefault(); loadRecord(); });

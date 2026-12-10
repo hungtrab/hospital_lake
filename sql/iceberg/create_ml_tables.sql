@@ -16,3 +16,24 @@ CREATE TABLE IF NOT EXISTS iceberg.gold.length_of_stay_predictions (
     trained_at TIMESTAMP_LTZ
 ) USING iceberg
 TBLPROPERTIES ('format-version'='2', 'write.format.default'='parquet');
+
+-- One row per run of spark/ml/los_mlp.py (appended): held-out metrics of the
+-- network and of the baseline (long-stay rate per visit type and department),
+-- and the fitted network as JSON for the website assistant.
+CREATE TABLE IF NOT EXISTS iceberg.gold.los_risk_model (
+    model_run_id STRING,
+    long_stay_hours DOUBLE,
+    train_rows BIGINT,
+    test_rows BIGINT,
+    positive_rate DOUBLE,
+    mlp_auc DOUBLE,
+    mlp_accuracy DOUBLE,
+    mlp_brier DOUBLE,
+    baseline_auc DOUBLE,
+    baseline_accuracy DOUBLE,
+    baseline_brier DOUBLE,
+    layers STRING,
+    model_json STRING,
+    trained_at TIMESTAMP_LTZ
+) USING iceberg
+TBLPROPERTIES ('format-version'='2', 'write.format.default'='parquet')

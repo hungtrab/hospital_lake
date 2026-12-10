@@ -72,3 +72,9 @@ ORDER BY e.admission_time;
 SELECT entity, reason, count(*) AS rows
 FROM iceberg.silver.quarantine CROSS JOIN UNNEST(reason_codes) AS t(reason)
 GROUP BY entity, reason ORDER BY entity, rows DESC;
+
+-- 12. Lambda serving view: which layer answers which days (sql/trino/views.sql).
+SELECT source, min(date) AS first_day, max(date) AS last_day,
+       count(DISTINCT date) AS days, sum(admissions) AS admissions
+FROM iceberg.gold.department_daily_unified
+GROUP BY source ORDER BY first_day;

@@ -10,6 +10,9 @@ KAFKA_BOOTSTRAP_SERVERS / KAFKA_TOPICS environment variables.
 
 Each process start uses a new run ID (UTC start time) to namespace IDs, so a
 restarted producer does not replay earlier IDs; pass --run-id to reproduce a run.
+When a run ends (time or event limit, Ctrl+C, or SIGTERM when Kubernetes stops
+the pod) it discharges the visits it left open, so its patients do not stay in
+the live census; --keep-open skips this.
 Failed deliveries are counted and make the process exit with status 1.
 """
 
@@ -19,6 +22,7 @@ import argparse
 import json
 import logging
 import os
+import signal
 import sys
 import time
 from collections import Counter
@@ -112,6 +116,21 @@ def run(simulator: HospitalSimulator, send: Callable[[str, bytes], None], *, rat
     return stats
 
 
+def close_run(simulator: HospitalSimulator, send: Callable[[str, bytes], None]) -> int:
+    """Send the pending messages and a discharge for every visit the run left open."""
+    messages = simulator.close_open()
+    for message in messages:
+        send(message.key, message.value)
+    LOG.info(json.dumps({"component": "stream_producer", "closing_events": len(messages),
+                         "closed_visits": sum(m.event_type == "DISCHARGE" and m.kind == "valid"
+                                              for m in messages)}))
+    return len(messages)
+
+
+def _stop(signum, frame) -> None:
+    raise KeyboardInterrupt  # run() stops cleanly on it
+
+
 def _log_stats(stats: Counter, sent: int, elapsed: float) -> None:
     # events_per_second is the send rate; buffered records are flushed at exit.
     LOG.info(json.dumps({
@@ -150,6 +169,8 @@ def main(argv=None) -> int:
     parser.add_argument("--topic", default=os.environ.get("KAFKA_TOPICS") or "hospital.events",
                         help="target topic; for a comma-separated list (KAFKA_TOPICS) the first is used")
     parser.add_argument("--dry-run", action="store_true", help="print messages to stdout instead of Kafka")
+    parser.add_argument("--keep-open", action="store_true",
+                        help="do not discharge the visits that are still open when the run ends")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
     logging.getLogger("kafka").setLevel(logging.WARNING)
@@ -165,6 +186,8 @@ def main(argv=None) -> int:
         def send(key: str, value: bytes) -> None:
             sys.stdout.write(value.decode("utf-8", "replace") + "\n")
         run(simulator, send, rate=float(raw["events_per_second"]), **limits)
+        if not args.keep_open:
+            close_run(simulator, send)
         return 0
 
     if not args.bootstrap_servers:
@@ -174,9 +197,13 @@ def main(argv=None) -> int:
         parser.error("--topic must name a Kafka topic")
     send, producer, failures = kafka_sender(args.bootstrap_servers, topic)
     LOG.info(json.dumps({"component": "stream_producer", "run_id": run_id, "topic": topic}))
+    previous = signal.signal(signal.SIGTERM, _stop)
     try:
         run(simulator, send, rate=float(raw["events_per_second"]), **limits)
+        if not args.keep_open:
+            close_run(simulator, send)
     finally:
+        signal.signal(signal.SIGTERM, previous)
         producer.flush()
         producer.close()
     if failures:

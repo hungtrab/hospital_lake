@@ -113,7 +113,8 @@ make produce KAFKA_BOOTSTRAP_SERVERS=localhost:9092 RATE=100 DURATION=60    # te
 ### Lưu ý cho Gold
 
 - Gold chỉ tính tới mốc `GOLD_AS_OF` trong `.env` (mặc định `2026-09-01T00:00:00Z`, là ngày cuối của generator). Dữ liệu sau mốc này cần sửa lại `GOLD_AS_OF`.
-- Có khoa ngoài 5 khoa chuẩn (`ICU`, `EMERGENCY`, `CARDIOLOGY`, `INTERNAL_MEDICINE`, `SURGERY`) thì phải thêm vào `GOLD_BED_CAPACITIES`, nếu không job Gold sẽ báo lỗi thiếu capacity.
+- Có khoa ngoài 5 khoa chuẩn (`ICU`, `EMERGENCY`, `CARDIOLOGY`, `INTERNAL_MEDICINE`, `SURGERY`) thì phải thêm vào `GOLD_BEDS_PER_1000_PATIENTS` (hoặc `GOLD_BED_CAPACITIES` nếu dùng số giường cố định), nếu không job Gold sẽ báo lỗi thiếu capacity.
+- Gold chỉ tính lượt chiếm giường (cấp cứu, nội trú, ICU) là nhập viện; lượt ngoại trú nằm ở cột `outpatient_visits`. Ngày trong bảng theo giờ Hà Nội và chỉ gồm các ngày đã trọn trước `GOLD_AS_OF`.
 
 ## 6. Chạy cả kịch bản demo bằng một lệnh
 

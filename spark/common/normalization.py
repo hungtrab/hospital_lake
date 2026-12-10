@@ -11,6 +11,8 @@ import re
 
 CANONICAL_DEPARTMENTS = ("EMERGENCY", "ICU", "CARDIOLOGY", "INTERNAL_MEDICINE", "SURGERY")
 ENCOUNTER_TYPES = ("emergency", "inpatient", "outpatient", "icu")
+# Visits that occupy a bed; outpatient visits do not (generators/batch_generator).
+BED_ENCOUNTER_TYPES = ("emergency", "inpatient", "icu")
 ENCOUNTER_STATUSES = ("admitted", "discharged")
 GENDERS = ("M", "F", "O")
 

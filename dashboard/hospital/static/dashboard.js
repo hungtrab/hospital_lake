@@ -52,8 +52,25 @@ function renderGold(data) {
     tr.append(el('td', term(row.test)), el('td', number(row.tests), 'num'), el('td', row.abnormal_pct == null ? '—' : number(row.abnormal_pct) + '%', 'num'));
     return tr;
   }));
-  const span = data.first_date ? t('dash.goldRange', {from: data.first_date.split('-').reverse().join('/'), to: data.last_date.split('-').reverse().join('/')}) : '';
+  const day = text => text ? text.split('-').reverse().join('/') : '—';
+  const span = data.first_date ? t('dash.goldRange', {from: day(data.first_date), to: day(data.last_date)}) : '';
   note('gold-note', span);
+  // Lambda serving view: batch Gold up to its last day, live Gold after it.
+  note('layers-note', data.layers ? t('dash.layers') + ' ' + data.layers.map(layer => t('dash.layer', {
+    source: t('dash.layer.' + layer.source), from: day(layer.first_date), to: day(layer.last_date), days: number(layer.days)})).join(' · ') : '');
+}
+
+function renderFreshness(data) {
+  const now = new Date(data.now);
+  $('fresh-rows').replaceChildren(...data.items.map(item => {
+    const tr = el('tr');
+    const next = item.next ? dateTime(item.next) + (new Date(item.next) <= now ? ' · ' + t('fresh.due') : '') : t('fresh.onDemand');
+    const how = item.cadence === 'stream' ? t('fresh.stream', {n: item.seconds ?? '?'})
+      : item.cadence === 'hourly' ? t('fresh.hourly', {schedule: item.schedule}) : t('fresh.manual.' + item.key);
+    tr.append(el('td', t('fresh.item.' + item.key)), el('td', dateTime(item.last)), el('td', next), el('td', how));
+    return tr;
+  }));
+  note('fresh-note', t('dash.asOf', {time: dateTime(data.now)}));
 }
 
 function renderStatus(data) {
@@ -65,7 +82,7 @@ function renderStatus(data) {
 async function refresh() {
   if (loading || document.hidden) return;
   loading = true; $('refresh').disabled = true;
-  const parts = [['overview', renderNow], ['history', renderFlow], ['gold', renderGold], ['status', renderStatus]];
+  const parts = [['overview', renderNow], ['history', renderFlow], ['gold', renderGold], ['status', renderStatus], ['freshness', renderFreshness]];
   const results = await Promise.allSettled(parts.map(([path, show]) => api(path).then(show)));
   const failed = results.filter(r => r.status === 'rejected');
   message(failed.length ? failed[0].reason.message : '');
@@ -75,3 +92,5 @@ $('refresh').onclick = refresh;
 refresh();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 setInterval(refresh, 30000);
+// The speed layer publishes every few seconds: refresh the schedule more often than the rest.
+setInterval(() => { if (!document.hidden) api('freshness').then(renderFreshness).catch(() => {}); }, 10000);

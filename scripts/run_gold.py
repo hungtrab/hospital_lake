@@ -45,8 +45,9 @@ def submit_env(config, base=None):
 
 def main():
     config = SparkConfig.from_env()
-    if not os.environ.get("GOLD_AS_OF") or not os.environ.get("GOLD_BED_CAPACITIES"):
-        raise SystemExit("GOLD_AS_OF and GOLD_BED_CAPACITIES must be set")
+    if not os.environ.get("GOLD_AS_OF") or not (os.environ.get("GOLD_BEDS_PER_1000_PATIENTS")
+                                               or os.environ.get("GOLD_BED_CAPACITIES")):
+        raise SystemExit("GOLD_AS_OF and GOLD_BEDS_PER_1000_PATIENTS (or GOLD_BED_CAPACITIES) must be set")
     env = submit_env(config)
     subprocess.run(command(config, submit=env.get("SPARK_SUBMIT", "spark-submit")),
                    env=env, check=True)

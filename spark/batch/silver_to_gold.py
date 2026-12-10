@@ -1,7 +1,20 @@
-"""Full historical recomputation of four Gold tables from validated Silver data."""
+"""Full historical recomputation of four Gold tables from validated Silver data.
+
+Bed metrics (admissions, census, length of stay, bed use, ICU) count only the
+visits that occupy a bed (BED_ENCOUNTER_TYPES); outpatient visits are a column
+of their own. Daily tables use the hospital's calendar day (GOLD_TIMEZONE,
+Asia/Ho_Chi_Minh by default), like the live Gold table, and cover only the
+days that end before GOLD_AS_OF. Hourly tables keep UTC hours.
+
+Bed capacity is either fixed (GOLD_BED_CAPACITIES, DEPARTMENT=beds) or scales
+with the number of patients in Silver (GOLD_BEDS_PER_1000_PATIENTS,
+DEPARTMENT=beds per 1,000 patients), so a generated dataset of any size is
+measured against a hospital of matching size.
+"""
 
 import argparse
 import logging
+import math
 import os
 import re
 import time
@@ -18,6 +31,7 @@ TABLES = (
 )
 DDL = Path(__file__).resolve().parents[2] / "sql" / "iceberg" / "create_gold_tables.sql"
 COMMENTS = DDL.with_name("table_comments.sql")
+LOCAL_TIMEZONE = "Asia/Ho_Chi_Minh"
 
 
 def parse_as_of(value):
@@ -45,25 +59,58 @@ def parse_capacities(value):
     return result
 
 
+def parse_beds_per_1000(value):
+    """Parse DEPARTMENT=beds-per-1000-patients pairs (positive numbers)."""
+    result = {}
+    for item in value.split(","):
+        department, _, raw = (part.strip() for part in item.partition("="))
+        try:
+            ratio = float(raw)
+        except ValueError:
+            ratio = 0.0
+        if not re.fullmatch(r"[A-Z_]+", department) or not math.isfinite(ratio) or ratio <= 0:
+            raise ValueError("beds per 1000 patients must be DEPARTMENT=positive_number")
+        if department in result:
+            raise ValueError(f"duplicate beds per 1000 patients for {department}")
+        result[department] = ratio
+    if "ICU" not in result:
+        raise ValueError("ICU beds per 1000 patients are required")
+    return result
+
+
+def scaled_capacities(beds_per_1000, patients):
+    """Beds per department for a hospital serving ``patients`` (at least one bed each)."""
+    if patients < 1:
+        raise ValueError("no patients in Silver to size the hospital")
+    return {department: max(1, int(math.floor(ratio * patients / 1000 + 0.5)))
+            for department, ratio in beds_per_1000.items()}
+
+
 def _required(frame, name, columns):
     missing = sorted(set(columns) - set(frame.columns))
     if missing:
         raise ValueError(f"silver.{name} missing columns: {', '.join(missing)}")
 
 
-def build_gold(spark, encounters, labs, bed_events, *, as_of, capacities):
+def build_gold(spark, encounters, labs, bed_events, *, as_of, capacities, local_timezone=LOCAL_TIMEZONE):
     """Return Gold DataFrames; all hourly states are at the end of each UTC hour.
 
     ``as_of`` bounds open encounters and guarantees the same input yields the
     same output on a retry. Capacity is supplied independently of event counts.
+    Daily rows use calendar days in ``local_timezone`` and stop at the last day
+    that ends at or before ``as_of``.
     """
     from pyspark.sql import Window
     from pyspark.sql import functions as F
 
+    from spark.common.normalization import BED_ENCOUNTER_TYPES
+
     cutoff = parse_as_of(as_of)
     if "ICU" not in capacities or any(value < 1 for value in capacities.values()):
         raise ValueError("positive ICU and department capacity values are required")
-    _required(encounters, "encounters", ("encounter_id", "patient_id", "department",
+    if not re.fullmatch(r"[A-Za-z_]+(/[A-Za-z0-9_+-]+)*", local_timezone):
+        raise ValueError("timezone must be a region name such as Asia/Ho_Chi_Minh")
+    _required(encounters, "encounters", ("encounter_id", "patient_id", "encounter_type", "department",
                                         "admission_time", "discharge_time"))
     _required(labs, "lab_results", ("lab_result_id", "test_name", "is_abnormal", "measured_at"))
     _required(bed_events, "bed_events", ("event_id", "event_type", "event_time"))
@@ -81,6 +128,19 @@ def build_gold(spark, encounters, labs, bed_events, *, as_of, capacities):
     encounters = encounters.where(F.col("admission_time") <= end)
     labs = labs.where(F.col("measured_at") <= end)
     bed_events = bed_events.where(F.col("event_time") <= end)
+    visit_type = F.lower(F.trim("encounter_type"))
+    outpatient = encounters.where(visit_type == "outpatient")
+    # Census, admissions, stay and bed use: only visits that occupy a bed.
+    encounters = encounters.where(visit_type.isin(*BED_ENCOUNTER_TYPES))
+
+    def local(column):
+        return F.from_utc_timestamp(column, local_timezone)
+
+    local_end = local(end)
+
+    def complete_days(frame):
+        """Keep the local days that end at or before the cutoff."""
+        return frame.where(F.unix_timestamp(F.date_add("date", 1)) <= F.unix_timestamp(local_end))
 
     admissions = (encounters.withColumn("hour", F.date_trunc("hour", "admission_time"))
                   .groupBy("hour").agg(F.count("*").alias("admissions"),
@@ -101,7 +161,7 @@ def build_gold(spark, encounters, labs, bed_events, *, as_of, capacities):
     first_hour = (encounters.select(F.min("admission_time").alias("first"))
                   .first()["first"])
     if first_hour is None:
-        raise ValueError("no Silver encounters at or before --as-of")
+        raise ValueError("no bed-occupying Silver encounters at or before --as-of")
     hours = spark.range(1).select(F.explode(F.sequence(
         F.date_trunc("hour", F.lit(first_hour)), F.date_trunc("hour", end),
         F.expr("INTERVAL 1 HOUR"))).alias("hour"))
@@ -126,39 +186,46 @@ def build_gold(spark, encounters, labs, bed_events, *, as_of, capacities):
                         (F.col("active_icu_patients") / F.lit(float(icu_total)))
                         .alias("occupancy_rate"))
 
+    # Local wall-clock times: Vietnam has no daylight saving, so durations are kept.
     active = (encounters.withColumn("effective_end",
                                     F.least(F.coalesce("discharge_time", end), end))
               .where(F.col("effective_end") > F.col("admission_time"))
-              .withColumn("date", F.explode(F.sequence(F.to_date("admission_time"),
-                                                       F.to_date("effective_end"))))
+              .withColumn("start_local", local("admission_time"))
+              .withColumn("end_local", local("effective_end"))
+              .withColumn("date", F.explode(F.sequence(F.to_date("start_local"),
+                                                       F.to_date("end_local"))))
               .withColumn("occupied_seconds", F.greatest(F.lit(0),
-                          F.least(F.unix_timestamp("effective_end"),
+                          F.least(F.unix_timestamp("end_local"),
                                   F.unix_timestamp(F.date_add("date", 1)))
-                          - F.greatest(F.unix_timestamp("admission_time"),
+                          - F.greatest(F.unix_timestamp("start_local"),
                                        F.unix_timestamp("date"))))
               .where(F.col("occupied_seconds") > 0))
     occupied = (active.groupBy("date", "department")
                 .agg(F.countDistinct("patient_id").alias("unique_patients"),
                      (F.sum("occupied_seconds") / 3600.0).alias("occupied_hours")))
-    daily_admit = (encounters.withColumn("date", F.to_date("admission_time"))
+    daily_admit = (encounters.withColumn("date", F.to_date(local("admission_time")))
                    .groupBy("date", "department").agg(F.count("*").alias("admissions")))
+    daily_outpatient = (outpatient.withColumn("date", F.to_date(local("admission_time")))
+                        .groupBy("date", "department").agg(F.count("*").alias("outpatient_visits")))
     daily_discharge = (encounters.where(F.col("discharge_time") <= end)
-                       .withColumn("date", F.to_date("discharge_time"))
+                       .withColumn("date", F.to_date(local("discharge_time")))
                        .withColumn("stay_hours", (F.unix_timestamp("discharge_time")
                                                   - F.unix_timestamp("admission_time")) / 3600.0)
                        .groupBy("date", "department")
                        .agg(F.count("*").alias("discharges"),
                             F.avg("stay_hours").alias("avg_length_of_stay_hours"),
                             F.stddev_samp("stay_hours").alias("stddev_length_of_stay_hours")))
-    keys = (occupied.select("date", "department")
-            .unionByName(daily_admit.select("date", "department"))
-            .unionByName(daily_discharge.select("date", "department")).distinct())
+    keys = complete_days(occupied.select("date", "department")
+                         .unionByName(daily_admit.select("date", "department"))
+                         .unionByName(daily_discharge.select("date", "department"))
+                         .unionByName(daily_outpatient.select("date", "department")).distinct())
     capacity_frame = spark.createDataFrame(
         [(department, count) for department, count in capacities.items()],
         "department string, capacity long")
     daily = (keys.join(occupied, ["date", "department"], "left")
              .join(daily_admit, ["date", "department"], "left")
              .join(daily_discharge, ["date", "department"], "left")
+             .join(daily_outpatient, ["date", "department"], "left")
              # A few departments: broadcast them instead of shuffling the daily keys.
              .join(F.broadcast(capacity_frame), "department")
              .select("date", "department", F.coalesce("admissions", F.lit(0)).alias("admissions"),
@@ -166,8 +233,9 @@ def build_gold(spark, encounters, labs, bed_events, *, as_of, capacities):
                      F.coalesce("unique_patients", F.lit(0)).alias("unique_patients"),
                      "avg_length_of_stay_hours",
                      (F.coalesce("occupied_hours", F.lit(0.0)) / (F.col("capacity") * 24.0))
-                     .alias("bed_utilization"), "stddev_length_of_stay_hours"))
-    lab_daily = (labs.withColumn("date", F.to_date("measured_at"))
+                     .alias("bed_utilization"), "stddev_length_of_stay_hours",
+                     F.coalesce("outpatient_visits", F.lit(0)).alias("outpatient_visits")))
+    lab_daily = (complete_days(labs.withColumn("date", F.to_date(local("measured_at"))))
                  .groupBy("date", "test_name")
                  .agg(F.count("*").alias("total_tests"),
                       F.sum(F.when(F.col("is_abnormal") == True, 1).otherwise(0))
@@ -210,13 +278,22 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", default="iceberg")
     parser.add_argument("--as-of", default=os.environ.get("GOLD_AS_OF"), required=False)
-    parser.add_argument("--bed-capacities", default=os.environ.get("GOLD_BED_CAPACITIES"))
+    parser.add_argument("--bed-capacities", default=os.environ.get("GOLD_BED_CAPACITIES"),
+                        help="fixed beds, DEPARTMENT=beds; overrides --beds-per-1000-patients")
+    parser.add_argument("--beds-per-1000-patients", default=os.environ.get("GOLD_BEDS_PER_1000_PATIENTS"),
+                        help="beds that scale with the patients in Silver, DEPARTMENT=beds per 1000")
+    parser.add_argument("--timezone", default=os.environ.get("GOLD_TIMEZONE") or LOCAL_TIMEZONE,
+                        help="calendar of the daily tables")
     args = parser.parse_args(argv)
-    if not args.as_of or not args.bed_capacities:
-        parser.error("GOLD_AS_OF and GOLD_BED_CAPACITIES are required")
+    if not args.as_of or not (args.bed_capacities or args.beds_per_1000_patients):
+        parser.error("GOLD_AS_OF and GOLD_BEDS_PER_1000_PATIENTS (or GOLD_BED_CAPACITIES) are required")
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", args.catalog):
         parser.error("--catalog must be a simple SQL identifier")
-    capacities = parse_capacities(args.bed_capacities)
+    try:
+        fixed = parse_capacities(args.bed_capacities) if args.bed_capacities else None
+        ratios = None if fixed else parse_beds_per_1000(args.beds_per_1000_patients)
+    except ValueError as exc:
+        parser.error(str(exc))
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     started = time.monotonic()
     # Same env-driven session as the Bronze/Silver jobs; spark-submit --conf values
@@ -227,8 +304,16 @@ def main(argv=None):
         silver = {name: spark.table(f"{args.catalog}.silver.{name}")
                   for name in ("encounters", "lab_results", "bed_events")}
         inputs = {name: frame.count() for name, frame in silver.items()}
+        if fixed:
+            capacities = fixed
+        else:
+            patients = spark.table(f"{args.catalog}.silver.patients").count()
+            capacities = scaled_capacities(ratios, patients)
+            LOG.info("job=silver_to_gold patients=%d beds_per_1000=%s", patients, ratios)
+        LOG.info("job=silver_to_gold bed_capacities=%s timezone=%s", capacities, args.timezone)
         gold = build_gold(spark, silver["encounters"], silver["lab_results"],
-                          silver["bed_events"], as_of=args.as_of, capacities=capacities)
+                          silver["bed_events"], as_of=args.as_of, capacities=capacities,
+                          local_timezone=args.timezone)
         ddl = DDL.read_text(encoding="utf-8").replace("iceberg.gold.", f"{args.catalog}.gold.")
         spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {args.catalog}.gold")
         for statement in ddl.split(";"):

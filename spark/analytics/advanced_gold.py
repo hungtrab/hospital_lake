@@ -2,6 +2,8 @@
 
 Input: iceberg.silver.encounters. Output (full recompute, safe to rerun):
 
+Only visits that occupy a bed (emergency, inpatient, ICU) are admissions.
+
 * iceberg.gold.department_hourly_admissions: one row per department, one
   column per hour of day h00..h23 (hospital local time, UTC+7) built with
   DataFrame.pivot over an explicit value list, plus the total. The job unpivots
@@ -134,7 +136,11 @@ def run(spark, tolerance=0.05):
     for statement in DDL.read_text().split(";"):
         if statement.strip():
             spark.sql(statement)
-    encounters = spark.table("iceberg.silver.encounters").cache()
+    from spark.common.normalization import BED_ENCOUNTER_TYPES
+
+    # Admissions and stays are visits that occupy a bed, as in silver_to_gold.
+    encounters = (spark.table("iceberg.silver.encounters")
+                  .where(F.lower(F.trim("encounter_type")).isin(*BED_ENCOUNTER_TYPES)).cache())
     admitted_rows = encounters.where(F.col("department").isNotNull() & F.col("admission_time").isNotNull()).count()
     computed_at = F.current_timestamp()
     pivoted = department_hourly_pivot(encounters).cache()
