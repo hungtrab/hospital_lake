@@ -2,60 +2,129 @@
 \usepackage[margin=2.4cm]{geometry}
 \usepackage[T1]{fontenc}
 \usepackage{lmodern,microtype,booktabs,graphicx,tabularx,enumitem,xcolor,float}
+\usepackage{needspace}
 \usepackage[hidelinks]{hyperref}
 \newcommand{\pending}[1]{\textcolor{red}{#1}}
 \setlist{itemsep=2pt,topsep=4pt}
 \graphicspath{{figures/}}
 \newcommand{\code}[1]{\texttt{#1}}
+\setlength{\emergencystretch}{3em}
+% One lesson in the structure required by the course guidelines.
+\newcommand{\lesson}[2]{\subsection*{Lesson #1: #2}\addcontentsline{toc}{subsection}{Lesson #1: #2}}
+\newcommand{\lpart}[1]{\par\needspace{5\baselineskip}\smallskip\noindent\textbf{#1}\par\nopagebreak}
 
 \title{HospitalLake: a Lakehouse for Batch and Streaming Hospital Data\\[4pt]
-\large Big Data Storage and Processing (IT4931 / IT4043E) --- Group 22 final report}
-\author{Tran Quang Hung \and Vu Thuong Tin \and Chu Anh Duc \and Dinh Quoc Bao\\[2pt]
-\small Student IDs: [to be added] \quad Lecturer: [to be added]}
-\date{December 2026}
+\large Big Data Storage and Processing (IT4043E), Group 22: Report}
+\author{Tran Quang Hung (20235502) \and Vu Thuong Tin (20230091) \and Chu Anh Duc (20230081) \and Dinh Quoc Bao (20235478)}
+\date{Lecturer: Dr.\ Tran Viet Trung\\[2pt] December 2026}
 
 \begin{document}
 \maketitle
 
 \begin{abstract}
-HospitalLake is a data platform for hospital records. It imports real, public,
-de-identified clinical data --- the MIMIC-IV Clinical Database Demo, 100 intensive
-care patients with 275 hospital admissions --- and answers two kinds of questions
-from one copy of the data: historical ones (admissions, length of stay, abnormal
-lab rates) and current ones (who is in the hospital now, how full the ICU is).
-Imported files go through Apache Spark into Apache Iceberg tables on MinIO,
-organised as Bronze, Silver and Gold layers and queried with Trino. The same
-records, replayed as a live feed of hospital events, go through Apache Kafka and
-Spark Structured Streaming into the same tables and into ClickHouse for the
-current state. Grafana and a bilingual website read both. We run it with Docker
-Compose on a university server and on a four-node Google Kubernetes Engine (GKE)
-cluster. This report describes the process, the data, our setup and the main
-measurements.
+HospitalLake is a data platform for hospital records with two processing paths.
+The batch path imports files with Apache Spark into Apache Iceberg tables on
+MinIO, organised as Bronze, Silver and Gold layers and queried with Trino. The
+streaming path reads hospital events from Apache Kafka with Spark Structured
+Streaming, writes them to separate streaming tables in the same Iceberg catalog
+publishes snapshots of the current hospital state to ClickHouse and stores
+every accepted event as a document in MongoDB. Grafana and
+a bilingual website read both paths. The main dataset is the MIMIC-IV Clinical
+Database Demo, a public and deidentified set of 100 intensive care patients with
+275 hospital admissions. No live hospital feed is available, so the same records
+are also converted into events and replayed into Kafka on a simulated timeline.
+Load tests use generated data in the same schema. The platform runs with Docker
+Compose on our machine and on a Google Kubernetes Engine (GKE) cluster
+of four nodes, where the batch path processed 4.7 million generated patients
+from Bronze to Gold. This report describes the problem, the architecture, the
+implementation, the measurements and the lessons learned, and states which
+properties were tested and which were not.
 \end{abstract}
 
-\section{Scope}
-The goal is a technically credible lakehouse that handles both historical
-recomputation and low-latency metrics, and that can be explained as a Lambda
-architecture. It is not a clinical system: nothing is used for diagnosis, and
-results are reported only as pipeline outputs.
+\section{Problem Definition}\label{sec:problem}
+\subsection{Selected problem}
+The selected problem is to keep the records of a hospital for historical
+analysis and, at the same time, to show the current state of the hospital from
+a stream of events. A hospital uses its data in two ways. Historical analysis (admissions per
+department, length of stay, laboratory trends) needs complete and correct data
+and must be recomputed when rules change, but it can tolerate a delay of
+minutes or hours. Operational monitoring (patients currently in the hospital,
+ICU occupancy, recent admissions) needs frequent updates and can accept small
+gaps. A data warehouse fits the first use but loads data in batches; a
+streaming system fits the second but is not designed for complete reprocessing.
+
+A lakehouse stores data as open table files in object storage and adds
+transactions, snapshots and schema evolution on top~\cite{armbrust2021lakehouse}.
+Batch jobs, streaming jobs and SQL engines can therefore use one storage layer.
+We combine this with the Lambda architecture~\cite{marz2015bigdata}: a batch
+layer recomputes results from raw data, and a speed layer covers recent events.
+
+The objectives of the project are:
+\begin{enumerate}
+\item store raw, cleaned and aggregated data in Iceberg tables organised as
+Bronze, Silver and Gold layers;
+\item process historical files in batch and hospital events as a stream, with
+ingestion that can be repeated without duplicating data;
+\item serve historical queries with Trino, the current hospital state with
+ClickHouse and the events of one patient or visit with MongoDB;
+\item deploy the platform on a distributed cluster and measure scaling,
+streaming load and recovery after the loss of a node.
+\end{enumerate}
+HospitalLake is not a clinical system: nothing is used for diagnosis, and
+results are reported only as outputs of the pipeline.
 
 A hospital does not send data in one format, so the platform defines its own
-input contract: six entities --- patients, encounters (visits and admissions),
-lab results, medications, vital measurements and bed events --- each with a stable
-identifier. Any source that can be mapped to these entities can be imported. Each patient
-also carries a Vietnamese display name and a 12-digit citizen-ID number; both
-are synthetic, derived from the patient identifier, and the number uses a
-province code that does not exist, so it cannot belong to a real person. The
-first and main source is real data (Section~\ref{sec:data}). For load tests,
-where a fixed dataset of 100 patients is too small, a generator produces data
-in the same contract at any size.
+input contract: six entities (patients, encounters, lab results, medications,
+vital measurements and bed events), each with a stable identifier. Any source
+that can be mapped to these entities can be imported. Each patient also carries
+a Vietnamese display name and a citizen identification number of 12 digits.
+Both are synthetic and derived from the patient identifier, and the number uses
+a province code that does not exist, so it cannot belong to a real person. The
+main source is real data (Section~\ref{sec:data}). For load tests, where a fixed
+dataset of 100 patients is too small, a generator produces data in the same
+contract with a configurable size.
 
-\section{The data: MIMIC-IV Clinical Database Demo}\label{sec:data}
-MIMIC-IV is a database of real patients of an American teaching hospital,
-de-identified and published by PhysioNet. Its demo version is open to anyone
-under the Open Database License, without credentials. Names are removed and every
-patient's dates are shifted into the years 2110--2201, so calendar dates are not
-real but durations and the order of events are.
+\subsection{Suitability for big data}
+\begin{itemize}
+\item \textbf{Volume.} The large public hospital in Hanoi whose published yearly
+figures calibrate our generator reports about 1.94 million visits and 263{,}000
+inpatient stays a year. Every stay produces lab results, vital signs, medication
+orders and bed movements, so a few years of records reach hundreds of millions
+of rows. Our largest load holds 202.7 million Bronze rows for 4.7 million
+generated patients. One VM of our cluster has 2 vCPU and 8\,GB of memory, so
+these jobs run on several executors in parallel.
+\item \textbf{Velocity.} The state of the hospital changes with every admission,
+transfer and discharge. The simulator averages 5{,}315 visits a day, and the
+stress test sends 100 events per second, which is 8.64 million events a day.
+The current census has to follow these events within tens of seconds, while the history
+is recomputed in the background.
+\item \textbf{Variety.} Data arrives as files (Parquet exports of six entities)
+and as JSON events from Kafka, and it comes from real MIMIC-IV records and from
+generated records. The six event types carry different payload fields, which is
+why the events are also kept as documents.
+\item \textbf{Veracity.} Real records are dirty: 1{,}144 of the 33{,}791 imported
+MIMIC-IV records break a validation rule, and an event feed contains repeated
+messages, late events and messages that do not parse.
+\end{itemize}
+
+\subsection{Scope and limitations}
+In scope are the six entities above, batch import of files, a replayed or
+simulated event feed, Bronze, Silver and Gold tables, historical queries with
+Trino, the current state in ClickHouse, an event store in MongoDB, and a deployment on Kubernetes with
+scaling and failure tests. Out of scope are a connection to a real hospital
+information system, clinical decisions, data of identifiable patients and high
+availability of the serving services. Section~\ref{sec:limits} lists the
+measured limits.
+
+\subsection{Data source: MIMIC-IV Clinical Database Demo}\label{sec:data}
+MIMIC-IV is a database of real patients of a teaching hospital in the United
+States, deidentified and published on PhysioNet~\cite{johnson2023mimiciv,goldberger2000physionet}.
+Its demo version~\cite{mimicdemo} is open to anyone under the Open Database
+License, without credentials. Names are removed, and the dates of each patient
+are shifted by a separate offset into the years 2110 to 2201. Durations and the
+order of events within one patient are therefore preserved, but dates of
+different patients cannot be compared: the dataset does not show which patients
+were in the hospital at the same time.
 
 \begin{table}[h]
 \centering\small
@@ -75,91 +144,132 @@ Vital signs & ICU charting: heart rate, SpO$_2$, blood pressure, temperature (\t
 
 Care units are mapped to five departments: intensive care units to ICU, the
 emergency department to Emergency, cardiac units to Cardiology, surgical, trauma
-and transplant units to Surgery, and all other wards to Internal Medicine.
-Records that the contract cannot express are counted, not dropped silently:
-3{,}508 lab results taken outside an admission, 1{,}010 prescriptions with a dose
-range such as ``1--10'' or no route, 18{,}398 vital timestamps where one of the five
-measures was missing, and 27 bed movements without a unit.
+and transplant units to Surgery, and all other wards to Internal Medicine. MIMIC
+has no bed numbers, so a bed identifier names the care unit. Records that the
+contract cannot express are counted, not dropped silently: 3{,}508 lab results
+taken outside an admission, 1{,}010 prescriptions with a dose range such as
+``1-10'' or no route, 18{,}398 vital timestamps where one of the five measures
+was missing, and 27 bed movements without a unit.
 
-\section{Architecture}
+\section{Architecture and Design}\label{sec:architecture}
+\subsection{Overall architecture}
 \begin{figure}[t]
   \centering\includegraphics[width=\linewidth]{fig-architecture.pdf}
-  \caption{Record paths. Imported files go through the batch layer; events go
-  through Kafka and Structured Streaming, which writes Bronze and Silver into the
-  same Iceberg catalog and publishes serving snapshots to ClickHouse.}
+  \caption{Record paths. Imported files go through the batch layer. Events go
+  through Kafka and Structured Streaming, which writes its own Bronze and Silver
+  tables in the same Iceberg catalog, publishes serving snapshots to
+  ClickHouse and stores every accepted event as a document in MongoDB.}
   \label{fig:architecture}
 \end{figure}
 
-Figure~\ref{fig:architecture} shows the two paths: imported files feed the
-batch layer and the event feed feeds the speed layer. Both write Iceberg tables
-through one REST catalog, so Trino sees batch and streaming data with the same
-SQL. ClickHouse holds only what the dashboards need with sub-second latency: the
-current hospital state, recent windows per department and lab counts. It is
-rebuilt from the stream and is never the source of truth.
+{\sloppy Figure~\ref{fig:architecture} shows the two paths. Imported files feed the batch
+layer, which writes the Bronze, Silver and Gold tables. Events feed the speed
+layer, which writes separate tables (\code{bronze.stream\_events\_raw},
+\code{silver.realtime\_events} and \code{silver.realtime\_encounters}) and
+publishes snapshots to ClickHouse and event documents to MongoDB. Both layers use the same Iceberg REST catalog
+and the same MinIO storage, so Trino queries batch and streaming tables with the
+same SQL interface. They do not write the same tables, and the streaming state
+starts empty instead of being initialised from the batch tables.\par}
+
+ClickHouse stores only the small tables that the dashboards read: the current
+hospital state, recent windows per department and laboratory counts. It is
+rebuilt from the stream and is never the source of truth. Dashboards refresh
+periodically, and reading these small tables from ClickHouse avoids a query on
+the lakehouse at every refresh. The time from an event to its appearance on a
+dashboard is a different quantity, discussed in Section~\ref{sec:trace} and
+measured in Section~\ref{sec:stress}.
+
+MongoDB keeps every accepted stream event as one document, keyed by the event
+identifier. Events of different types carry different payload fields, and a
+document keeps the whole event without a fixed schema. The website reads the
+journey of a patient (all events of one visit in time order) from MongoDB with
+one indexed lookup instead of a Trino query that joins Silver events with Bronze
+payloads. Like ClickHouse, MongoDB is a serving copy: a Spark job can rebuild it
+from Iceberg.
+
+The design follows the Lambda architecture, with one difference from its classic
+form: the two layers are not merged into one serving view. The website and
+Grafana read historical figures from Gold through Trino and the current state
+from ClickHouse, and no automatic reconciliation between the two layers is
+implemented.
 
 \begin{table}[h]
 \centering\small
-\begin{tabularx}{\linewidth}{@{}lX@{}}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}X@{}}
 \toprule
-Concern & Choice \\ \midrule
-Storage & MinIO (S3 API); 4 drives in one erasure set on GKE \\
-Table format & Apache Iceberg 1.9, format v2, REST catalog \\
-Batch and streaming compute & Apache Spark 3.5.5, Structured Streaming \\
-Transport & Apache Kafka (KRaft); 3 brokers, 3 replicas per partition on GKE \\
-Historical queries & Trino \\
-Realtime serving & ClickHouse \\
-Visualisation & Grafana dashboards generated from code; a website with an API \\
-Platform & Docker Compose, kind, GKE with Strimzi and the Spark Operator; Prometheus \\
+Concern & Choice & Reason \\ \midrule
+Storage & MinIO (S3 API); 4 drives in one erasure set on GKE & Object storage with the S3 interface that runs on our own machines and on Kubernetes \\
+Table format & Apache Iceberg 1.9 (table format version 2), REST catalog~\cite{icebergspec} & Atomic commits, snapshots, schema evolution and \code{MERGE} over Parquet files, which plain Parquet folders do not provide \\
+Batch and streaming compute & Apache Spark 3.5.5 with Structured Streaming~\cite{zaharia2016spark,armbrust2018structured} & One engine for both paths, with Iceberg support and windows on event time \\
+Transport & Apache Kafka (KRaft)~\cite{kreps2011kafka}; on GKE 3 brokers and 3 replicas per partition & A durable log: a restarted job resumes from its committed offsets, and keying by patient keeps the events of one patient in order \\
+Historical queries & Trino~\cite{sethi2019presto} & Distributed SQL over Iceberg without copying data \\
+Realtime serving & ClickHouse~\cite{schulze2024clickhouse} & Column store for frequent dashboard queries over small aggregate tables \\
+Event store (NoSQL) & MongoDB 8.0, one replica & Documents keep each event whole; indexes on visit, patient and event type answer lookups without a scan \\
+Visualisation & Grafana dashboards generated from code; a website with an API & Dashboards can be recreated from the repository \\
+Platform & Docker Compose, kind, GKE with Strimzi and the Spark Operator; Prometheus & Compose for development; Kubernetes schedules services across nodes, restarts failed pods and keeps state on volumes \\
 \bottomrule
 \end{tabularx}
-\caption{Technology per concern.}
+\caption{Technology choices and the reason for each.}
 \end{table}
 
-\section{Batch layer}
+\subsection{Data flow in the batch layer}\label{sec:batch}
 \paragraph{Import and Bronze.} Imported files are read as they are and stored
 with ingestion metadata (source, ingestion time, batch identifier). Ingestion is
-idempotent per batch: a batch ID that is already committed is compared as a
-multiset and skipped, so a rerun cannot duplicate rows, and a changed file under
-an old batch ID is rejected instead of silently accepted.
+idempotent per batch identifier. If a batch identifier is already committed and
+the files are unchanged, the rows are compared as a multiset and the load is
+skipped, so a rerun cannot duplicate rows. A changed file under an existing batch
+identifier is rejected instead of being accepted silently. Loading the same
+files under a new batch identifier adds them to Bronze again; Silver then
+removes the exact duplicates.
 
 \paragraph{Silver.} Silver normalises types, timestamps and department names,
 removes exact duplicates, checks required fields and domain ranges, and writes
-every rejected row to a quarantine table with a reason code. Real data needed
-these checks: of the 17{,}077 imported prescriptions, 721 ended before they
-started and 428 had a zero dose (11 had both, so 1{,}138 rows), and 6 lab results had no numeric
-value. These 1{,}144 rows were quarantined with their reasons; everything else
-reached Silver (Table~\ref{tab:import}).
+every rejected row to a quarantine table with a reason code. Data validation
+identified several inconsistencies in the imported records. Of the 17{,}077
+prescriptions, 721 ended before they started and 428 had a zero dose; 11 had
+both, so 1{,}138 prescriptions were rejected. Six lab results had no numeric
+value. These 1{,}144 rows were quarantined with their reasons, and all other
+rows reached Silver (Table~\ref{tab:import}).
 
-\paragraph{Gold.} Four tables answer the questions behind the dashboards:
-hourly hospital metrics, daily department metrics (admissions, discharges,
-length of stay, bed utilisation), daily lab metrics and ICU occupancy. Gold is
-recomputed from Silver with a full overwrite; a recorded rerun produced the
-same result. Checksums are compared for Bronze (IDs against the source files)
-and for Silver after a rebuild.
+\paragraph{Gold.} Four tables provide the data behind the dashboards: hourly
+hospital metrics, daily department metrics (admissions, discharges, length of
+stay, bed utilisation), daily lab metrics and ICU occupancy. Each batch run
+appends new data to Bronze only; Silver is rebuilt from all Bronze batches and
+Gold is recomputed from Silver with a full overwrite. A recorded rerun produced
+the same result. Checksums are compared for Bronze (identifiers against the
+source files) and for Silver after a rebuild.
 
 \begin{table}[h]
 \centering\small
 \begin{tabular}{@{}lrrl@{}}
 \toprule
 Entity & Imported & Silver & Quarantined (reason) \\ \midrule
-Patients & 100 & 100 & -- \\
-Encounters & 275 & 275 & -- \\
-Bed events & 927 & 927 & -- \\
+Patients & 100 & 100 & none \\
+Encounters & 275 & 275 & none \\
+Bed events & 927 & 927 & none \\
 Lab results & 14{,}540 & 14{,}534 & 6 (invalid value) \\
 Medications & 17{,}077 & 15{,}939 & 1{,}138 (end before start, zero dose) \\
-Vital signs & 872 & 872 & -- \\
+Vital signs & 872 & 872 & none \\
 \bottomrule
 \end{tabular}
 \caption{Importing MIMIC-IV through the batch layer, from empty tables.
 Bronze row counts and identifier checksums matched the imported files.}\label{tab:import}
 \end{table}
 
-\paragraph{What Gold shows.} Table~\ref{tab:gold} is read from Gold with Trino.
-ICU stays are the longest and emergency stays the shortest. The abnormal lab
-rates are high, as expected for intensive care patients: haemoglobin was outside
-its reference range in 90.8\,\% of tests, glucose in 76.7\,\%, white cells in
-52.1\,\%, creatinine in 44.8\,\%, lactate in 41.5\,\%, sodium in 22.4\,\% and
-potassium in 9.7\,\%.
+\paragraph{Historical analytics.} Table~\ref{tab:gold} is read from Gold with
+Trino. Within the imported sample, encounters assigned to the ICU had the
+highest mean length of stay and emergency encounters the lowest. The abnormal
+lab rates are high, as expected for intensive care patients: haemoglobin was
+outside its reference range in 90.8\,\% of tests, glucose in 76.7\,\%, white
+cells in 52.1\,\%, creatinine in 44.8\,\%, lactate in 41.5\,\%, sodium in
+22.4\,\% and potassium in 9.7\,\%.
+
+Only measures computed within one encounter are meaningful for this dataset:
+length of stay, abnormal lab rates and admission counts. The Gold jobs also
+compute hourly census, ICU occupancy and bed utilisation, but on MIMIC data
+these only demonstrate the pipeline. The dates of each patient are shifted
+separately, MIMIC has no bed numbers, and bed capacities are configuration
+values, not those of the original hospital.
 
 \begin{table}[h]
 \centering\small
@@ -177,47 +287,92 @@ Emergency & 23 & 0.8 \\
 \end{table}
 
 
-\section{Speed layer}
+\subsection{Data flow in the speed layer}\label{sec:speed}
 In a hospital, the information system sends an event whenever something
-happens: a patient is admitted or moved, a lab result is ready, a drug is ordered.
-We have no live hospital feed, so we replay the recorded one: every MIMIC-IV
-admission, transfer, lab result, medication order, vital measurement and
-discharge becomes an event, each admission with its real order and spacing,
-compressed in time (for example one hour of hospital time per second). Admissions are started a fixed interval apart, because MIMIC shifts every
-patient to a different year. Each event keeps its original time as well as the
-replay time, and its identifier is derived from the source record, so a resent
-event is dropped within the ten-minute watermark; Bronze keeps every Kafka
-message as received.
+happens: a patient is admitted or moved, a lab result is ready, a drug is
+ordered. No live hospital feed is available to us, so historical records are
+converted into events and published to Kafka according to a simulated timeline.
+Every MIMIC-IV admission, transfer, lab result, medication order, vital
+measurement and discharge becomes one event. Within one admission the events
+keep their real order and spacing, compressed by a configurable speed factor.
+Admissions start a fixed interval apart, because their shifted dates cannot be
+compared. Each event keeps its original time as well as the replay time, and its
+identifier is derived from the source record, so an event that is sent again
+has the same identifier.
 
 Every event uses one envelope: identifier, type, event time, source, schema
 version and payload. The streaming job runs two queries on the same Kafka
-source.
+source, with separate checkpoints.
 
 \begin{itemize}
 \item \textbf{Bronze ledger.} Raw bytes are merged into
-the Bronze event table, keyed by Kafka topic, partition and offset.
-Because the key is the Kafka coordinate, a micro-batch replayed after a crash
-inserts only positions not yet present and leaves existing rows unchanged. Messages that are not valid
-JSON or do not match the envelope go to a quarantine table.
-\item \textbf{Silver and serving.} Valid events are deduplicated by
-identifier under a watermark, checked against encounter state (for example,
-an event after discharge is rejected with a reason), merged
-into the Silver event and encounter tables, and
-summarised into a versioned ClickHouse snapshot. Each snapshot version is
-published atomically, so a dashboard never reads half of a batch.
+\code{bronze.stream\_events\_raw}, keyed by Kafka topic, partition and offset.
+If a batch is processed again after a crash, only offsets that are not yet
+present are inserted, and existing rows are left unchanged. Messages that are
+not valid JSON, do not match the envelope or fail payload validation go to a
+quarantine table with their original bytes and a reason.
+\item \textbf{Silver and serving.} Valid events are deduplicated by identifier.
+The deduplication state is bounded by a watermark of ten minutes on event time:
+an event that arrives later than the watermark is not counted in the serving
+tables, although it remains in Bronze, and including it needs a separate replay.
+Accepted events are checked against the encounter state (for example, an
+admission or transfer after discharge is rejected with a reason), merged into
+the Silver event and encounter tables, and summarised into a versioned
+ClickHouse snapshot. A snapshot version is published only after all of its
+tables are written, so a dashboard never reads part of a batch.
+\item \textbf{Event store.} After the snapshot, the executors write the accepted
+events of the batch to MongoDB in bulk. The document identifier is the event
+identifier and an existing document is never changed, so a batch that is
+processed again adds no document. If MongoDB is unavailable, the error is logged
+and the stream continues; the events stay in Iceberg, and a Spark backfill job
+copies them later. The same job filled MongoDB with the events streamed before
+it was deployed.
 \end{itemize}
 
-\paragraph{Replaying MIMIC-IV.} We replayed all 275 admissions, 34{,}066 events,
-into a clean stack. Kafka received all 34{,}066 with no send failure. The stream
-stored 33{,}632 in Bronze and quarantined 434 --- 428 medication orders with a zero
-dose and 6 lab results without a value, the same defects the batch path found.
-Silver held all 275 encounters, and once the last patient was discharged the
-current census in ClickHouse returned to zero.
+The two queries are retry safe individually, but they are not one transaction.
 
-\section{Following one admission}
-Table~\ref{tab:trace} follows a single admission event through the system.
-On the server the whole path takes about one to two minutes, because the stream
-commits once a minute and the website refreshes every 20 seconds.
+\paragraph{Event store on GKE.} The backfill read 53{,}779 accepted events
+from Iceberg and wrote them to MongoDB in 446\,s with two executors; 53{,}320 were
+new, and the live stream had already written the others. The streaming tables
+hold many small files (8{,}808 data files for 54{,}114 Bronze rows), so the job
+merges them into eight partitions and reads them once. A second run took 416\,s.
+For every event before a fixed cutoff, Silver and MongoDB then held the same
+53{,}927 events, so no event was missing or stored twice. For five visits, the
+journey took a median of 3.1\,ms from MongoDB (at most 5.2\,ms) and 4.8\,s
+through Trino (at most 31.4\,s), with the same events on both paths.
+
+\paragraph{Replaying MIMIC-IV.} We replayed all 275 admissions, 34{,}066 events,
+into a clean stack at 360{,}000 times real speed with 0.4\,s between
+admissions. Kafka received all 34{,}066 events without a send failure. The
+stream stored 33{,}632 valid events in Bronze and quarantined 434: 428
+medication orders with a zero dose and 6 lab results without a numeric value.
+The batch path rejected 1{,}144 rows for the same data. The difference of 710
+rows consists of the prescriptions that ended before they started but had a
+valid dose. A medication order event carries no end time, so the stream cannot
+apply that rule. Silver held all 275 encounters, and once the last patient was
+discharged the census in ClickHouse returned to zero.
+
+\subsection{Component interaction: one admission}\label{sec:trace}
+Figure~\ref{fig:sequence} shows how the components interact for one admission
+event, and Table~\ref{tab:trace} follows the same event step by step. Two
+streaming queries read the same Kafka topic with separate checkpoints: query A
+writes the Bronze ledger, and query B validates, deduplicates and updates the
+encounter state, writes Silver, publishes a ClickHouse snapshot and stores the
+accepted events in MongoDB.
+
+\begin{figure}[h]
+  \centering\includegraphics[width=\linewidth]{fig-sequence.pdf}
+  \caption{Interaction between components for one admission event. Dashed
+  arrow: acknowledgement. The two streaming queries run on the same trigger
+  but commit independently.}
+  \label{fig:sequence}
+\end{figure}
+
+On our machine the event appears on the website after about one
+to two minutes, because the stream commits once a minute and the website
+refreshes every 20 seconds. This delay includes the commit interval and the page
+refresh. It is longer than the processing latency in the stress test
+(Section~\ref{sec:stress}), which ends when ClickHouse publishes the snapshot.
 
 \begin{table}[h]
 \centering\small
@@ -225,29 +380,88 @@ commits once a minute and the website refreshes every 20 seconds.
 \toprule
 & Component & What happens \\ \midrule
 1 & Event source & Sends the admission with its identifier, event time and schema version \\
-2 & Kafka & Writes it to the hospital events topic; acknowledged by all in-sync replicas \\
+2 & Kafka & Writes it to the hospital events topic; acknowledged after all replicas in sync have stored it \\
 3 & Bronze & Stores it as received, keyed by Kafka partition and offset \\
 4 & Silver & Removes duplicates by identifier, checks it against the visit, updates the encounter \\
-5 & ClickHouse & Publishes a new current-state snapshot (census, ICU, departments) \\
-6 & Website & Shows the census from ClickHouse and the journey from Trino over Silver \\
-7 & Gold & The hourly job recomputes the daily department metrics \\
+5 & ClickHouse & Publishes a new snapshot of the current state (census, ICU, departments) \\
+6 & Website & Shows the census from ClickHouse and the journey of the visit from MongoDB \\
+7 & Gold & The hourly job recomputes daily admissions and discharges from the streaming Silver events \\
 \bottomrule
 \end{tabularx}
-\caption{One admission, end to end.}\label{tab:trace}
+\caption{One admission through the system.}\label{tab:trace}
 \end{table}
 
-\section{Our setup}
+\section{Implementation Details}\label{sec:impl}
+\subsection{Source code and documentation}
+The repository is organised by layer:
+batch, streaming, analytics, generators, SQL, dashboards, infrastructure and
+tests. The README at the root explains how to run each part,
+\code{sitemap.md} gives the purpose of every directory, and all 36 Spark and
+generator modules start with a docstring that describes what they do.
+
+\subsection{Environment specific configuration}
+Every address, credential and size is an environment
+variable. \code{.env.example} lists the local defaults and contains no real
+credentials. On Kubernetes the same variables come from a ConfigMap
+(\code{hospital-config}) and a Secret (\code{hospital-secrets}) that the deploy
+script creates. The passwords of a GKE deployment are generated into a file that
+is not committed. The data size is a parameter of the generator, so the same
+jobs run on a laptop with thousands of patients and on GKE with millions.
+
+\subsection{Deployment strategy and monitoring}
+\paragraph{Deployment strategy.} Development follows the order local logic,
+Docker Compose, kind, GKE, so that application errors are found before
+Kubernetes errors. Manifests are kept in \code{infra/k8s} and applied by two
+scripts behind \code{make} targets. Kafka is managed by Strimzi and Spark jobs by
+the Spark Operator; stateful services use StatefulSets with volume claims;
+an hourly job that recomputes daily admissions and discharges from the
+streaming events, and snapshot expiry, run as CronJobs.
+
+\paragraph{Monitoring.} Prometheus scrapes the streaming job (rows per second,
+micro-batch duration, duplicates, late events and whether the stream is active),
+Kafka through an exporter (consumer lag), ClickHouse and cAdvisor (CPU and
+memory of every container). Grafana provisions five dashboards from JSON files
+in the repository: Hospital Overview, Realtime Operations, Historical Analytics,
+Advanced Analytics and Pipeline Monitoring. The Streaming page of the website
+shows the same Prometheus series. No alert rules are configured, and logs are
+read per pod with \code{kubectl}, not aggregated.
+
+\subsection{Testing}
+392 Python test functions in 60 unit and 14 integration
+test files (pytest, with a local Spark session for transformations) cover normalisation, validation, aggregation, the event
+contract and the website API. Integration tests run against the services: Spark
+to Iceberg, Trino over Iceberg, Kafka to Spark, ClickHouse serving and the web
+gateway. Four browser tests with Playwright check the website pages.
+
+\subsection{Spark processing techniques}\label{sec:spark}
+Beyond the core pipeline, the batch path uses window functions for the hourly
+census, pivot and unpivot for admissions by department and hour, and a pandas
+grouped aggregate UDF for the exact p90 length of stay. These features were measured on 1{,}000 generated patients with Docker
+Compose: the unpivoted total equals the 3{,}058 admissions read, the exact p90
+is within 0.2\,\% of \code{percentile\_approx}, and bucketing both sides of a
+join with Iceberg \code{bucket(16)} removed both shuffle exchanges from the
+plan. The MLlib pipeline (Imputer, StringIndexer, OneHotEncoder,
+VectorAssembler, LinearRegression, TrainValidationSplit) predicts length of
+stay with a test RMSE of 35.9\,h and $R^2=0.7425$, against 71.0\,h for the
+overall mean. A baseline that
+predicts the mean of each encounter type reaches $R^2=0.7424$ with the same
+RMSE, and a random forest scores 0.722. In the generated data, length of stay
+depends mainly on the encounter type, so the model learns the rule of the
+generator: it demonstrates Spark MLlib on the lakehouse, not clinical
+prediction.
+
+\subsection{Deployment environment}\label{sec:env}
 \begin{table}[h]
 \centering\small
 \begin{tabularx}{\linewidth}{@{}lXX@{}}
 \toprule
-& University server & GKE (distributed) \\ \midrule
-Machines & 1 server: 16 vCPU, 15\,GB RAM, 226\,GB disk & 4 VMs (2 vCPU, 8\,GB each), autoscaling to 6 \\
+& Our machine & GKE (distributed) \\ \midrule
+Machines & 1 machine: 16 vCPU, 15\,GB RAM, 226\,GB disk & 4 VMs (2 vCPU, 8\,GB each), autoscaling to 6 \\
 Orchestration & Docker Compose, 11 containers & Kubernetes with Strimzi and the Spark Operator \\
 Object storage & MinIO, one drive & MinIO on 4 nodes, one erasure set \\
 Kafka & 1 broker & 3 brokers on 3 nodes, 3 replicas, writes need 2 \\
-Scheduled jobs & Gold every hour, snapshot expiry every 6 hours & the same, as CronJobs \\
-Website & behind a Cloudflare Worker (login, API allow-list) & behind an nginx gateway with the same rules and a Google HTTPS load balancer \\
+Scheduled jobs & daily admissions from the stream every hour, snapshot expiry every 6 hours & the same, as CronJobs \\
+Website & behind a Cloudflare Worker (login, list of permitted API paths) & behind an nginx gateway with the same rules and a Google HTTPS load balancer \\
 \bottomrule
 \end{tabularx}
 \caption{Where HospitalLake runs.}\label{tab:setup}
@@ -255,57 +469,92 @@ Website & behind a Cloudflare Worker (login, API allow-list) & behind an nginx g
 
 Development uses the same Compose setup on laptops, and kind tests the
 Kubernetes manifests on one machine. On GKE, Spark checkpoints and the batch
-landing zone live in MinIO so that executors on any node can reach them.
+landing zone are stored in MinIO so that executors on any node can reach them.
 
-\paragraph{Operating it.} The cluster is created and deployed by one command
-(\texttt{make gke-up}); \texttt{make gke-pause} resizes it to zero VMs while the
-disks keep the data, and \texttt{make gke-resume} brings it back. Deployments
-restart crashed stateless services, StatefulSets with volume claims keep
-MinIO and ClickHouse data across restarts, and Strimzi and the Spark Operator
-run Kafka and Spark from YAML. A \emph{Demo} page on the website shows the
-platform from the browser: one synthetic patient from admission
-through an ICU transfer to discharge, an example batch written to Bronze with
-SQL versions of the Silver quality checks run on it, per-table sizes in Iceberg and ClickHouse,
-starting, pausing and flushing the event feed, a read-only SQL console for
-Trino and ClickHouse, and the Prometheus streaming metrics.
+\paragraph{Cluster management.} One command (\texttt{make gke-up}) creates the
+cluster and deploys the platform. \texttt{make gke-pause} resizes the cluster to
+zero VMs while the disks keep the data, and \texttt{make gke-resume} restores
+it. Deployments restart crashed stateless services, StatefulSets with volume
+claims keep MinIO and ClickHouse data across restarts, and Strimzi and the
+Spark Operator run Kafka and Spark from YAML. The website has seven pages that
+also serve as the demonstration. \emph{Overview} shows today's figures.
+\emph{Dashboard} shows the current state from ClickHouse next to the Gold history
+from Trino. \emph{Patients} searches visits and shows the journey of one.
+\emph{Manual entry} takes one synthetic patient from admission through an ICU
+transfer to discharge. \emph{Batch import} writes an example batch to Bronze,
+runs SQL versions of the Silver checks on it and lists the size of every table.
+\emph{Streaming} starts, pauses and flushes the event feed and shows the
+Prometheus metrics. \emph{SQL} is a console for Trino and ClickHouse with
+example queries; it accepts only read queries.
 
 \paragraph{Data volumes.} The real dataset is small: 100 patients and about
 34{,}000 events. To test scale we used generated data in the same contract.
-Between 19 and 24 November the server's event feed ran continuously and stored
-89{,}653 events in Bronze (19{,}976 visits, 2{,}681 admissions; 23{,}667 events on
-the busiest day). For the batch layer, generated datasets of 10{,}000 and 30{,}000
-patients had 357{,}913 and 1{,}067{,}029 rows. For the final demo the batch
-layer was filled with 4.7 million distinct generated patients: 202.7 million
-Bronze rows (including one repeated 1\,M-patient batch), 4.59\,GB of Iceberg data files (Section~\ref{sec:large}).
+Between 19 and 24 November the event feed on our machine ran continuously as a
+sustained load test and stored 89{,}653 events in Bronze (19{,}976 visits,
+2{,}681 admissions; 23{,}667 events on the busiest day). For the batch layer,
+generated datasets of 10{,}000 and 30{,}000 patients had 357{,}913 and
+1{,}067{,}029 rows and were processed from Bronze to Gold. For the
+demonstration, Bronze was loaded with 4.7 million distinct generated patients:
+202.7 million Bronze rows, including one repeated batch of one million patients,
+and 4.59\,GB of Iceberg data files. Silver and Gold were then rebuilt from all
+of Bronze (Section~\ref{sec:large}).
 
-\section{Experiments and benchmarks}
-Every number below was measured by a script and kept with its raw output. The
-load tests use generated data, because 100 real patients are too few. Each is
-one run, on a single host or a small cluster, not a capacity claim. Table~\ref{tab:results} summarises them.
+\section{Experiments and Benchmarks}
+Every number below comes from a script or from the metadata of the Iceberg
+tables, and its raw output is kept in the repository: \code{artifacts/README.md}
+maps each number to its file. The load tests use generated data, because 100 real patients are
+too few. Each configuration was run once, on a single host or a small cluster,
+so the results describe the behaviour of one run; they do not measure variance
+or maximum capacity. Table~\ref{tab:results} summarises them.
+
+\paragraph{Evaluation metrics.}
+\begin{itemize}
+\item \emph{Processing latency}: for one streaming batch, the time from the
+arrival of an event in Kafka to the publication of the ClickHouse snapshot that
+includes it, excluding dashboard refresh. We report the 95th percentile within
+each batch and the maximum over batches; this is not a global percentile.
+\item \emph{Coverage}: whether every Kafka coordinate (topic, partition, offset)
+in the test window appears exactly once in Bronze.
+\item \emph{Batch throughput}: input rows divided by the duration of the Bronze,
+Silver and Gold phases.
+\item \emph{Recovery time}: the time from the request to delete a VM until every
+MinIO drive, Kafka broker and Spark executor is ready again.
+\end{itemize}
 
 \begin{table}[h]
 \centering\small
 \begin{tabularx}{\linewidth}{@{}lX@{}}
 \toprule
 Experiment & Result \\ \midrule
-Streaming stress (single host) & 100 events/s for 30 minutes, stream restarted halfway: all 180{,}000 messages exactly once in Bronze; largest per-batch p95 Kafka $\to$ ClickHouse 20\,s; peak Spark memory 2.75\,GiB. \\
-Batch grid (GKE) & 10{,}000 and 30{,}000 patients $\times$ 2 and 4 executors: 13--16 minutes Generate $\to$ Gold; 4 executors about 10\,\% faster. \\
-Large batch (GKE) & 3.7 M patients (131.6 M rows) generated on 74 Spark tasks and loaded into Bronze in 21.8 minutes; a follow-up 1 M patients in 9.8 minutes. \\
-Machine loss (GKE) & One VM deleted at 50 events/s: Kafka and MinIO kept accepting writes; drives, brokers and executors ready again after 302\,s. \\
-Spark features & MLlib length-of-stay model, pivot/unpivot, pandas UDAF, Iceberg bucketed join (Table~\ref{tab:spark}). \\
+Streaming stress (single host) & 100 events/s for 30 minutes, stream restarted halfway: each of the 180{,}000 messages recorded exactly once in Bronze; largest p95 latency of a batch from Kafka to ClickHouse 20\,s; peak Spark memory 2.75\,GiB. \\
+Batch grid (GKE) & 10{,}000 and 30{,}000 patients $\times$ 2 and 4 executors: 13 to 16 minutes from generation to Gold; 4 executors about 10\,\% faster. \\
+Large batch (GKE) & 3.7 M patients (131.6 M rows) generated on 74 Spark tasks and loaded into Bronze in 21.8 minutes; a later batch of 1 M patients in 9.8 minutes. Silver and Gold over all of Bronze (4.7 M patients) in 10{,}701\,s, run in two parts with 2 and then 4 executors. \\
+Node failure (GKE) & One VM deleted at 50 events/s: Kafka and MinIO kept accepting writes; drives, brokers and executors ready again after 302\,s. \\
+Spark features & MLlib model of length of stay, pivot and unpivot, pandas UDAF, Iceberg bucketed join (Section~\ref{sec:spark}). \\
 \bottomrule
 \end{tabularx}
 \caption{Experiments and benchmarks.}\label{tab:results}
 \end{table}
 
-\subsection{Streaming stress test}
-The producer sent 100 events/s for 30 minutes; at minute 15 the stream was
-restarted on purpose. All 180{,}000 Kafka messages appeared exactly once in
-Bronze and both streaming queries had completed new batches by the next sample, 33\,s after the restart request.
-The largest per-batch p95 latency from Kafka arrival to ClickHouse publication
-was 20\,s. Three earlier attempts failed (Trino out of memory, a catalog lock
-after restart, probes timing out under memory pressure); each was fixed and the
-test repeated.
+\subsection{Streaming stress test}\label{sec:stress}
+\emph{Setup:} Docker Compose on one development machine, which also ran other
+desktop applications; no batch job, build or test suite ran during the
+measurement.
+
+The producer sent 100 events/s for 30 minutes, and the streaming job was
+restarted after 15 minutes. Each of the 180{,}000 Kafka messages was recorded
+exactly once in Bronze, checked by Kafka coordinate, and both streaming queries
+had completed new batches by the next sample, 33\,s after the restart request.
+This shows that the restart caused no loss or duplication in the Bronze ledger
+in this scenario. It does not establish exactly once delivery through Silver and
+ClickHouse, whose queries have separate checkpoints. The largest p95 latency of
+a batch, from Kafka arrival to ClickHouse publication, was 20\,s.
+
+Three earlier attempts failed. Trino was killed for lack of memory; the SQLite
+catalog reported a lock after it was recreated, which caused repeated stream
+restarts; and a measurement probe timed out while the host had less than 1\,GiB
+of free memory. The probes were replaced with lighter tools, connections to the
+catalog were serialised, and the test was repeated.
 
 \subsection{Batch scaling grid}
 \begin{figure}[h]
@@ -315,19 +564,25 @@ test repeated.
   \label{fig:batch}
 \end{figure}
 
-Figure~\ref{fig:batch} shows each phase of a full batch run. Silver takes most of
-the time in every cell. Going from two to four executors cut Silver by
-21--25\,\% but slowed Bronze, so the total fell by about 10\,\%. Three times more
-data (357{,}913 to 1{,}067{,}029 rows) took only about 7\,\% longer, so fixed costs
-dominate at this size. Larger runs load Bronze first and rebuild Silver and Gold afterwards
+\emph{Setup:} GKE with four \code{e2-standard-2} VMs, two or four Spark
+executors, each run from empty tables.
+
+Figure~\ref{fig:batch} shows each phase of a complete batch run. Silver takes
+most of the time in every cell. Going from two to four executors cut Silver by
+21 to 25\,\% but made Bronze slower, so the total fell by about 10\,\%. Three
+times more data (357{,}913 to 1{,}067{,}029 rows) took only about 7\,\% longer.
+With one run per cell, this suggests that fixed costs dominate at this size, but
+it is an observation, not a measured conclusion. Larger runs load Bronze first
 (Section~\ref{sec:large}).
 
-\subsection{Multi-gigabyte batch}\label{sec:large}
-Generating data on the driver, as in the grid above, holds a whole dataset in
-one process. For larger runs the patient range is split into shards of 50{,}000;
-each Spark task generates one shard with its own seed, patient offset and ID
-prefix and uploads six Parquet files to the MinIO landing zone, which Bronze then
-reads. Five executors (1 core, 2\,GiB each) on the four-VM cluster:
+\subsection{Large scale batch}\label{sec:large}
+In the grid above, data is generated on the Spark driver, so the size of a
+dataset is limited by the memory of the driver. For larger runs the patient
+range is split into shards of 50{,}000 patients. Each Spark task generates one
+shard with its own seed, patient offset and identifier prefix and uploads six
+Parquet files to the MinIO landing zone, which Bronze then reads.
+\emph{Setup:} five executors (1 core and 2\,GiB each) on the cluster of four
+VMs, 64 shuffle partitions.
 
 \begin{table}[h]
 \centering\small
@@ -339,21 +594,34 @@ Batch & Patients & Rows & Generate & Bronze & Total \\ \midrule
 \texttt{scale-1m-b} & 1{,}000{,}000 & 35.6\,M & 250\,s & 280\,s & 585\,s \\
 \bottomrule
 \end{tabular}
-\caption{Bronze-only loads on GKE, one run each.}\label{tab:large}
+\caption{Loads into Bronze only, on GKE, one run each.}\label{tab:large}
 \end{table}
 
-An earlier 1\,M-patient run used the same seed and shard size as the first 20
-shards of \texttt{scale-3700k} and therefore repeated those patients; Silver
-removes the duplicates. Follow-up batches now start at a later shard number so
-that their IDs continue the range. After the three loads the Iceberg data files
-total 4.59\,GB; one MinIO drive holds 4.7\,GB including the landing files, and
-MinIO adds erasure-coding parity across the four drives.
-Rebuilding Silver and Gold from all Bronze batches (\texttt{-{}-start-at silver},
-\pending{[executors]} executors) took \pending{[duration]}; Silver then held \pending{[patients]}
-patients and \pending{[encounters]} encounters, with \pending{[rows]} rows in
-quarantine.
+An earlier run of one million patients used the same seed and shard size as the
+first 20 shards of \texttt{scale-3700k} and therefore repeated those patients;
+Silver removes such duplicates. Later batches start at a later shard number, so
+that their identifiers continue the range. After the three loads, Bronze held
+202{,}744{,}014 rows and the Iceberg data files totalled 4.59\,GB. One MinIO
+drive holds 4.7\,GB including the landing files, and MinIO adds parity from
+erasure coding across the four drives.
 
-\subsection{Losing a machine}
+\paragraph{Silver and Gold at full size.} Silver and Gold were then rebuilt from
+all Bronze batches, in two parts. The first part used two executors (1 core and
+2\,GiB each), because the CPU quota of the project (12 vCPU) left no room for
+more while the stream and the website were running. It rebuilt patients,
+encounters and lab results in 5{,}623\,s, counted until its last committed
+table, and we then stopped it. The second part ran with the stream stopped to
+free CPU, used four executors, and rebuilt bed events, medications and vital
+signs and then all Gold tables in 5{,}078\,s. Together this is 10{,}701\,s,
+about 2\,h 58\,min. Silver holds 4{,}700{,}015 patients: the 4.7 million distinct
+generated patients and the 15 patients of the example batch imported from the
+website. The repeated batch of one million patients was removed as duplicates.
+Gold \code{department\_daily\_metrics} covers 1 January 2025 to 31 August 2026
+with 14.07 million admissions, and \code{lab\_daily\_metrics} covers 58.94
+million lab tests. Each part ran once with a different number of executors, so
+the total is not a throughput figure for one configuration.
+
+\subsection{Node failure recovery}\label{sec:node}
 \begin{figure}[h]
   \centering\includegraphics[width=0.85\linewidth]{fig-node-failure.pdf}
   \caption{GKE, 50 events/s. The deleted VM ran a Kafka broker, a MinIO drive
@@ -363,60 +631,747 @@ quarantine.
 \end{figure}
 
 We deleted a GKE VM that ran one Kafka broker, one MinIO drive and one Spark
-executor while 50 events/s were flowing (Figure~\ref{fig:node}). Kafka kept
-acknowledging writes from all in-sync replicas (8{,}421 offsets after the outage was first observed),
-MinIO kept write quorum with three of four drives, and the stream committed nine
-more serving batches. The VM was recreated automatically; 302\,s after the delete
-every drive, broker and executor was ready again, and the Silver census (418
-patients, 45 in ICU) equalled ClickHouse. The script first reported a failure
-because its count included later events; re-running the count on the
-experiment's offset window found all 16{,}797 events exactly once. ClickHouse,
-Trino and the catalog are single replicas, so this covers the replicated layers
-only.
+executor while 50 events/s were flowing (Figure~\ref{fig:node}). Kafka continued
+to acknowledge writes (8{,}421 new offsets after the outage was first observed),
+MinIO kept its write quorum with three of four drives, and the stream committed
+nine more serving batches. The VM was recreated automatically. 302\,s after the
+delete request every drive, broker and executor was ready again, and the Silver
+census (418 patients, 45 in the ICU) equalled the census in ClickHouse. The
+script first reported a failure because its count included later events;
+rerunning the count on the offset window of the experiment found all 16{,}797
+events exactly once in Bronze.
 
-\subsection{Spark features}
+No samples were taken during the 112\,s delete call, so the system was not
+observed during that interval. The experiment demonstrates recovery from the
+loss of one node in the replicated infrastructure (Kafka, MinIO and Spark
+executors). ClickHouse, Trino and the Iceberg catalog run as single replicas,
+and their availability was not established by this experiment.
+
+\section{Lessons Learned}\label{sec:lessons}
+Each lesson comes from a problem we met while building or measuring the
+platform and follows the structure of the course guidelines: the problem
+(context, challenges, impact on the system), the approaches with their
+trade-offs, the final solution with its measured result, and the takeaways.
+Approaches marked \emph{considered} were weighed but not built. The category of
+each lesson is given in brackets.
+
+
+\subsection*{Incidents during building and operation}
+\addcontentsline{toc}{subsection}{Incidents during building and operation}
+Table~\ref{tab:incidents} lists the failures we met, what we saw, the cause we
+found and what we changed. The raw output of each one is in the
+\code{artifacts/} directory of the repository; Figures~\ref{fig:stress-runs}
+to~\ref{fig:compaction} show excerpts of it.
+
 \begin{table}[H]
-\centering\small
-\begin{tabularx}{\linewidth}{@{}lX@{}}
+\centering\footnotesize
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{1cm}@{}}
 \toprule
-Feature & Result \\ \midrule
-MLlib length of stay & Linear regression: test $R^2=0.7425$, RMSE 35.9\,h (mean-only baseline 71.0\,h). The generator caps $R^2$ near 0.74. A random forest scored 0.722. \\
-Pivot / unpivot & Admissions by department and local hour; the unpivoted total equals the admissions read (3{,}058 for 1{,}000 patients). \\
-pandas UDAF & Exact p90 length of stay per department; at most 0.2\,\% from Spark's approximate percentile. \\
-Bucketed join & With 16 buckets on the encounter identifier the join plan drops both shuffles and returns the same 38{,}462 pairs; no measurable speed-up at this size. \\
+Incident & What we saw & Cause & Fix and result & Lesson \\
+\midrule
+Batch loaded twice & Bronze had 5{,}700{,}015 patients for 4.7 million generated & a new batch reused the seed and shard size of an earlier one & Silver removes exact duplicates: 4{,}700{,}015 patients; seeds and identifier ranges are now part of the input & 1, 2 \\
+Driver out of memory & generation failed above about 30{,}000 patients & all data was generated on the Spark driver & generation split into tasks of 50{,}000 patients: 3.7 million in 21.8 min & 2 \\
+Stream restart loop & stream restarted again and again after the catalog was recreated & concurrent connections to the SQLite catalog took a lock & catalog connections serialised; all 207{,}295 offsets present once & 3 \\
+Disk full & disk at 98\,\%, stream, ClickHouse and batch stopped & every commit kept the whole snapshot history; about 59\,GB of metadata & snapshot expiry every 6 h, 24{,}008 files removed, 81\,GB free, same row counts & 4 \\
+Slow micro-batches on GKE & median 118\,s per micro-batch of about 120 events & 9{,}040 small files in Bronze and about 1{,}000 in each Silver stream table & compaction of the four stream tables, same rows and checksum: median 25\,s & 4 \\
+Three stress runs failed & \code{FAIL}: Bronze gate exit 1, connection reset, OOM & probes started a JVM per query; Trino out of memory; catalog lock & HTTP probes, smaller heaps: fourth run PASS, 180{,}000 of 180{,}000 & 7 \\
+Node test reported \code{FAIL} & check of every event once in Bronze: false & the count had no upper bound and included later events from the website & recount on the window of the test: PASS, 16{,}797 events once & 7, 11 \\
+SQL console bypass & comments and quoted names passed the keyword filter & checks on the text of the query & read only users and rules in Trino, ClickHouse and MongoDB & 10 \\
 \bottomrule
 \end{tabularx}
-\caption{Spark features beyond the core pipeline.}\label{tab:spark}
+\caption{Incidents met while building and running the platform.}
+\label{tab:incidents}
 \end{table}
 
-\section{Lessons learned}
-\begin{enumerate}
-\item \textbf{Make keys carry the retry semantics.} Keying Bronze on Kafka
-coordinates and Silver on event IDs made restarts and replays safe without
-special cases.
-\item \textbf{Measure the probe as well as the system.} Several failed stress runs
-were caused by the measuring tools, not by the pipeline.
-\item \textbf{One machine hides distribution problems.} A volume that every Spark
-pod could share on one host is not shareable across machines; checkpoints and
-inputs had to move to object storage.
-\end{enumerate}
+% ----------------------------------------------------------------------
+\lesson{1}{Repeated input must not create repeated rows (Data Ingestion)}
+\lpart{Problem Description}
+\begin{itemize}
+\item \emph{Context:} data comes from three kinds of source: generated Parquet
+files, MIMIC-IV CSV tables and JSON events in Kafka. Imports are retried after
+failures, and Kafka delivers a message again when a streaming job restarts
+before it commits.
+\item \emph{Challenges:} a retried batch must not duplicate rows; a file that
+changed under an old batch identifier must not silently rewrite history;
+events arrive late or twice; event formats can change.
+\item \emph{System impact:} repeated Bronze rows inflate every count in Silver
+and Gold, and a silently replaced batch makes results irreproducible.
+\end{itemize}
+\lpart{Approaches Tried}
+\begin{itemize}
+\item \emph{Append every batch} and leave duplicates to Silver: simple, but
+Bronze drifts away from the source files after each retry.
+\item \emph{Skip a batch whose identifier exists, or compare row counts}
+(considered): cheap, but accepts a changed file with the same identifier or the
+same number of rows.
+\item \emph{Compare the rows of the batch as a multiset}: one extra read of the
+committed batch, but reruns are safe and changes are visible.
+\end{itemize}
+\lpart{Final Solution}
+\begin{itemize}
+\item Batch: an unchanged batch is skipped, a changed one is rejected, and the
+same files under a new identifier are appended and then removed as exact
+duplicates in Silver.
+\item Stream: Bronze merges on the Kafka coordinates (topic, partition,
+offset); Silver deduplicates on \code{event\_id} within a 10 minute watermark;
+later events stay in Bronze and are counted by the late event metric.
+\item Versioning: every Bronze row carries \code{\_schema\_version}, and every
+event carries a version; an event with an unknown version is quarantined as
+\code{UNSUPPORTED\_VERSION} instead of being parsed with the wrong schema.
+\item Results: each of the 180{,}000 messages was stored once in Bronze after a
+restart, and the repeated batch of one million patients did not reach Silver
+(4{,}700{,}015 patients, not 5.7 million).
+\end{itemize}
+\lpart{Key Takeaways}
+\begin{itemize}
+\item Give every record a stable identifier at the source. In Bronze, key a
+row by the identity of its delivery; in Silver, by the identity of the fact it
+describes.
+\item Batch identifiers protect against retries, not against generating the
+same data twice: seeds and identifier ranges belong to the input contract.
+\end{itemize}
 
-\section{Limitations}
-ClickHouse, the Iceberg REST catalog and Trino are single replicas. Silver and Gold are
-measured up to 30{,}000 patients in the grid; the 4.7\,M-patient Bronze load is a
-single run. Streaming is tested up to 100 events/s. Executors are scaled by
-hand, not from Kafka lag. The real dataset has only 100 patients, so its Gold
-numbers describe that sample, not a hospital; MIMIC dates are shifted, so
-seasonal or weekday patterns cannot be read from it. The event feed is a replay of
-recorded data, not a connection to a live hospital system.
+% ----------------------------------------------------------------------
+\lesson{2}{Data generated on the driver limits the dataset (Data Processing with Spark)}
+\lpart{Problem Description}
+\begin{itemize}
+\item \emph{Context:} for the scaling grid the generator ran on the Spark
+driver, and Bronze then read its output.
+\item \emph{Challenges:} a dataset had to fit in the memory of the driver; one
+VM has 8\,GB, and the project quota is 12 vCPU.
+\item \emph{System impact:} 30{,}000 patients was the practical limit, so the
+platform could not be tested at the scale it was designed for.
+\end{itemize}
+\lpart{Approaches Tried}
+\begin{itemize}
+\item \emph{Larger driver} (considered): moves the limit and takes CPU from the
+quota that the executors need.
+\item \emph{Split generation into Spark tasks}: scales with executors. The
+first split reused the seed and shard size of an earlier batch, so one million
+patients were generated twice.
+\end{itemize}
+\lpart{Final Solution}
+\begin{itemize}
+\item The patient range is cut into shards of 50{,}000 patients. Each task
+generates one shard with its own seed, patient offset and identifier prefix and
+writes six Parquet files to the MinIO landing zone; later batches start at a
+later shard number.
+\item Partition tuning: 64 shuffle partitions for the large loads, 4 for the
+stream and 2 for the small hourly Gold job, set per job instead of the default
+200.
+\item Optimiser: Spark's adaptive query execution is on by default in Spark
+3.5 and coalesces small shuffle partitions. We did not collect table statistics,
+so the cost based optimiser was not used.
+\item Result: 3.7 million patients generated on 74 tasks and loaded into Bronze
+in 21.8 minutes.
+\end{itemize}
+\lpart{Key Takeaways}
+\begin{itemize}
+\item Keep the driver for coordination; any work proportional to data size
+belongs in tasks.
+\item Size shuffle partitions to the data of each job; a default chosen for
+large clusters creates hundreds of tiny tasks on a small one.
+\item Cost-based optimisation needs statistics (\code{ANALYZE TABLE}); without
+them, rely on partitioning and bucketing that match the filters and join keys.
+\end{itemize}
 
-\section{Team contributions}
-[To be completed by the team: contributions per member, following the weekly
-allocation and the commit history.]
+% ----------------------------------------------------------------------
+\lesson{3}{Two streaming queries restart separately (Stream Processing)}
+\lpart{Problem Description}
+\begin{itemize}
+\item \emph{Context:} the streaming job runs two queries on the same Kafka
+source with separate checkpoints: the Bronze ledger, and Silver with the
+ClickHouse snapshots.
+\item \emph{Challenges:} a restart can leave one query ahead of the other; the
+deduplication state grew with every event; the SQLite catalog reported a lock
+after it was recreated and the stream restarted repeatedly.
+\item \emph{System impact:} lost or repeated batches change the census on the
+dashboards, and unbounded state eventually exhausts executor memory.
+\end{itemize}
+\lpart{Approaches Tried}
+\begin{itemize}
+\item \emph{\code{dropDuplicates} on \code{event\_id} after a watermark}: our
+first version. Because the key did not contain the event time, Spark never
+evicted the state.
+\item \emph{Deduplicate only in the sink with \code{MERGE}} (considered): no
+state in Spark, but every batch joins against the whole table.
+\item \emph{One query writing all sinks} (considered): one checkpoint, but a
+slow ClickHouse would also delay the Bronze ledger.
+\end{itemize}
+\lpart{Final Solution}
+\begin{itemize}
+\item \code{dropDuplicatesWithinWatermark} on \code{event\_id} with a 10 minute
+watermark; a test checks that the state operator removes rows.
+\item Windows: admissions per department over 5 minutes and abnormal labs over
+15 minutes, on event time.
+\item Each query keeps its checkpoint in MinIO; Bronze merges on Kafka
+coordinates; connections to the catalog are serialised.
+\item Results: after a restart at minute 15, both queries completed new batches
+33\,s later and each of the 180{,}000 messages was in Bronze once. After the
+catalog lock all 207{,}295 offsets were present once.
+\end{itemize}
+\lpart{Key Takeaways}
+\begin{itemize}
+\item Prove recovery by counting coordinates, not by watching the job come
+back. Claim exactly once only for the sink that was checked; we do not claim it
+across Silver and ClickHouse.
+\item Every stateful operator needs an eviction rule and a test that the state
+actually shrinks.
+\end{itemize}
 
-\section*{Data source}
-Johnson, A., Bulgarelli, L., Pollard, T., Horng, S., Celi, L.\,A., Mark, R.
-MIMIC-IV Clinical Database Demo (version 2.2). PhysioNet, 2023.
-Open Database License v1.0.
+% ----------------------------------------------------------------------
+\lesson{4}{In a lakehouse, metadata is data (Data Storage)}
+\lpart{Problem Description}
+\begin{itemize}
+\item \emph{Context:} the streaming tables commit to Iceberg once a minute on
+our machine, which runs the live demonstration, for weeks.
+\item \emph{Challenges:} every commit writes a new metadata file that embeds the
+whole snapshot history, and every micro-batch writes small data files.
+Checkpoints and landing files were on a local volume that pods on other nodes
+cannot read.
+\item \emph{System impact:} on 6 December the disk of our machine reached 98\,\%. The
+metadata of the four streaming tables used about 59\,GB (about 6{,}000 files
+per table) while their data used at most 219\,MB per table, and the stream,
+ClickHouse and the batch loop stopped. ClickHouse diagnostic logs used another
+16.7\,GB.
+\end{itemize}
+\lpart{Approaches Tried}
+\begin{itemize}
+\item \emph{Larger disk} (considered): growth is linear in time, so it only
+postpones the failure.
+\item \emph{Longer trigger interval} (considered): fewer commits, but a staler
+dashboard.
+\item \emph{Regular table maintenance}: expire snapshots, delete old metadata
+and compact small files as scheduled jobs.
+\end{itemize}
+\lpart{Final Solution}
+\begin{itemize}
+\item \code{iceberg\_maintenance.py} expires snapshots older than 24 hours,
+always keeps the last 5, checks that the current snapshot still reads the same
+row count and enables \code{write.metadata.delete-after-commit}; a CronJob runs
+it every 6 hours. A cleanup script removed 24{,}008 unreferenced metadata
+files. Compaction of a stopped stream table rewrote 1{,}821 files into one with
+the same 452{,}410 rows and checksum.
+\item Format and layout: Iceberg tables (format version 2) of Parquet files of about 128\,MB,
+compressed with Iceberg's default codec; Bronze partitioned by day and Silver by
+month of the event time, never by patient or event identifier. The 202.7 million
+Bronze rows take 4.59\,GB of data files.
+\item Hot and cold data: the current state and recent windows are held in small
+ClickHouse tables, whose system logs now expire after 3 to 7 days; the full
+history stays in Iceberg on MinIO.
+\item Checkpoints and the landing zone moved to MinIO so that any executor can
+read them.
+\item Result: 81\,GB free after the cleanup; the whole warehouse used 0.67\,GB,
+and every table returned the same row and snapshot counts as before.
+\item Snapshot expiry does not merge data files. On GKE the stream tables
+again reached 9{,}040 small files and a micro-batch took a median of 118\,s; a
+compaction job (\code{make gke-compact}) stops the stream, rewrites the four
+tables and restarts it, after which the median was 25\,s
+(Figure~\ref{fig:compaction}).
+\end{itemize}
+\lpart{Key Takeaways}
+\begin{itemize}
+\item A streaming table needs snapshot expiry and compaction from the first
+day, not after the disk is full.
+\item Measure where the space goes before deleting anything, and compare row
+counts afterwards.
+\item Choose partitions from the periods that queries filter on, not from
+identifiers.
+\end{itemize}
+
+
+\begin{figure}[H]
+\centering\scriptsize
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Table & Files before & Files after & Rows (unchanged) & Full scan before & after \\
+\midrule
+\code{bronze.stream\_events\_raw} & 9{,}040 & 1 & 56{,}784 & 213.8\,s & 0.93\,s \\
+\code{bronze.stream\_events\_quarantine} & 36 & 1 & 127 & 2.1\,s & 0.73\,s \\
+\code{silver.realtime\_events} & 1{,}304 & 3 & 56{,}167 & 28.8\,s & 0.62\,s \\
+\code{silver.realtime\_encounters} & 950 & 1 & 3{,}551 & 19.8\,s & 0.44\,s \\
+\bottomrule
+\end{tabular}
+
+\smallskip
+\begin{minipage}[t]{0.49\linewidth}
+\textbf{Stream log before compaction}
+\begin{verbatim}
+job=realtime batch_id=1590 rows=116
+  duration_seconds=119.642
+job=realtime batch_id=1591 rows=115
+  duration_seconds=115.328
+job=realtime batch_id=1592 rows=89
+  duration_seconds=117.043
+\end{verbatim}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.49\linewidth}
+\textbf{After compaction}
+\begin{verbatim}
+job=realtime batch_id=1604 rows=32
+  duration_seconds=23.608
+job=realtime batch_id=1605 rows=17
+  duration_seconds=18.135
+job=realtime batch_id=1606 rows=10
+  duration_seconds=23.237
+\end{verbatim}
+\end{minipage}
+\caption{Compaction of the stream tables on GKE (7 December). Row count and
+checksum are equal before and after for every table. The median micro-batch
+time went from 118\,s (9 batches) to 25\,s (11 batches); the full logs are in
+\code{artifacts/stream/compaction-gke/}.}
+\label{fig:compaction}
+\end{figure}
+
+% ----------------------------------------------------------------------
+\lesson{5}{From one host to a cluster of services (System Integration)}
+\lpart{Problem Description}
+\begin{itemize}
+\item \emph{Context:} the platform was built with Docker Compose on one machine
+and then moved to Kubernetes; the website calls Trino, ClickHouse and MongoDB.
+\item \emph{Challenges:} services must find each other by name in every
+environment; a failed or slow service must not stop the others; a client that
+gives up must not leave work running.
+\item \emph{System impact:} the stream reader could not reach Kafka through the
+listener meant for the host. When Trino slowed down, website polls piled up,
+Trino was killed for lack of memory, and every page reported that the data
+source was not ready.
+\end{itemize}
+\lpart{Approaches Tried}
+\begin{itemize}
+\item \emph{Addresses written in code}: works on one machine only.
+\item \emph{A longer client timeout} (considered): keeps more queries running
+at the same time.
+\item \emph{A circuit breaker library} (considered): stops calls to a failing
+service, but adds state to every client; bounded retries and cancellation were
+enough at our scale.
+\end{itemize}
+\lpart{Final Solution}
+\begin{itemize}
+\item Service discovery: every address is an environment variable; containers
+use the Kafka internal listener (\code{kafka:29092}) and Kubernetes Service
+names.
+\item Error handling: the ClickHouse client retries server errors and timeouts
+three times with exponential backoff and fails at once on client errors. If
+MongoDB is unavailable the stream logs the error and continues, and a backfill
+job copies the missing events from Iceberg later.
+\item The Trino client cancels its query on a timeout or failure; the page
+sends one request at a time, every 15\,s, and stops after discharge. The
+journey is read from MongoDB with an index lookup, with Trino as fallback.
+\item Load balancing: on GKE a Google HTTPS load balancer sends traffic to an
+nginx gateway that allows only a fixed list of API paths; Kafka spreads load
+over three partitions keyed by patient.
+\end{itemize}
+\lpart{Key Takeaways}
+\begin{itemize}
+\item A single machine hides distribution problems: test on more than one node
+early.
+\item A caller owns its query until it ends or is cancelled. Retry only errors
+that can succeed on retry, and make the write idempotent so that a retry is
+safe.
+\end{itemize}
+
+% ----------------------------------------------------------------------
+\lesson{6}{Removing a shuffle is not the same as being faster (Performance Optimization)}
+\lpart{Problem Description}
+\begin{itemize}
+\item \emph{Context:} Silver takes most of the batch time
+(Figure~\ref{fig:batch}), and joins on \code{encounter\_id} shuffle both sides.
+\item \emph{Challenges:} find the bottleneck and decide which optimisation is
+worth keeping.
+\item \emph{System impact:} the batch runtime bounds how often Gold can be
+recomputed.
+\end{itemize}
+\lpart{Approaches Tried}
+\begin{itemize}
+\item \emph{More executors}: four instead of two cut Silver by 21 to 25\,\%, but
+the total fell by only about 10\,\%, because Bronze waited for a new VM.
+\item \emph{Bucketing}: \code{bucket(16)} on both tables removed both shuffle
+exchanges from the plan and returned the same 38{,}462 pairs, but at 12{,}719
+by 9{,}248 rows the first runs took 1.58\,s and 1.11\,s and later runs about
+0.05\,s.
+\item \emph{Caching}: each input file is persisted once before it is counted,
+compared and written, instead of being read three times; cached Silver
+encounters are reused by several aggregates.
+\end{itemize}
+\lpart{Final Solution}
+\begin{itemize}
+\item The pipeline keeps the default layout with persisted inputs; the bucketed
+layout stays an experiment; time is reported per phase.
+\item Dashboards read small precomputed tables from ClickHouse and the journey
+from MongoDB, so a page refresh does not start a lakehouse scan.
+\end{itemize}
+\lpart{Key Takeaways}
+\begin{itemize}
+\item Use \code{explain} to see what a change does to the plan, and claim a
+speedup only from a timed run at a size where the removed work matters.
+\item Precompute what is read often and serve it from a store made for that
+access pattern; keep ad hoc SQL for the lakehouse.
+\end{itemize}
+
+% ----------------------------------------------------------------------
+\lesson{7}{The measurement can be the bottleneck (Monitoring and Debugging)}
+\lpart{Problem Description}
+\begin{itemize}
+\item \emph{Context:} the stress test ran on one machine with probes that
+measured latency and coverage.
+\item \emph{Challenges:} three runs failed: Trino ran out of memory around
+minute 18, the catalog lock caused stream restarts, and a probe timed out while
+the host had less than 1\,GiB free. In the node failure test the script first
+reported a failure.
+\item \emph{System impact:} without the root cause, a failed run cannot be told
+apart from a failure of the platform.
+\end{itemize}
+\lpart{Approaches Tried}
+\begin{itemize}
+\item \emph{Rerun the test}: gave the same failures.
+\item \emph{Inspect host memory, container restarts and logs of each failed
+run}: the probes started a JVM for every query and contributed to two of the
+three failures; the third was the catalog lock.
+\end{itemize}
+\lpart{Final Solution}
+\begin{itemize}
+\item Trino probes use HTTP, Kafka probes use Python, the broker health check
+heap is limited to 64\,MiB; the fourth run passed with 180{,}000 of 180{,}000
+messages.
+\item The node failure count had no upper bound and included later events.
+Counted again on the offset window of the experiment, all 16{,}797 events were
+in Bronze once; the original FAIL is kept next to the bounded recheck.
+\item Metrics: Prometheus scrapes per query rows per second, batch duration,
+late and duplicate events, state size, Kafka lag, ClickHouse and container
+resources; five Grafana dashboards are kept in the repository.
+\item Not configured: alert rules and central log aggregation; logs are read
+per pod with \code{kubectl logs}.
+\end{itemize}
+
+\begin{figure}[H]
+\centering\scriptsize
+\begin{minipage}[t]{0.49\linewidth}
+\textbf{Failed run} (\code{failed-runs/}\\\code{stress-http-100-summary.json})
+\begin{verbatim}
+"status": "FAIL",
+"rate": 100.0,
+"samples": 23,
+"measured_batches": 11,
+"failures": [
+  "benchmark interrupted before completion",
+  "sampling failed outside planned restart
+   window: [Errno 104] Connection reset
+   by peer",
+  "unexpected stream restart/OOM"
+],
+"elapsed_seconds": 242.71
+\end{verbatim}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.49\linewidth}
+\textbf{After the fix} (\code{stress-light-probes-100/}\\\code{validated-summary.json})
+\begin{verbatim}
+"status": "PASS",
+"problems": [],
+"duration_seconds": 1800.0,
+"produced_records": 180000,
+"bronze_rows": 180000,
+"max_batch_p95_latency_seconds": 19.988,
+"planned_restart": 908.557,
+"runner_status": "PASS"
+\end{verbatim}
+\end{minipage}
+\caption{Output of a failed stress run and of the run after the probes were changed (excerpts, Lesson 7).}
+\label{fig:stress-runs}
+\end{figure}
+
+\begin{figure}[H]
+\centering\scriptsize
+\begin{minipage}[t]{0.49\linewidth}
+\textbf{Script output} (\code{gke/node-failure.json})
+\begin{verbatim}
+"coverage_errors": [
+  "partition 0: 6134/5789 offsets
+   (range 8..6141, expected 8..5796)", ...],
+"census_silver":     ["418", "45"],
+"census_clickhouse": ["418", "45"],
+"checks": {
+  "kafka_accepted_writes_during_outage": true,
+  "minio_kept_write_quorum": true,
+  "node_and_pods_recovered": true,
+  "every_event_once_in_bronze": false,
+  "silver_matches_clickhouse": true },
+"status": "FAIL"
+\end{verbatim}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.49\linewidth}
+\textbf{Recheck on the test window}
+\begin{verbatim}
+"window": "[start, end)",
+"coverage": {
+  "0": [5789, 5789, 8, 5796],
+  "1": [5600, 5600, 8, 5607],
+  "2": [5408, 5408, 0, 5407] },
+"errors": [],
+"note": "first check counted offsets
+  written after end by the website
+  simulator on the same topic",
+"status": "PASS"
+\end{verbatim}
+\end{minipage}
+\caption{Node failure test: the original check and the bounded recheck, both kept in the file (Lessons 7 and 11).}
+\label{fig:node-recheck}
+\end{figure}
+\lpart{Key Takeaways}
+\begin{itemize}
+\item Measurement has a cost and must be counted in the resources of the host.
+Fix the window of a check before running it, and keep failed runs.
+\item Recommendation: alert on Kafka lag and on the age of the last completed
+batch, which are already exported, and collect logs centrally (for example with
+Loki).
+\end{itemize}
+
+% ----------------------------------------------------------------------
+\lesson{8}{Scaling is bounded by quota and provisioning time (Scaling)}
+\lpart{Problem Description}
+\begin{itemize}
+\item \emph{Context:} the project quota is 12 vCPU, and each
+\code{e2-standard-2} node offers about 1.9 CPU to pods.
+\item \emph{Challenges:} with the stream, the website and the services running,
+a Silver job that asked for four executors received two; the others stayed
+pending.
+\item \emph{System impact:} more executors did not always mean more parallel
+work, and waiting for nodes added to the runtime.
+\end{itemize}
+\lpart{Approaches Tried}
+\begin{itemize}
+\item \emph{Vertical scaling} (considered): larger VMs give each executor more
+cores and memory, but are paid for the whole time the cluster runs and stop at
+the size of one machine.
+\item \emph{Horizontal scaling with autoscaling}: 4 to 6 nodes, paid only while
+needed. In the scaling grid four executors made the autoscaler add a fifth VM,
+and Bronze was slower while it waited.
+\item \emph{Freeing CPU for a large job}: for the full rebuild, the second part
+stopped the stream and scaled the website to one replica, which freed CPU for
+four executors.
+\end{itemize}
+\lpart{Final Solution}
+\begin{itemize}
+\item Node autoscaling between four and six VMs, executor counts set per job.
+\item Cost: \code{make gke-pause} resizes the cluster to zero VMs between
+sessions while the disks keep the data; disks and the load balancer still cost
+money.
+\item Results: Silver 21 to 25\,\% faster with four executors; three times more
+data took only about 7\,\% longer at 10{,}000 to 30{,}000 patients; the full
+rebuild at 4.7 million patients took 10{,}701\,s over two parts.
+\end{itemize}
+\lpart{Key Takeaways}
+\begin{itemize}
+\item Plan executor requests against the CPU that is free, not against the
+number of nodes, and include node start time in measurements.
+\item Our executor scaling is manual; scaling from Kafka lag is open work.
+\end{itemize}
+
+% ----------------------------------------------------------------------
+\lesson{9}{Real data breaks assumptions (Data Quality and Testing)}
+\lpart{Problem Description}
+\begin{itemize}
+\item \emph{Context:} the Silver rules were first written against generated
+data.
+\item \emph{Challenges:} real MIMIC-IV data contains prescriptions that end
+before they start, zero doses and lab results without a value. On the same
+data the batch path quarantined 1{,}144 rows and the stream 434 events.
+\item \emph{System impact:} without the rules, length of stay and medication
+metrics in Gold would include impossible records; without an explanation, the
+two counts look like a bug.
+\end{itemize}
+\lpart{Approaches Tried}
+\begin{itemize}
+\item \emph{Drop invalid rows} (considered): clean output, but no record of
+what was lost.
+\item \emph{Correct values automatically} (considered): hides the problem and
+invents data.
+\item \emph{Quarantine with reason codes, and compare the reasons of both
+paths row by row}.
+\end{itemize}
+\lpart{Final Solution}
+\begin{itemize}
+\item Both paths write rejected records to quarantine with reason codes; rows
+with the same identifier but different content are all quarantined.
+\item The difference of 710 rows consists of prescriptions that ended before
+they started but had a valid dose: a medication order event has no end time, so
+the stream cannot apply that rule.
+\item Bronze row counts and identifier checksums are compared with the source
+files.
+\item Tests: 392 Python test functions in 60 unit and 14 integration test
+files (Spark against Iceberg, Trino, Kafka, ClickHouse and the web gateway) and
+4 browser tests; the stress, scaling and node failure experiments are the
+performance tests.
+\end{itemize}
+\lpart{Key Takeaways}
+\begin{itemize}
+\item Test with real data as early as possible; it finds defects that a
+generator does not.
+\item Every path must report what it rejected and why: the same data can give
+different counts when an event carries less information than a file.
+\end{itemize}
+
+% ----------------------------------------------------------------------
+\lesson{10}{Enforce read only access in the engine (Security and Governance)}
+\lpart{Problem Description}
+\begin{itemize}
+\item \emph{Context:} the website offers a SQL console for the demonstration,
+so anyone who logs in can send SQL to Trino and ClickHouse and aggregation
+pipelines to MongoDB.
+\item \emph{Challenges:} the first version accepted only statements that start
+with \code{SELECT}, \code{WITH}, \code{SHOW}, \code{DESCRIBE} or \code{EXPLAIN};
+comments and quoted identifiers bypassed such a check.
+\item \emph{System impact:} a visitor could have changed tables or run
+unbounded queries on shared services.
+\end{itemize}
+\lpart{Approaches Tried}
+\begin{itemize}
+\item \emph{Keyword filter in the API}: easy to write, easy to bypass.
+\item \emph{Permissions in the engines}: enforced where the query runs,
+whatever its text, at the cost of one user and rule set per engine.
+\end{itemize}
+\lpart{Final Solution}
+\begin{itemize}
+\item Access control: the Trino console user sees only a read only catalog,
+and rules deny writes, table procedures and session overrides. ClickHouse uses
+a read only user limited to 120\,s and 500\,MB per query. MongoDB pipelines run
+as a user with only the read role, limited to 20\,s, and the API refuses stages
+that write or run server side code.
+\item Changes go only through fixed API paths behind a login; traffic from the
+browser uses HTTPS. Credentials are stored in Kubernetes Secrets and in a file
+outside Git.
+\item Compliance: MIMIC-IV is deidentified and used under the Open Database
+License; patient names and citizen numbers are synthetic, and the numbers use a
+province code that does not exist.
+\item Not configured: encryption at rest and between services inside the
+cluster, and an audit log beyond the service logs.
+\end{itemize}
+\lpart{Key Takeaways}
+\begin{itemize}
+\item Put permissions where the data is, not in a check on the request text.
+\item Design synthetic identities so that they cannot match a real person, and
+keep credentials out of the repository from the first commit.
+\end{itemize}
+
+% ----------------------------------------------------------------------
+\lesson{11}{Replication protects only what is replicated (Fault Tolerance)}
+\lpart{Problem Description}
+\begin{itemize}
+\item \emph{Context:} on our single machine, Kafka had one broker and MinIO one
+drive. On GKE, one VM runs a Kafka broker, a MinIO drive and a Spark executor
+at the same time.
+\item \emph{Challenges:} the loss of a VM removes a third of the brokers and a
+quarter of the drives while events keep arriving.
+\item \emph{System impact:} on our machine, losing it stops every
+write; without replication on the cluster, data held on the lost node would be
+unavailable.
+\end{itemize}
+\lpart{Approaches Tried}
+\begin{itemize}
+\item \emph{Rely on Kubernetes restarts} (considered): restores pods but not
+data that only the lost node held.
+\item \emph{Replicate the data services and test by deleting a VM under load},
+instead of only restarting a pod.
+\end{itemize}
+\lpart{Final Solution}
+\begin{itemize}
+\item Replication: Kafka with three brokers, three replicas per partition,
+\code{min.insync.replicas=2} and producer \code{acks=all}; MinIO with data and
+parity over four drives; Spark checkpoints in MinIO.
+\item Result at 50 events/s: Kafka acknowledged 8{,}421 new offsets after the
+outage was first observed, every drive, broker and executor was ready again
+after 302\,s, all 16{,}797 events were in Bronze once, and the census in Silver
+equalled the one in ClickHouse.
+\item Backup: Iceberg keeps the last 5 snapshots for time travel, and disks
+survive \code{make gke-pause}. Not implemented: copies outside the cluster and
+disaster recovery to another zone or region.
+\end{itemize}
+\lpart{Key Takeaways}
+\begin{itemize}
+\item Check the data after a failure, not only the pods.
+\item Replicate stateful services first. ClickHouse, Trino, MongoDB and the
+Iceberg catalog still run as single replicas and are not covered by this test.
+\end{itemize}
+
+\section{System Limitations}\label{sec:limits}
+\begin{itemize}
+\item ClickHouse, MongoDB, the Iceberg REST catalog and Trino run as single replicas.
+\item The stream continues when MongoDB is unavailable; the missing events are
+copied later by the backfill job, which is started by hand.
+\item The complete pipeline ran once at 4.7 million patients, in two parts with
+different numbers of executors, so its throughput at that size is not measured
+for one configuration. The scaling grid covers 10{,}000 and 30{,}000 patients.
+\item Streaming is tested up to 100 events/s, and each configuration was run
+once.
+\item Exactly once was verified for the Bronze ledger in the tested restart and
+node failure scenarios, not for the whole pipeline.
+\item The number of Spark executors is configured manually; it does not follow
+Kafka lag.
+\item The batch and speed layers are served side by side, without
+reconciliation.
+\item The real dataset has only 100 patients, so its Gold numbers describe that
+sample, not a hospital. Historical occupancy and bed utilisation are reported
+only to demonstrate the analytical pipeline: the shifted patient timestamps and
+assumed bed capacities do not represent the operational state of the original
+hospital, and seasonal or weekday patterns cannot be read from the data.
+\item The event feed is a replay of recorded data, not a connection to a live
+hospital system.
+\item No alert rules and no log aggregation are configured; security relies on
+access control, and no encryption at rest or audit log is configured
+(Lesson~10).
+\item Spark coverage: broadcast joins, the ordering of multiple joins and
+graph processing (GraphFrames) were not studied; the hourly census is stored as
+a time series but not analysed for trend or forecast; the cost based optimiser
+was not used.
+\end{itemize}
+
+\section{Conclusion}
+HospitalLake stores hospital data in Iceberg tables on MinIO and processes it
+along two paths: a batch path from Bronze to Gold for historical analysis, and a
+streaming path from Kafka to ClickHouse for the current state and to MongoDB
+for the events of each patient and visit. On real MIMIC-IV
+data, the Silver checks quarantined 1{,}144 inconsistent records with reasons,
+and after the replayed event feed Silver held all 275 encounters and the
+census in ClickHouse returned to zero. On GKE, Bronze ingested 202.7 million
+generated rows, Silver and Gold were rebuilt from them for 4.7 million patients
+in about three hours, and the platform recovered from the loss of one node under
+load without losing or duplicating Bronze records. The main open work is to
+measure the full pipeline at that size with a fixed configuration, to replicate
+the serving and catalog services, to add alerts, and to scale Spark executors
+automatically from Kafka lag.
+
+\begin{thebibliography}{99}
+\bibitem{mimicdemo} Johnson, A., Bulgarelli, L., Pollard, T., Horng, S.,
+Celi, L.\,A., Mark, R. MIMIC-IV Clinical Database Demo (version 2.2).
+PhysioNet, 2023. Open Database License v1.0.
+\bibitem{johnson2023mimiciv} Johnson, A.\,E.\,W., Bulgarelli, L., Shen, L.,
+et al. MIMIC-IV, a freely accessible electronic health record dataset.
+\emph{Scientific Data}, 10, 1, 2023.
+\bibitem{goldberger2000physionet} Goldberger, A.\,L., Amaral, L.\,A.\,N.,
+Glass, L., et al. PhysioBank, PhysioToolkit, and PhysioNet: components of a new
+research resource for complex physiologic signals. \emph{Circulation},
+101(23), e215--e220, 2000.
+\bibitem{marz2015bigdata} Marz, N., Warren, J. \emph{Big Data: Principles and
+Best Practices of Scalable Realtime Data Systems}. Manning, 2015.
+\bibitem{armbrust2021lakehouse} Armbrust, M., Ghodsi, A., Xin, R., Zaharia, M.
+Lakehouse: a new generation of open platforms that unify data warehousing and
+advanced analytics. \emph{CIDR}, 2021.
+\bibitem{icebergspec} Apache Software Foundation. Iceberg Table Spec.
+\url{https://iceberg.apache.org/spec/}
+\bibitem{zaharia2016spark} Zaharia, M., Xin, R.\,S., Wendell, P., et al.
+Apache Spark: a unified engine for big data processing. \emph{Communications of
+the ACM}, 59(11), 56--65, 2016.
+\bibitem{armbrust2018structured} Armbrust, M., Das, T., Torres, J., et al.
+Structured Streaming: a declarative API for real time applications in Apache
+Spark. \emph{SIGMOD}, 2018.
+\bibitem{kreps2011kafka} Kreps, J., Narkhede, N., Rao, J. Kafka: a distributed
+messaging system for log processing. \emph{NetDB}, 2011.
+\bibitem{sethi2019presto} Sethi, R., Traverso, M., Sundstrom, D., et al.
+Presto: SQL on everything. \emph{ICDE}, 2019.
+\bibitem{schulze2024clickhouse} Schulze, R., Schreiber, T., Yatsishin, I.,
+Dahimene, R., Milovidov, A. ClickHouse: lightning fast analytics for everyone.
+\emph{Proceedings of the VLDB Endowment}, 17(12), 2024.
+\end{thebibliography}
 
 \end{document}

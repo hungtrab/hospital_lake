@@ -1,0 +1,30 @@
+% Losing one GKE VM under 50 events/s, slide version of docs/report/figures/fig-node-failure.tex.
+% Data: node-failure.csv (same file as the report), from artifacts/gke/node-failure.json.
+\documentclass[tikz,border=2pt]{standalone}
+\input{preamble.tex}
+\input{slide-style.tex}
+\usepgfplotslibrary{groupplots}
+% ===== TUNABLES =============================================
+\def\figwidth{7.4cm}
+% ============================================================
+\begin{document}
+\begin{tikzpicture}
+\begin{groupplot}[group style={group size=2 by 1, horizontal sep=1.9cm}, xlabel={Seconds after the delete call},
+  width=\figwidth, xmin=0, xmax=310, axis x line*=bottom, axis y line*=left, grid=none]
+\nextgroupplot[height=4.6cm, ymin=0, ymax=4.6, ytick={0,1,2,3,4}, ylabel={Ready pods},
+  title={(a) Replicated components},
+  legend style={at={(0.5,-0.3)}, anchor=north, font=\scriptsize, legend columns=3, draw=none}]
+\fill[pattern=north east lines, pattern color=gray!40] (axis cs:0,0) rectangle (axis cs:112.1,4.6);
+\node[font=\scriptsize, gray!70!black, align=center, fill=white, inner sep=1pt] at (axis cs:56,2.3) {no samples\\during delete};
+\fill[gray!12] (axis cs:112.1,0) rectangle (axis cs:212.9,4.6);
+\node[font=\scriptsize, gray!70!black, anchor=north west] at (axis cs:114,4.55) {VM absent};
+\addplot+[const plot, mark=none, very thick, cbBlue] table[x=t, y=minio, col sep=comma]{node-failure.csv};
+\addplot+[const plot, mark=none, very thick, cbOrange, dashed] table[x=t, y=brokers, col sep=comma]{node-failure.csv};
+\addplot+[const plot, mark=none, very thick, cbGreen, dotted] table[x=t, y=executors, col sep=comma]{node-failure.csv};
+\legend{MinIO drives (of 4), Kafka brokers (of 3), executors (of 2)}
+\nextgroupplot[height=4.6cm, ybar, bar width=6pt, ymin=0, ylabel={Kafka offsets},
+  title={(b) Writes acknowledged per sample}]
+\addplot[fill=cbBlue, draw=none] table[x=t, y=kafka_delta, col sep=comma]{node-failure.csv};
+\end{groupplot}
+\end{tikzpicture}
+\end{document}
