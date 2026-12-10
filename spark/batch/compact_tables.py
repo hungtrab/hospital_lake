@@ -43,18 +43,20 @@ def compact(spark, table, target_mb=128):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--table',default='iceberg.bronze.stream_events_raw')
+    parser.add_argument('--table',action='append',help='repeat for several tables (default: iceberg.bronze.stream_events_raw)')
     parser.add_argument('--target-mb',type=int,default=128)
     parser.add_argument('--report',type=Path)
     args=parser.parse_args()
     spark=create_spark_session('IcebergCompaction')
     try:
-        report=compact(spark,args.table,args.target_mb)
-        text=json.dumps(report,indent=2)+'\n'
+        reports=[]
+        for table in args.table or ['iceberg.bronze.stream_events_raw']:
+            report=compact(spark,table,args.target_mb)
+            reports.append(report)
+            print(json.dumps(report),flush=True)
         if args.report:
             args.report.parent.mkdir(parents=True,exist_ok=True)
-            args.report.write_text(text)
-        print(json.dumps(report),flush=True)
+            args.report.write_text(json.dumps(reports if len(reports)>1 else reports[0],indent=2)+'\n')
     finally:
         spark.stop()
 

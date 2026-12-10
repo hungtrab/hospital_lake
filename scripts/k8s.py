@@ -50,6 +50,9 @@ def kubectl(*args, body=None, capture=False):
     return run([BIN/'kubectl', '--kubeconfig', KUBECONFIG, '--context', context(),
                 '-n', NAMESPACE, *args], body=body, capture=capture)
 
+STREAM_TABLES = ['iceberg.bronze.stream_events_raw', 'iceberg.bronze.stream_events_quarantine',
+                 'iceberg.silver.realtime_events', 'iceberg.silver.realtime_encounters']
+
 
 def image(name):
     return gke.image_ref(GKE, name) if TARGET == 'gke' else name
@@ -272,7 +275,7 @@ def smoke():
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['create','deploy','status','batch','stream','mongo-backfill','smoke','produce','stop-producer',
+    parser.add_argument('action',choices=['create','deploy','status','batch','stream','mongo-backfill','compact','smoke','produce','stop-producer',
                                           'stop','resume','delete','forward'])
     parser.add_argument('--yes',action='store_true',help='confirm delete (GKE: removes the cluster; see docs/gke.md for leftovers)')
     parser.add_argument('--env-file',type=Path,default=ROOT/'.env')
@@ -316,16 +319,19 @@ def main():
         else:create_cluster()
     elif args.action=='deploy':deploy(settings)
     elif args.action=='status':kubectl('get','pods,svc,pvc,sparkapplications')
-    elif args.action in ('batch','stream','mongo-backfill'):
+    elif args.action in ('batch','stream','mongo-backfill','compact'):
         name='hospital-'+args.action
         obj=yaml.safe_load((ROOT/f'infra/k8s/spark/hospital-{"stream" if args.action=="stream" else "batch"}.yaml').read_text())
-        if args.action=='mongo-backfill':
+        if args.action in ('mongo-backfill','compact'):
             # Same image and settings as the batch job; only the entry point differs.
             obj['metadata']['name']=name
             for role in ('driver','executor'):
                 obj['spec'][role]['labels']={'app':name}
-            obj['spec']['mainApplicationFile']='local:///opt/hospital-lake/spark/batch/mongo_backfill.py'
-            obj['spec']['arguments']=[]
+            script={'mongo-backfill':'mongo_backfill.py','compact':'compact_tables.py'}[args.action]
+            obj['spec']['mainApplicationFile']=f'local:///opt/hospital-lake/spark/batch/{script}'
+            # Compaction rewrites the streaming tables: stop the stream first (make gke-stop-stream).
+            obj['spec']['arguments']=[] if args.action=='mongo-backfill' else [
+                arg for table in STREAM_TABLES for arg in ('--table',table)]
         image_id = run(['docker','image','inspect','--format','{{.Id}}',obj['spec']['image']],capture=True).strip()
         if TARGET=='gke':
             obj['spec']=gke.spark_application(obj['spec'])
@@ -334,7 +340,7 @@ def main():
             obj['spec'][role]['labels']['hospital-image-revision'] = image_id.split(':')[-1][:32]
         obj['spec']['executor']['instances']=args.executors
         previous_submission=None
-        if args.action=='mongo-backfill':
+        if args.action in ('mongo-backfill','compact'):
             kubectl('delete','sparkapplication',name,'--ignore-not-found=true','--wait=true')
         elif args.action=='batch':
             obj['spec']['arguments']=['--patients',str(args.patients),'--seed','42','--batch-id',args.batch_id or f'k8s-demo-{args.patients}-42']
