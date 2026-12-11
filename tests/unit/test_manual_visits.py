@@ -69,3 +69,27 @@ def test_reserved_and_manual_beds_do_not_overlap(tmp_path):
             break
     else:
         pytest.fail('no admission generated')
+
+
+def test_undo_reverses_the_last_action_with_a_compensating_event(tmp_path):
+    service = DailyService(tmp_path / 'state.sqlite', profile=provincial.PROFILE)
+    now = datetime.now(timezone.utc)
+    first = manual.submit(service, command('admit', code='DEMO-31', department='SURGERY'), now)
+    moved = manual.submit(service, command('transfer', department='ICU', encounter_id=first['encounter_id'], revision=1), now)
+    back = manual.submit(service, command('undo', encounter_id=first['encounter_id'], revision=2), now)
+    assert back['department'] == 'SURGERY' and back['bed_id'] and back['revision'] == 3
+    with pytest.raises(manual.Conflict):  # an undo is not undone
+        manual.submit(service, command('undo', encounter_id=first['encounter_id'], revision=3), now)
+    other = manual.submit(service, command('admit', code='DEMO-32', department='CARDIOLOGY'), now)
+    with pytest.raises(manual.Conflict):  # too late
+        manual.submit(service, command('undo', encounter_id=other['encounter_id'], revision=1), now + timedelta(minutes=11))
+    cancelled = manual.submit(service, command('undo', encounter_id=other['encounter_id'], revision=1), now)
+    assert cancelled['bed_id'] is None
+    sent = []
+    service.tick(lambda key, body: sent.append(json.loads(body)) or SimpleNamespace(partition=0, offset=len(sent)),
+                 now + timedelta(seconds=1))
+    corrections = [e for e in sent if e['payload'].get('correction')]
+    assert sorted(e['event_type'] for e in corrections) == ['BED_RELEASED', 'DISCHARGE', 'TRANSFER']
+    transfer = next(e for e in corrections if e['event_type'] == 'TRANSFER')
+    assert transfer['payload']['from_bed_id'] == moved['bed_id']
+    assert not any(payload_values(json.dumps(e['payload']), e['event_type'], 1)[-1] for e in sent)
