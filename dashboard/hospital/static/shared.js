@@ -51,7 +51,7 @@ const NAV = [
   ['nav.clinical', [['/', 'nav.overview'], ['/wards.html', 'nav.wards'], ['/patients.html', 'nav.patients'],
     ['/manual.html', 'nav.manual'], ['/patients.html?lab=abnormal', 'nav.labAlerts'], ['/assistant.html', 'nav.assistant']]],
   ['nav.engineering', [['/dashboard.html', 'nav.dashboard'], ['/batch.html', 'nav.batch'],
-    ['/streaming.html', 'nav.streaming'], ['/sql.html', 'nav.sql']]],
+    ['/streaming.html', 'nav.streaming'], ['/sql.html', 'nav.sql'], ['/issues.html', 'nav.issues']]],
 ];
 (function buildNav() {
   const nav = document.querySelector('header nav');
@@ -67,4 +67,12 @@ const NAV = [
     }
     return box;
   }));
+  // Notification: problems seen in the last 24 hours that a person must fix (issues.html).
+  const link = nav.querySelector('a[href="/issues.html"]');
+  if (link) api('data-issues').then(result => {
+    if (!result.recent_groups) return;
+    const count = el('span', String(result.recent_groups), 'nav-count');
+    count.title = t('issues.navCount', {n: result.recent_groups});
+    link.append(' ', count);
+  }).catch(() => {});
 })();

@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 from generators.identity import identity
 from generators.stream_generator import manual_visits
 from generators.stream_generator.daily_service import DailyService, LOCAL
-from dashboard.hospital import demo_api
+from dashboard.hospital import data_issues, demo_api
 from dashboard.hospital.room_map import WARD_LABELS, snapshot
 from spark.common.clickhouse import ClickHouse
 from spark.common import mongo as mongo_store
@@ -550,6 +550,10 @@ class Application:
         return dict(probability=result['probability'], baseline=result['baseline'], imputed=imputed,
                     model_run_id=card['model_run_id'], long_stay_hours=card['long_stay_hours'])
 
+    def data_issues(self):
+        """Quarantined data a person must fix (dashboard/hospital/data_issues.py)."""
+        return self.cached('data-issues', lambda: data_issues.collect(self.sql, log=LOG), ttl=60)
+
     def weekly(self):
         def load():
             today=datetime.now(LOCAL).date().isoformat()
@@ -620,6 +624,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path.path=='/api/timeline': result=app.timeline(parse_qs(path.query).get('encounter_id',[''])[0])
             elif path.path=='/api/patient-record': result=app.patient_record(parse_qs(path.query).get('patient_id',[''])[0])
             elif path.path=='/api/freshness': result=app.freshness()
+            elif path.path=='/api/data-issues': result=app.data_issues()
             elif path.path=='/api/assistant/model': result=app.assistant_model()[1]
             elif path.path=='/api/assistant/predict':
                 params=parse_qs(path.query, max_num_fields=20)
