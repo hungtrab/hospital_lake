@@ -1,12 +1,12 @@
 # Hướng dẫn demo HospitalLake (tiếng Việt)
 
 Bản tiếng Việt của mục 5 trong [demo-guide.md](demo-guide.md). Mọi dữ liệu đều
-là dữ liệu giả lập. Mở website, đăng nhập. Menu trên cùng có bốn mục:
-**Tổng quan**, **Đang diễn ra**, **Người bệnh**, **Kỹ thuật**; ba mục sau chia
-thành tab. Nút ngôn ngữ ở góc phải đổi giữa tiếng Anh và tiếng Việt. Địa chỉ cũ
+là dữ liệu giả lập. Mở website, đăng nhập. Menu trên cùng có năm mục:
+**Tổng quan**, **Đang diễn ra**, **Luồng dữ liệu**, **Người bệnh**, **Kỹ thuật**;
+**Đang diễn ra**, **Người bệnh** và **Kỹ thuật** chia thành tab. Nút ngôn ngữ ở góc phải đổi giữa tiếng Anh và tiếng Việt. Địa chỉ cũ
 (`dashboard.html`, `wards.html`, `streaming.html`, `manual.html`,
 `assistant.html`, `batch.html`, `sql.html`, `issues.html`) tự chuyển sang tab
-tương ứng.
+tương ứng; `tech.html#pipeline` chuyển sang **Luồng dữ liệu**.
 
 ## Trước khi khán giả vào (15 phút trước)
 
@@ -68,7 +68,12 @@ tương ứng.
 ### Kỹ thuật › Cần xử lý
 - **Thấy:** các lỗi cần người quyết định (mã chưa có trong danh mục, bản ghi mâu thuẫn), mỗi lỗi một dòng với số bản ghi và việc cần làm. Menu **Kỹ thuật** có số đỏ khi có lỗi mới trong 24 giờ.
 
-### Kỹ thuật › Đường dữ liệu
+### Luồng dữ liệu
+- **Bấm:** chọn kịch bản **Dữ liệu mới (từng giây)**, **Dữ liệu quá khứ (theo lô)** hoặc **Dữ liệu lỗi (cách ly)**. Mỗi bước tự chuyển sau 7 giây; ⏸ để dừng giảng, ▶ chạy tiếp, ⏮ ⏭ hoặc các số để nhảy bước.
+- **Thấy:** sơ đồ cả pipeline, mỗi loại khối một màu cố định. Khối đang chạy đậm và phát sáng, khối đã qua có số bước, khối chưa tới nhạt; mũi tên chỉ hiện tới bước hiện tại. Bên dưới: thời gian chờ, dữ liệu **Vào → Ra** (theo một bệnh nhân giả lập), bảng được ghi, bước tiếp theo. Bước tách nhánh (A/B/C) hiện mỗi nhánh một ô **Ra**, nhánh lỗi màu đỏ đi vào khu **Cách ly**. Kịch bản **Dữ liệu lỗi** đi tiếp: gom nhóm ở **Kỹ thuật › Cần xử lý**, người quyết định, chạy lại bước làm sạch từ Bronze.
+- **Nói:** "Luồng nhanh: sự kiện tới màn hình trong khoảng nửa phút. Luồng tính lại: đọc lại cả kho, ghi đè nên chạy lại không nhân đôi. Dữ liệu lỗi không bị xoá: được cách ly kèm lý do và nạp lại từ bản gốc."
+
+### Luồng dữ liệu › Độ mới của từng chặng
 - **Thấy:** 6 khối Mô phỏng → Kafka → Spark Streaming → ClickHouse → Gold (live) → Gold (batch), mỗi khối ghi lần cập nhật gần nhất (xanh là mới, vàng là hơi cũ, đỏ là quá cũ hoặc chưa có); bên dưới là bảng lịch cập nhật (speed layer mỗi micro-batch, live Gold mỗi giờ phút 07, batch Gold và mô hình khi chạy lại).
 - **Nói:** "Kiến trúc Lambda: batch là nguồn chuẩn cho các ngày đã tính, speed layer bù các ngày sau đó; view `gold.department_daily_unified` ghép hai phần bằng cột `source`."
 
@@ -100,7 +105,7 @@ Hai câu tự gõ:
 2. **Đang diễn ra** → » ×200; bấm "Đường đi" ở một dòng.
 3. **Người bệnh › Nhập tay** → **Fill example** → **1. Admit** (mất 1 đến 3 phút, nên làm tiếp bước sau).
 4. **Kỹ thuật › Nhập batch** → **Import example batch**, rồi xem bảng dung lượng.
-5. **Tổng quan**, rồi **Kỹ thuật › Đường dữ liệu**.
+5. **Tổng quan**, rồi **Luồng dữ liệu**: kịch bản **Dữ liệu mới**, ⏸ ở bước 4 (3 nhánh), rồi **Dữ liệu lỗi**.
 6. **Kỹ thuật › SQL**: Trino *Admissions per department (Gold)*, rồi MongoDB *Events per type*.
 7. **Người bệnh › Nhập tay** → **2. Transfer to ICU** → **3. Discharge**; hành trình dài thêm.
 8. **Người bệnh › Tìm**: mã `DEMO-`; hồ sơ `P00000005`.
