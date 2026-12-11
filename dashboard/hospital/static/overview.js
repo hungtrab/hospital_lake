@@ -16,19 +16,19 @@ async function panel(name, path, show) {
 
 function showNow(data) {
   const s = data.state || {};
-  setLive('k-current', num(s.current_patients));
-  setLive('k-current-sub', t('ov.arrivalsToday', {n: num(data.today.arrivals)}));
+  setLive('k-current', num(s.current_patients), s.current_patients);
+  setLive('k-current-sub', t('ov.arrivalsToday', {n: num(data.today.arrivals)}), data.today.arrivals);
   if (s.available_icu_beds != null) {
-    setLive('k-icu', num(s.available_icu_beds));
+    setLive('k-icu', num(s.available_icu_beds), s.available_icu_beds);
     $('k-icu-sub').textContent = s.total_icu_beds ? t('live.ofBeds', {n: num(s.total_icu_beds)}) : '';
   } else {
-    setLive('k-icu', num(s.icu_occupancy));
+    setLive('k-icu', num(s.icu_occupancy), s.icu_occupancy);
     $('k-icu-sub').textContent = t('index.icu');
   }
-  setLive('k-adm', num(s.admissions_5m));
-  setLive('k-adm-sub', t('ov.today', {n: num(data.today.admissions)}));
-  setLive('k-dis', num(s.discharges_5m));
-  setLive('k-dis-sub', t('ov.today', {n: num(data.today.discharges)}));
+  setLive('k-adm', num(s.admissions_5m), s.admissions_5m);
+  setLive('k-adm-sub', t('ov.today', {n: num(data.today.admissions)}), data.today.admissions);
+  setLive('k-dis', num(s.discharges_5m), s.discharges_5m);
+  setLive('k-dis-sub', t('ov.today', {n: num(data.today.discharges)}), data.today.discharges);
   $('ov-date').textContent = new Date().toLocaleDateString(LOCALE, {timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'full'});
   latest = timeMs(s.event_time || data.queried_at); showAge();
   chartDonut($('c-labs'), data.today.abnormal_labs, data.today.labs, t('ov.abnormal'));
