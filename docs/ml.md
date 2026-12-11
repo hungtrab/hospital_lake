@@ -135,3 +135,27 @@ no information about the stay, so the network can at best learn the rate of each
 visit type. On real data (MIMIC-IV) these inputs could matter; this was not
 measured. The pure-Python scorer reproduced Spark on 500 test visits within
 9e-16 (features) and 5e-16 (probability).
+
+A second run on 2026-12-11 (519 s, same sample and split) added precision,
+recall and F1 at 0.5 and calibration in ten probability bins:
+
+| Test visits (40,105) | Precision | Recall | F1 |
+|---|---|---|---|
+| MLP | 0.796 | 0.999 | 0.886 |
+| Baseline | 0.796 | 1.000 | 0.887 |
+
+| Predicted probability bin | MLP visits | MLP mean predicted / observed | Baseline visits | Baseline mean predicted / observed |
+|---|---|---|---|---|
+| 0.0 to 0.1 | 20,234 | 0.000 / 0.000 | 20,234 | 0.000 / 0.000 |
+| 0.2 to 0.7 | 316 | 0.66 / 0.80 | 0 | |
+| 0.7 to 0.8 | 11,874 | 0.770 / 0.781 | 14,610 | 0.776 / 0.779 |
+| 0.8 to 0.9 | 7,681 | 0.835 / 0.820 | 5,261 | 0.844 / 0.844 |
+
+Both models are well calibrated: within each bin the predicted and observed
+rates differ by at most 0.015, except the 316 MLP visits between 0.2 and 0.7.
+At 0.5 both flag every bed visit, so recall is 1 and precision equals the long
+stay rate of bed visits. The MLP spreads the bed visits over more bins than the
+baseline but does not separate long from short stays any better (AUC 0.922
+against 0.924). For this dataset the per-group rate is enough; the MLP stays
+in the website as a demonstration of training in Spark and serving the
+network outside Spark, and the page says so.

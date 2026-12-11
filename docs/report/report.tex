@@ -490,7 +490,13 @@ age and the first value of seven lab tests and five vital signs. On GKE it was
 trained on 159{,}587 and tested on 40{,}105 of 8.4 million labelled visits in
 464\,s: ROC AUC 0.922, accuracy 0.899 and Brier score 0.0805, against 0.924,
 0.899 and 0.0799 for the long-stay rate of the same visit type and department.
-The network is not better than this rate, for the same reason. It is stored as
+The network is not better than this rate, for the same reason. A second run
+measured precision, recall and F1 at 0.5 (0.796, 0.999, 0.886 for the network,
+0.796, 1.000, 0.887 for the rate) and calibration in ten probability bins: both
+are well calibrated (predicted and observed rates within 0.015 in the bins that
+hold 99\,\% of the visits), and at 0.5 both flag every bed visit. For this
+dataset the per-group rate is enough; the network stays on the website to show
+training in Spark and serving outside Spark. It is stored as
 JSON in \code{gold.los\_risk\_model}, and the API scores it in Python; the
 scores matched Spark within $10^{-15}$.
 
@@ -523,12 +529,16 @@ claims keep MinIO and ClickHouse data across restarts, and Strimzi and the
 Spark Operator run Kafka and Spark from YAML. The website, which also serves
 as the demonstration, has a clinical area and an engineering area. In the
 clinical area, \emph{Overview} shows today's figures with the time of the data
-and of its next update; \emph{Wards and beds} shows who is in which room and
+and of its next update, and the operations in progress (room, patient, start
+and planned end, from MongoDB); \emph{Wards and beds} shows who is in which room and
 bed, read from MongoDB; \emph{Patients} searches visits, shows the journey of
 one visit and the record of one patient, from the batch history
-(\code{silver.encounters}) or from the live event ledger; \emph{Admission desk}
+(\code{silver.encounters}) and the live events; \emph{Admission desk}
 takes one synthetic patient from admission through an ICU transfer to
-discharge; \emph{Lab alerts} lists visits with a result outside the reference
+discharge, and can undo an admission or transfer entered by mistake within
+10 minutes. Events are never changed: the undo sends a compensating transfer,
+or a bed release and discharge, marked as a correction, so the journey keeps
+both steps and an undone admission counts as one admission and one discharge; \emph{Lab alerts} lists visits with a result outside the reference
 range; and the \emph{Long-stay assistant} scores an admission with the network
 of Section~\ref{sec:spark}, marked as an illustration on synthetic data, not a
 diagnosis. In the engineering area, \emph{Dashboard} shows the current state
@@ -1379,7 +1389,10 @@ node failure scenarios, not for the whole pipeline.
 \item The number of Spark executors is configured manually; it does not follow
 Kafka lag.
 \item Compaction of the stream tables is started by hand and stops the stream
-while it runs (about 18 minutes on 10 December); it is not scheduled.
+while it runs (about 18 minutes on 10 December, 9 minutes on 11 December); it is
+not scheduled. Small files come back within a day: on 11 December micro-batches
+had grown from 16 to 34\,s back to 70 to 120\,s, and the compaction brought them
+to 17 to 28\,s.
 \item Only daily admissions and discharges are merged across the two layers
 (a Trino view). The batch layer does not correct late or corrected events of
 the speed layer. Only one group of 2{,}350 legacy patients is handed over to the
