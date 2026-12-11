@@ -12,6 +12,9 @@ xuất của mục 4: `COMMENT` cho bảng và cột (`sql/iceberg/table_comment
 dấu "Đã làm". PR #61 không đổi cách tính ngày hay lọc loại lượt khám, nên D1 và
 D2 ở mục 6 vẫn đúng.
 
+**Cập nhật 11/12/2026 (`main` tại `5542fdc`):** nhiều mục bên dưới đã được làm,
+xem bảng trạng thái ở mục 9. Các mục 1–8 giữ nguyên nội dung lúc viết.
+
 Bộ tiêu chí lấy từ Inmon (data pond, metadata), Gorelik (*The Enterprise Big
 Data Lake*), bài Lakehouse (CIDR 2021), *Fundamentals of Data Engineering* và
 nguyên tắc FAIR. Mục 3 đối chiếu với "Guidelines for Milestone Project" của
@@ -477,3 +480,74 @@ lý do đứng vững.
    - **Phụ thuộc kịch bản một bệnh viện:** khi batch và stream còn là hai bệnh
      viện khác nhau, so số hiện tại của bệnh viện này với "bình thường" của bệnh
      viện kia là vô nghĩa. Làm sau đề xuất 1.
+
+### 8.7 Sau T0, batch gần như không còn tác dụng
+
+Đối chiếu với `main` tại `5542fdc`. Bàn giao T0 (`9d79db3`) giải được lý do 1 ở
+mục 8.2, nhưng các job batch vẫn chỉ đọc dữ liệu hệ thống cũ:
+
+| Job batch | Đọc từ | Dữ liệu sau T0 có vào không |
+|---|---|---|
+| Gold (`spark/batch/silver_to_gold.py`, `spark/analytics/advanced_gold.py`) | `silver.encounters` (chỉ có dữ liệu hệ thống cũ) | Không |
+| MLP nằm viện dài ngày (`spark/ml/los_mlp.py`) | `silver.encounters` | Không: mô hình không học từ bệnh nhân mới |
+| Live Gold theo ngày (`spark/batch/live_daily_gold.py:14`) | `silver.realtime_events` (sau watermark) | Có, nhưng chỉ cộng lại số của stream |
+| `spark/batch/mongo_backfill.py` | Bronze + Silver realtime | Có, nhưng chỉ chép sang MongoDB |
+
+Hệ quả:
+- Sau T0, "batch" chỉ là một bước tổng hợp của stream. Khoảng 2% sự kiện trễ vẫn
+  nằm trong Bronze nhưng không bao giờ được đếm, kể cả trong số liệu ngày.
+- Percentile thời gian nằm viện và MLP đứng yên tại T0.
+
+Nguyên nhân là hai việc bị gộp làm một:
+- **Nạp dữ liệu bằng file:** chỉ hệ thống cũ cần, nên đúng là dừng ở T0.
+- **Xử lý batch** (tính lại từ dữ liệu gốc): phải chạy mãi, trên cả dữ liệu cũ
+  lẫn mới.
+
+### 8.8 Hai kiểu batch hỗ trợ stream
+
+| Kiểu | Ý nghĩa | EEG | HospitalLake |
+|---|---|---|---|
+| A. Cung cấp bối cảnh cho stream **về sau** | Batch tính sẵn thông tin, stream đọc khi xử lý sự kiện mới | Có: `patient_state` cho chấm điểm (mục 8.5) | Có, một lần: bàn giao T0 |
+| B. **Sửa kết quả đã qua** của stream | Batch tính lại từ dữ liệu gốc và thay số của stream | Chưa thấy trong các file đã đọc | Chưa có |
+
+Kiểu B là phần cốt lõi của Lambda chuẩn: batch định kỳ tính lại từ **toàn bộ dữ
+liệu gốc**, stream chỉ lấp khoảng thời gian từ lần batch gần nhất. Cả hai dự án
+đều chưa có. Kiểu A cho thấy batch cần thiết, nhưng không trả lời được câu "sự
+kiện trễ thì sao?".
+
+### 8.9 Đề xuất: batch hằng đêm trên sự kiện sau T0
+
+Mỗi đêm, batch đọc `bronze.stream_events_raw` của ngày hôm trước. Bảng này đủ
+mọi sự kiện, gồm cả sự kiện trễ mà watermark đã loại. Sau đó:
+
+1. Dựng các lượt khám của ngày đó (ADMISSION → TRANSFER → DISCHARGE thành một
+   dòng) vào cùng mô hình với `silver.encounters`, để Silver có cả bệnh nhân cũ
+   và mới.
+2. Tính lại Gold của ngày đó. View `gold.department_daily_unified` (`98e17fa`)
+   lấy số batch thay số live cho mọi ngày batch đã tính.
+3. Tính lại percentile và huấn luyện lại MLP trên cả dữ liệu mới.
+
+Câu trả lời cho thầy khi đó: "Stream cho số trong vài giây nhưng có thể thiếu sự
+kiện trễ. Mỗi đêm batch tính lại từ dữ liệu gốc và thay bằng số đúng." Đây là mở
+rộng của Phần 1 ở mục 5.3. Phần khó nhất là bước 1: chuyển chuỗi sự kiện của một
+lượt khám thành một dòng lượt khám.
+
+## 9. Trạng thái các đề xuất (`main` tại `5542fdc`, 11/12/2026)
+
+| Mục critic | Trạng thái | Commit |
+|---|---|---|
+| Kịch bản một bệnh viện, bàn giao T0, bệnh nhân quay lại (8.3, 8.6 đề xuất 1) | Đã làm | `9d79db3` |
+| Hồ sơ bệnh nhân ghép quá khứ và hiện tại (7.2) | Đã làm | `fc95f0a`, `2a45705` |
+| View hợp nhất batch + live (5.3 Phần 3a) | Đã làm | `98e17fa` |
+| Đo stream loại dữ liệu quá khứ (8.2 lý do 2) | Đã làm | `69b76ac` |
+| D1 ngoại trú lẫn vào số liệu giường | Đã sửa | `0db2216` |
+| D2 ngày theo UTC | Đã sửa (giờ Hà Nội) | `0db2216` |
+| D4 công suất giường lệch | Đã sửa (`REALTIME_ICU_BEDS = 160`, có test) | `0db2216` |
+| D5 batch bỏ qua chuyển khoa | Một phần: Gold đọc chuyển khoa từ `bed_events` (`silver_to_gold.py:154`); chưa kiểm tra số theo khoa | `0db2216` |
+| Huỷ thao tác nhập nhầm (7.3) | Đã làm (10 phút, sự kiện bù trừ) | `b4d1f66` |
+| Lượt khám bị bỏ mở khi dừng producer | Đã sửa | `c524e67` |
+| Bản sửa hồ sơ bị quarantine (5.2, D3) | **Chưa** | |
+| Đếm bù sự kiện trễ (5.3 Phần 1, mục 8.9) | **Chưa** | |
+| Chỉ số đối chiếu (5.3 Phần 2) | **Chưa** | |
+| D6 quy tắc MERGE và xung đột của stream | **Chưa** | |
+| "Bình thường" từ lịch sử (8.6 đề xuất 2) | **Chưa** | |
