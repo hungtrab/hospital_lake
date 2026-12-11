@@ -1,4 +1,4 @@
-const READ_PATHS = new Set(['/api/status','/api/manual','/api/overview','/api/patients','/api/rooms','/api/surgeries','/api/history','/api/weekly','/api/gold','/api/timeline','/api/patient-record','/api/freshness','/api/assistant/model','/api/assistant/predict','/api/demo/storage','/api/demo/preview','/api/demo/metrics']);
+const READ_PATHS = new Set(['/api/status','/api/manual','/api/overview','/api/patients','/api/rooms','/api/surgeries','/api/history','/api/weekly','/api/gold','/api/timeline','/api/patient-record','/api/freshness','/api/data-issues','/api/assistant/model','/api/assistant/predict','/api/demo/storage','/api/demo/preview','/api/demo/metrics']);
 // Query parameters forwarded per read path; anything else is dropped.
 const ASSISTANT_PARAMS = ['encounter_type','department','gender','age','heart_rate','spo2','systolic_bp','diastolic_bp','temperature','lab_GLU','lab_HGB','lab_WBC','lab_NA','lab_K','lab_CREA','lab_LACT'];
 const CONTROL_PATHS = new Set(['/api/simulation','/api/manual','/api/demo/sql','/api/demo/batch','/api/demo/flush']);
