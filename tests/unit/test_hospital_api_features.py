@@ -64,7 +64,7 @@ class PatientRecordTests(unittest.TestCase):
         app = bare_app(sql=lambda sql: self.queries.append(sql) or rows)
         return server.Application.patient_record(app, patient_id)
 
-    def test_batch_code_reads_only_the_batch_history(self):
+    def test_batch_code_reads_the_batch_history_and_the_live_ledger(self):
         data = self.record(" p00000005 ", [["batch", "E1", "icu", "ICU", "2026-01-01T00:00:00Z",
                                             "2026-01-03T00:00:00Z", "discharged", "Synthetic Name", "F", 1990]])
         self.assertEqual((data["patient_id"], data["source"]), ("P00000005", "batch"))
@@ -72,7 +72,8 @@ class PatientRecordTests(unittest.TestCase):
         self.assertEqual(data["visits"][0]["status"], "discharged")
         sql = self.queries[0]
         self.assertIn("FROM iceberg.silver.encounters WHERE TRUE AND patient_id = 'P00000005'", sql)
-        self.assertIn("WHERE FALSE AND patient_id = 'P00000005' AND encounter_id IS NOT NULL", sql)
+        self.assertIn("WHERE TRUE AND patient_id = 'P00000005' AND encounter_id IS NOT NULL", sql)
+        self.assertIn("'handed_over'", sql)
 
     def test_live_code_reads_only_the_event_ledger(self):
         data = self.record("P-BM-20261205-W6528", [["live", "E-BM-20261205-W6528", "inpatient", "SURGERY",
@@ -81,6 +82,42 @@ class PatientRecordTests(unittest.TestCase):
         self.assertIn("full_name", data["person"])   # synthetic identity derived from the code
         self.assertIn("WHERE TRUE AND patient_id = 'P-BM-20261205-W6528' AND encounter_id", self.queries[0])
         self.assertIn("FROM iceberg.silver.encounters WHERE FALSE", self.queries[0])
+
+    def mongo(self, docs):
+        class Cursor(list):
+            def sort(self, keys): return Cursor(sorted(self, key=lambda d: (d["event_time"], d["_id"])))
+            def limit(self, n): return Cursor(self[:n])
+        class Collection:
+            def find(self, query):
+                return Cursor(d for d in docs if d["patient_id"] == query["patient_id"] and d.get("encounter_id"))
+        return lambda: Collection()
+
+    def test_handed_over_patient_reads_live_visits_from_mongodb(self):
+        from datetime import datetime, timezone
+        at = lambda h: datetime(2026, 12, 11, h, tzinfo=timezone.utc)
+        docs = [dict(_id="HO-E7-01", event_type="ADMISSION", event_time=at(7), patient_id="P00000007",
+                     encounter_id="E7", department="ICU"),
+                dict(_id="HO-E7-02", event_type="BED_ASSIGNED", event_time=at(7), patient_id="P00000007",
+                     encounter_id="E7", department="ICU"),
+                dict(_id="X-01", event_type="ADMISSION", event_time=at(8), patient_id="P-OTHER",
+                     encounter_id="E9", department="ICU")]
+        app = bare_app(sql=lambda sql: self.queries.append(sql) or [
+            ["batch", "E7", "icu", "ICU", "2026-08-30T10:00:00Z", None, "open", "Synthetic Name", "F", 1950]],
+            mongo_events=self.mongo(docs))
+        data = server.Application.patient_record(app, "P00000007")
+        self.assertEqual([(v["source"], v["status"]) for v in data["visits"]],
+                         [("live", "inpatient"), ("batch", "handed_over")])
+        self.assertEqual(data["visits"][0]["encounter_type"], "icu")
+        self.assertIn("WHERE FALSE AND patient_id = 'P00000007' AND encounter_id", self.queries[0])
+
+    def test_live_code_needs_no_trino_when_mongodb_answers(self):
+        from datetime import datetime, timezone
+        docs = [dict(_id="V-01", event_type="CONSULTATION_STARTED", patient_id="P-BM-1", encounter_id="E-BM-1",
+                     event_time=datetime(2026, 12, 11, 7, tzinfo=timezone.utc), department=None)]
+        app = bare_app(sql=lambda sql: self.fail("Trino was queried"), mongo_events=self.mongo(docs))
+        data = server.Application.patient_record(app, "P-BM-1")
+        self.assertEqual(data["visits"][0]["status"], "consulting")
+        self.assertIn("full_name", data["person"])
 
     def test_unknown_code_has_no_person(self):
         self.assertEqual(self.record("P-BM-NOBODY", [])["person"], None)

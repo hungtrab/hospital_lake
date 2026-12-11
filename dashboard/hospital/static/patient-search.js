@@ -90,7 +90,10 @@ setInterval(() => { if (!document.hidden && patientPage === 1) loadPatients(); }
 // Patient record: every visit of one patient, live (event ledger) or batch history (/api/patient-record).
 let recordRequest = 0;
 const hoursFormat = new Intl.NumberFormat(NUMBER_LOCALE, {maximumFractionDigits: 1});
-function recordStatus(status) { return status === 'open' ? t('record.open.status') : stateName(status); }
+function recordStatus(status) {
+  if (status === 'open' || status === 'handed_over') return t('record.' + status + '.status');
+  return stateName(status);
+}
 async function loadRecord() {
   const id = $('record-id').value.trim();
   if (!id) return;

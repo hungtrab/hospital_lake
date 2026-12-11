@@ -1,21 +1,26 @@
 -- Every visit of one patient, from the batch history (silver.encounters) and
 -- the live event ledger (silver.realtime_events), newest first. Used by the
 -- website patient record. The API validates {patient_id} and sets {batch} and
--- {live} to TRUE or FALSE from its format, so Trino skips the other source.
-WITH person AS (
+-- {live} to TRUE or FALSE from its format, so Trino skips a source that cannot
+-- hold it. A legacy (batch) code reads both: legacy patients are handed over to
+-- the live hospital at T0 and can come back (generators/stream_generator/handover.py).
+-- A legacy visit that is open in the export and continues live is 'handed_over'.
+WITH live_events AS (
+    SELECT encounter_id, event_id, event_type, event_time, department
+    FROM iceberg.silver.realtime_events
+    WHERE {live} AND patient_id = '{patient_id}' AND encounter_id IS NOT NULL
+),
+person AS (
     SELECT full_name, gender, birth_year
     FROM iceberg.silver.patients WHERE {batch} AND patient_id = '{patient_id}'
 ),
 batch AS (
     SELECT 'batch' AS source, encounter_id, encounter_type, department,
            admission_time AS started, discharge_time AS ended,
-           CASE WHEN discharge_time IS NULL THEN 'open' ELSE 'discharged' END AS status
+           CASE WHEN discharge_time IS NOT NULL THEN 'discharged'
+                WHEN encounter_id IN (SELECT encounter_id FROM live_events) THEN 'handed_over'
+                ELSE 'open' END AS status
     FROM iceberg.silver.encounters WHERE {batch} AND patient_id = '{patient_id}'
-),
-live_events AS (
-    SELECT encounter_id, event_id, event_type, event_time, department
-    FROM iceberg.silver.realtime_events
-    WHERE {live} AND patient_id = '{patient_id}' AND encounter_id IS NOT NULL
 ),
 live AS (
     SELECT 'live' AS source, encounter_id,

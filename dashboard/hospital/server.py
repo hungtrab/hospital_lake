@@ -381,20 +381,39 @@ class Application:
         return self.cached('gold',load,ttl=600)
 
     def patient_record(self, patient_id):
-        """Every visit of one patient: batch history (silver.encounters) or live visits (realtime_events)."""
+        """Every visit of one patient: batch history (silver.encounters) and live visits (realtime_events).
+
+        A legacy code reads both sources (handed-over and returning patients); a live code only the ledger."""
         patient_id = patient_id.strip().upper()
         if patient_id.startswith('BN-'):
             patient_id = 'P-VISIT-' + patient_id[3:]
         if not re.fullmatch(r'[A-Z0-9_-]{1,64}', patient_id):
             raise ValueError('Mã bệnh nhân không hợp lệ.')
         batch = bool(BATCH_PATIENT.fullmatch(patient_id))
-        sql = ((ROOT/'sql/trino/patient_record.sql').read_text().replace('{patient_id}', patient_id)
-               .replace('{batch}', 'TRUE' if batch else 'FALSE').replace('{live}', 'FALSE' if batch else 'TRUE'))
-        rows = self.sql(sql)
+        # Live visits come from one indexed MongoDB lookup; Trino scans the
+        # event ledger only when MongoDB cannot answer.
+        live = None
+        try:
+            events = self.mongo_events()
+            live = mongo_store.patient_visits(events, patient_id) if events is not None else None
+        except Exception:  # noqa: BLE001 - MongoDB is a serving copy; Iceberg still answers
+            LOG.exception('MongoDB patient lookup failed; reading the lakehouse instead')
+        rows = []
+        if batch or live is None:
+            sql = ((ROOT/'sql/trino/patient_record.sql').read_text().replace('{patient_id}', patient_id)
+                   .replace('{batch}', 'TRUE' if batch else 'FALSE')
+                   .replace('{live}', 'TRUE' if live is None else 'FALSE'))
+            rows = self.sql(sql)
         keys = ['source', 'encounter_id', 'encounter_type', 'department', 'started', 'ended', 'status']
         visits = [dict(zip(keys, row[:7])) for row in rows]
+        if live is not None:
+            continued = {v['encounter_id'] for v in live}
+            for visit in visits:
+                if visit['status'] == 'open' and visit['encounter_id'] in continued:
+                    visit['status'] = 'handed_over'
+            visits = sorted(visits + live, key=lambda v: v['started'] or '', reverse=True)[:200]
         person = dict(full_name=rows[0][7], gender=rows[0][8], birth_year=rows[0][9]) if batch and rows else None
-        if not batch and rows:
+        if not batch and visits:
             person = identity(patient_id)
         return dict(patient_id=patient_id, source='batch' if batch else 'live', person=person, visits=visits,
                     queried_at=datetime.now(timezone.utc).isoformat())
