@@ -39,6 +39,8 @@ const MOVED = {'/dashboard.html':'/','/wards.html':'/live.html','/streaming.html
                 departments:[{department:'EMERGENCY',admissions:4222353,discharges:4218246,mean_stay_days:0.3}],
                 labs:[{test:'Glucose',tests:8422731,abnormal:2319335,abnormal_pct:27.5}]},
           history:[{date:day,admissions:1,discharges:0}],
+          'gold-history':{queried_at:now,rows:[['2025-01-01','ICU',10,8,'batch'],['2025-01-02','EMERGENCY',30,29,'batch'],
+                          ['2025-02-01','ICU',12,11,'batch'],['2025-05-01','ICU',4,4,'live']]},
           manual:{items:[],departments:['ICU','INTERNAL_MEDICINE'],condition_groups:[]},
           patients:{items:[{encounter_id:'E-TRACK',patient_id:'P-TRACK',department:'ICU',status:'inpatient',event_time:now,last_event:'ADMISSION'}],page:1,pages:1,total:1,as_of:now},
           timeline:[{event_id:'0',event_type:'PATIENT_REGISTERED',department:null,event_time:now},
@@ -65,7 +67,27 @@ const MOVED = {'/dashboard.html':'/','/wards.html':'/live.html','/streaming.html
     for (const id of ['k-current','k-icu','k-adm','k-dis']) assert.notEqual(await page.locator('#'+id).textContent(),'—',id);
     assert.ok(await page.locator('#g-labs .hbar').count()>0);
     assert.match(await page.locator('#gold-note').textContent(),/\d{2}\/\d{2}\/\d{4}/);
+    // History: months as pickable columns; a month opens its days and departments, a tooltip shows values.
+    await page.locator('#c-history .band.can-pick').first().waitFor({timeout:90000});
+    await page.locator('#c-history .band.can-pick').first().hover();
+    assert.ok((await page.locator('.chart-tip').textContent()).length > 0, 'tooltip');
+    await page.locator('#c-history .band.can-pick').first().click();
+    await page.locator('#c-history-days .band').first().waitFor();
+    assert.ok(await page.locator('#hist-m-departments .hbar').count() > 0);
+    await page.locator('#hist-close').click();
+    assert.equal(await page.locator('#hist-detail').isHidden(), true);
     if (!live) {
+      // Gap months between the layers, dividers at the batch end and live start, filters by department.
+      assert.equal(await page.locator('#c-history .gap').count(), 2);
+      assert.equal(await page.locator('#c-history .divider').count(), 2);
+      await page.locator('#hist-departments button', {hasText: /ICU|Intensive|Hồi sức/}).click();
+      assert.equal(await page.locator('#hist-total').textContent(), '26');
+      await page.locator('#hist-metric button[data-metric=discharges]').click();
+      assert.equal(await page.locator('#hist-total').textContent(), '23');
+      // Legend entries hide and show a series.
+      const legend = page.locator('#c-hours .legend button').first();
+      await legend.click(); assert.equal(await legend.getAttribute('aria-pressed'), 'false');
+      await legend.click(); assert.equal(await legend.getAttribute('aria-pressed'), 'true');
       assert.equal(await page.locator('#k-current').textContent(),'3');
       assert.match(await page.locator('#g-labs').innerText(),/27,5%/);
       assert.equal(await page.locator('#notice').isHidden(),true);

@@ -163,7 +163,7 @@ class GatewayTests(unittest.TestCase):
     def test_new_paths_are_allowed_in_both_gateways(self):
         worker = (ROOT / 'dashboard/hospital/worker.mjs').read_text(encoding='utf-8')
         nginx = (ROOT / 'infra/deploy/nginx/hospital.conf.template').read_text(encoding='utf-8')
-        for path in ('live-feed', 'event-trace', 'event-rate'):
+        for path in ('live-feed', 'event-trace', 'event-rate', 'gold-history'):
             self.assertIn(f"'/api/{path}'", worker)
             self.assertIn(f'|{path}|', nginx)
 

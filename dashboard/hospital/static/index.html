@@ -21,6 +21,20 @@
 <div class="card"><h2 class="card-title"><i data-icon="bed"></i><span data-i18n="ov.beds">Beds in use by area</span><a class="muted small" href="/live.html#beds" data-i18n="ov.bedsMore">Bed board</a></h2><div id="c-beds"><p class="muted" data-i18n="index.loading">Loading</p></div></div>
 <div class="card"><h2 class="card-title"><i data-icon="chart"></i><span data-i18n="ov.days">Admissions and discharges, last 14 days</span></h2><div id="c-days"><p class="muted" data-i18n="index.loading">Loading</p></div></div>
 </section>
+<section class="card" id="history" aria-labelledby="hist-title">
+<h2 class="card-title"><i data-icon="layers"></i><span id="hist-title" data-i18n="ov.hist.title">History since the first batch day</span><span class="tag">Gold · batch + live</span>
+<span class="seg small-seg" id="hist-metric" role="group" aria-label="Measure" data-i18n-aria-label="ov.hist.measure"><button type="button" data-metric="admissions" aria-pressed="true" data-i18n="dash.admit">Admissions</button><button type="button" data-metric="discharges" aria-pressed="false" data-i18n="dash.discharge">Discharges</button></span></h2>
+<div class="chips" id="hist-departments" role="group" aria-label="Department" data-i18n-aria-label="ov.hist.department"></div>
+<div class="mini hist-mini"><span><b id="hist-total">—</b><span data-i18n="ov.hist.total">Total</span></span><span><b id="hist-per-day">—</b><span data-i18n="ov.hist.perDay">Per day</span></span><span><b id="hist-peak">—</b><span data-i18n="ov.hist.peak">Busiest month (per day)</span></span></div>
+<div id="c-history"><p class="muted" data-i18n="index.loading">Loading</p></div>
+<div class="legend"><span><i class="dot" style="background:#087f82"></i><span data-i18n="ov.hist.source.batch">Batch layer (Spark over every Bronze batch)</span></span><span><i class="dot" style="background:#e7a641"></i><span data-i18n="ov.hist.source.live">Speed layer (live Gold)</span></span><span><i class="dot gap-dot"></i><span data-i18n="ov.hist.gap">No data</span></span></div>
+<p class="muted small"><span id="hist-layers"></span> <span data-i18n="ov.hist.hint">Each column is the mean per day of a month. Click a month to see its days and departments.</span></p>
+<div id="hist-detail" class="hist-detail" hidden>
+<div class="spaced"><h3 id="hist-month"></h3><button type="button" class="iconbtn" id="hist-close" aria-label="Close" data-i18n-aria-label="ov.hist.close" title="Close" data-i18n-title="ov.hist.close">×</button></div>
+<div class="mini"><span><b id="hist-m-total">—</b><span data-i18n="ov.hist.total">Total</span></span><span><b id="hist-m-per-day">—</b><span data-i18n="ov.hist.perDay">Per day</span></span><span><b id="hist-m-peak">—</b><span data-i18n="ov.hist.peakDay">Busiest day</span></span></div>
+<div class="row c11"><div><h4 data-i18n="ov.hist.eachDay">Each day</h4><div id="c-history-days"></div></div><div><h4 data-i18n="ov.hist.byDepartment">By department</h4><div id="hist-m-departments"></div></div></div>
+</div>
+</section>
 <section class="row c11">
 <div class="card"><h2 class="card-title"><i data-icon="layers"></i><span data-i18n="dash.goldDepartments">Admissions and mean stay per department</span><span class="tag">Gold · batch</span></h2><div id="g-departments"><p class="muted" data-i18n="index.loading">Loading</p></div><p class="muted small" id="gold-note"></p></div>
 <div class="card"><h2 class="card-title"><i data-icon="flask"></i><span data-i18n="dash.goldLabs">Lab tests outside the reference range</span><span class="tag">Gold · batch</span></h2><div id="g-labs"><p class="muted" data-i18n="index.loading">Loading</p></div><p class="muted small" id="layers-note"></p></div>
@@ -28,4 +42,4 @@
 <section class="card"><h2 class="card-title"><i data-icon="cut"></i><span data-i18n="index.surgery">Operations now</span><span class="muted small" id="surgery-summary"></span></h2><div id="surgeries"><p class="muted" data-i18n="index.loading">Loading</p></div></section>
 <details class="method"><summary data-i18n="index.howTitle">How visits are simulated</summary><p data-i18n="index.how1">The model is calibrated on published yearly figures of a large public general hospital in Hanoi (about 1.94 million visits and over 263,000 inpatient stays). The simulation averages 5,315 visits a day, with arrival times drawn per hour.</p><p data-i18n="index.how2">Floor plan, rooms, beds, staff rosters and patient codes are designed by the group.</p></details>
 </main>
-<script defer src="/i18n.js"></script><script defer src="/shared.js"></script><script defer src="/charts.js"></script><script defer src="/overview.js"></script></body></html>
+<script defer src="/i18n.js"></script><script defer src="/shared.js"></script><script defer src="/charts.js"></script><script defer src="/overview.js"></script><script defer src="/history.js"></script></body></html>

@@ -230,7 +230,7 @@ class Application:
         first = True
         while first or not self.stop.wait(interval):
             if first or time.monotonic() - self.last_visit < idle:
-                for name in ('today_counts', 'history', 'gold', 'rooms', 'surgeries'):
+                for name in ('today_counts', 'history', 'gold', 'gold_history', 'rooms', 'surgeries'):
                     try:
                         getattr(self, name)()
                     except Exception:  # noqa: BLE001 - a failed source is retried on the next round
@@ -504,6 +504,16 @@ class Application:
                         queried_at=datetime.now(timezone.utc).isoformat())
         return self.cached('gold',load,ttl=600,stale=True)
 
+    def gold_history(self):
+        """Admissions and discharges per day and department since the first batch day, from the
+        Lambda serving view: batch Gold up to its last day, live Gold after it (column source)."""
+        def load():
+            rows=self.sql("""SELECT CAST(date AS VARCHAR), department, admissions, discharges, source
+                FROM iceberg.gold.department_daily_unified ORDER BY 1, 2""")
+            return dict(rows=[[r[0],r[1],r[2] or 0,r[3] or 0,r[4]] for r in rows],
+                        queried_at=datetime.now(timezone.utc).isoformat())
+        return self.cached('gold-history',load,ttl=600,stale=True)
+
     def patient_record(self, patient_id):
         """Every visit of one patient: batch history (silver.encounters) and live visits (realtime_events).
 
@@ -733,6 +743,7 @@ class Handler(BaseHTTPRequestHandler):
                 params=parse_qs(path.query, max_num_fields=4)
                 result=app.live_feed({k:v[0] for k,v in params.items() if k in ('type','department')})
             elif path.path=='/api/event-rate': result=app.event_rate()
+            elif path.path=='/api/gold-history': result=app.gold_history()
             elif path.path=='/api/event-trace': result=app.event_trace(parse_qs(path.query).get('event_id',[''])[0])
             elif path.path=='/api/assistant/model': result=app.assistant_model()[1]
             elif path.path=='/api/assistant/predict':

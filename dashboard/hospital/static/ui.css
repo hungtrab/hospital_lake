@@ -100,3 +100,16 @@ details.more{margin-top:8px}details.more summary{cursor:pointer;color:#57707d;fo
 @keyframes down{0%,40%{color:#b91c1c;background:#fee2e2}100%{background:transparent}}
 .up,.down{border-radius:4px}.up{animation:up 2.4s ease-out}.down{animation:down 2.4s ease-out}
 @media (prefers-reduced-motion:reduce){.up{animation:none;color:#15803d}.down{animation:none;color:#b91c1c}}
+/* Interactive charts: instant tooltip, hover column, legend toggles, pickable columns */
+.chart-tip{position:fixed;z-index:50;pointer-events:none;background:#183343;color:#fff;font-size:12px;line-height:1.45;padding:7px 10px;border-radius:7px;white-space:pre-line;max-width:280px;box-shadow:0 6px 18px rgba(24,51,67,.25)}
+.chart .band{fill:transparent}.chart .band:hover,.chart .band:focus{fill:rgba(8,127,130,.08);outline:none}
+.chart .band.can-pick{cursor:pointer}.chart .band:focus-visible{stroke:#e7a641;stroke-width:2}
+.chart rect.picked{stroke:#183343;stroke-width:2}.chart .gap{fill:#cfdae0}.chart .divider{stroke:#8aa0ab;stroke-dasharray:4 3}.chart .tick.mark{fill:#57707d;font-weight:600}
+.legend button{all:unset;cursor:pointer;display:inline-flex;align-items:center;border-radius:5px;padding:1px 4px}.legend button:hover{background:#f0f5f7}
+.legend button[aria-pressed=false]{opacity:.4;text-decoration:line-through}.legend button:focus-visible{outline:2px solid #e7a641}
+.hbar[data-tip]{cursor:default}.hbar[data-tip]:hover span{color:#087f82}
+.gap-dot{background:#cfdae0}
+#history .card-title{flex-wrap:wrap}#history .seg{margin-left:auto}.small-seg button{padding:5px 11px;font-size:12px}
+.hist-mini{margin:4px 0 8px}.hist-detail{border-top:1px solid #eef2f4;margin-top:12px;padding-top:12px}
+.hist-detail h3{margin:0;font-size:16px}.hist-detail h4{margin:10px 0 6px;font-size:13px;color:#57707d;font-weight:600}
+.hist-detail>.spaced{display:flex;align-items:center;justify-content:space-between;gap:12px}
