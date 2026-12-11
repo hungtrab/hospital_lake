@@ -275,3 +275,29 @@ def test_icd_subset_matches_age_and_clinic_group():
                 assert group == 'Tim mạch'
                 observed += 1
         assert abs(observed / 20000 - expected) < .01
+
+
+def test_surgery_patients_have_one_operation_in_a_free_room_during_their_stay():
+    free, rooms = {}, {}
+    operated = 0
+    for day in ("2026-11-23", "2026-11-24"):
+        for visit in m.plan(day, 5315, 42, free):
+            kinds = [e["event_type"] for e in visit]
+            surgery = [e for e in visit if e["event_type"].startswith("SURGERY_")]
+            if not surgery:
+                continue
+            operated += 1
+            assert [e["event_type"] for e in surgery] == ["SURGERY_STARTED", "SURGERY_COMPLETED"]
+            admission = next(e for e in visit if e["event_type"] == "ADMISSION")
+            discharge = next(e for e in visit if e["event_type"] == "DISCHARGE")
+            assert admission["payload"]["department"] == "SURGERY"
+            assert admission["event_time"] < surgery[0]["event_time"] < surgery[1]["event_time"] <= discharge["event_time"]
+            room = surgery[0]["payload"]["operating_room"]
+            assert room == surgery[1]["payload"]["operating_room"]
+            assert all(not payload_values(json.dumps(e["payload"]), e["event_type"], 1)[-1] for e in surgery)
+            rooms.setdefault(room, []).append((surgery[0]["event_time"], surgery[1]["event_time"]))
+            assert "ADMISSION" in kinds
+    assert operated > 20
+    for slots in rooms.values():
+        slots.sort()
+        assert all(a[1] <= b[0] for a, b in zip(slots, slots[1:]))

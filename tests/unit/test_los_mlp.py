@@ -30,6 +30,17 @@ class LosMlpTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.spark.stop()
 
+    def test_classification_metrics_threshold_and_calibration(self):
+        from spark.ml.los_mlp import classification_metrics
+        rows = [(0.9, 1.0), (0.8, 1.0), (0.7, 0.0), (0.2, 1.0), (0.1, 0.0), (0.05, 0.0)]
+        m = classification_metrics(self.spark.createDataFrame(rows, "score double, label double"), "score")
+        self.assertAlmostEqual(m["precision"], 2 / 3)
+        self.assertAlmostEqual(m["recall"], 2 / 3)
+        self.assertAlmostEqual(m["f1"], 2 / 3)
+        self.assertEqual(sum(b["visits"] for b in m["calibration"]), 6)
+        top = next(b for b in m["calibration"] if b["bin"] == 9)
+        self.assertEqual((top["visits"], top["observed"]), (1, 1.0))
+
     def silver(self, visits=400):
         rng = random.Random(7)
         encounters, patients, labs, vitals = [], [], [], []

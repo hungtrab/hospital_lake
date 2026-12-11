@@ -34,6 +34,14 @@ DAY_SQL = "CAST(at_timezone(event_time, 'Asia/Ho_Chi_Minh') AS DATE)"
 
 # Batch generator patient IDs (silver.encounters); every other ID is a live visit.
 BATCH_PATIENT = re.compile(r'P[0-9]{1,12}')
+MONGO_RETRY_SECONDS = 30
+
+
+def started_at(value):
+    """Sort key for ISO times from Trino (fractional seconds) and MongoDB (none)."""
+    if not value:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    return datetime.fromisoformat(value.replace('Z', '+00:00'))
 # Bounds of the assistant form: the Silver validation rules where they exist
 # (spark/batch/bronze_to_silver.py), wide physical limits otherwise.
 ASSISTANT_LIMITS = {'age': (0, 110), 'heart_rate': (1, 300), 'spo2': (0, 100), 'systolic_bp': (1, 300),
@@ -300,16 +308,34 @@ class Application:
                 OFFSET {(int(page)-1)*size} ROWS LIMIT {size+int(paged)}""")
             keys = ['patient_id','encounter_id','department','last_event','event_time','status']
             items = [dict(zip(keys,row), **(identity(row[0]) if row[0] else {})) for row in rows[:size]]
+            # Handed-over and returning legacy patients keep their legacy name.
+            legacy = sorted({i['patient_id'] for i in items if BATCH_PATIENT.fullmatch(i['patient_id'] or '')})
+            if legacy:
+                names = {r[0]: r[1:] for r in self.sql("SELECT patient_id, full_name, gender, birth_year "
+                         "FROM iceberg.silver.patients WHERE patient_id IN ("
+                         + ','.join(f"'{p}'" for p in legacy) + ")")}
+                for item in items:
+                    if item['patient_id'] in names:
+                        item.update(zip(('full_name', 'gender', 'birth_year'), names[item['patient_id']]))
             return dict(items=items, more=len(rows)>size, as_of=as_of) if paged else items
 
         if not conditions and page == '1' and 'as_of' not in filters:
             return self.cached('patients-first' if paged else 'patients',load)
         return load()
 
+    def mongo_failed(self):
+        now = time.monotonic()
+        if now >= getattr(self, '_mongo_down_until', 0):  # a skipped call does not extend the pause
+            self._mongo_down_until = now + MONGO_RETRY_SECONDS
+
     def mongo_events(self):
         """The MongoDB events collection (read-only user), or None when MongoDB is not configured."""
         if not self.mongo_config:
             return None
+        # After a failure, skip MongoDB for MONGO_RETRY_SECONDS instead of waiting
+        # for its timeout on every request; the callers fall back to Trino.
+        if time.monotonic() < getattr(self, '_mongo_down_until', 0):
+            raise ConnectionError('MongoDB failed recently; using the lakehouse')
         if self._mongo is None:
             self._mongo = mongo_store.connect(self.mongo_config, timeout_ms=3000)
         return self._mongo[self.mongo_config['database']][mongo_store.COLLECTION]
@@ -324,6 +350,7 @@ class Application:
             if rows:
                 return rows
         except Exception:  # noqa: BLE001 - MongoDB is a serving copy; Iceberg still answers
+            self.mongo_failed()
             LOG.exception('MongoDB journey lookup failed; reading the lakehouse instead')
         rows=self.sql(f"""WITH events AS (SELECT * FROM iceberg.silver.realtime_events WHERE encounter_id='{encounter}'),
             payload AS (SELECT _event_id, json_extract(try(json_parse(from_utf8(raw_payload))), '$.payload') p
@@ -346,10 +373,42 @@ class Application:
                 if events is not None:
                     return snapshot(self.daily.profile, room_rows(events))
             except Exception:  # noqa: BLE001 - MongoDB is a serving copy; Iceberg still answers
+                self.mongo_failed()
                 LOG.exception('MongoDB room lookup failed; reading the lakehouse instead')
             sql = (ROOT/'sql/trino/live_room_occupancy.sql').read_text()
             return snapshot(self.daily.profile, self.sql(sql))
         return self.cached('rooms', load)
+
+    def surgeries(self):
+        """Operations of the last 12 hours: which rooms are operating now (live layer)."""
+        def load():
+            now = datetime.now(timezone.utc)
+            since = now - timedelta(hours=12)
+            try:
+                events = self.mongo_events()
+                if events is not None:
+                    items = mongo_store.surgeries(events, since, now)
+                    if items:  # an empty answer may be MongoDB lagging: Trino checks
+                        return dict(as_of=now.isoformat(), source='mongodb', items=items)
+            except Exception:  # noqa: BLE001 - MongoDB is a serving copy; Iceberg still answers
+                self.mongo_failed()
+                LOG.exception('MongoDB surgery lookup failed; reading the lakehouse instead')
+            # The ledger has no room column: the fallback lists the operations without rooms.
+            rows = self.sql(f"""SELECT encounter_id, max(patient_id),
+                to_iso8601(min(event_time) FILTER (WHERE event_type='SURGERY_STARTED')),
+                to_iso8601(max(event_time) FILTER (WHERE event_type='SURGERY_COMPLETED'))
+                FROM iceberg.silver.realtime_events
+                WHERE event_type IN ('SURGERY_STARTED','SURGERY_COMPLETED')
+                AND event_time >= from_iso8601_timestamp('{since.isoformat()}')
+                GROUP BY encounter_id""")
+            # Same overdue rule as MongoDB, with its default of 240 + 60 minutes.
+            items = [dict(encounter_id=r[0], patient_id=r[1], operating_room=None, started=r[2],
+                          planned_minutes=None, ended=r[3], status='completed' if r[3] else
+                          'in_progress' if now <= started_at(r[2]) + timedelta(minutes=300) else 'overdue')
+                     for r in rows if r[2]]
+            items.sort(key=lambda r: (r['status'] != 'in_progress', r['started']))
+            return dict(as_of=now.isoformat(), source='trino', items=items)
+        return self.cached('surgeries', load)
 
     def history(self):
         def load():
@@ -381,20 +440,44 @@ class Application:
         return self.cached('gold',load,ttl=600)
 
     def patient_record(self, patient_id):
-        """Every visit of one patient: batch history (silver.encounters) or live visits (realtime_events)."""
+        """Every visit of one patient: batch history (silver.encounters) and live visits (realtime_events).
+
+        A legacy code reads both sources (handed-over and returning patients); a live code only the ledger."""
         patient_id = patient_id.strip().upper()
         if patient_id.startswith('BN-'):
             patient_id = 'P-VISIT-' + patient_id[3:]
         if not re.fullmatch(r'[A-Z0-9_-]{1,64}', patient_id):
             raise ValueError('Mã bệnh nhân không hợp lệ.')
         batch = bool(BATCH_PATIENT.fullmatch(patient_id))
-        sql = ((ROOT/'sql/trino/patient_record.sql').read_text().replace('{patient_id}', patient_id)
-               .replace('{batch}', 'TRUE' if batch else 'FALSE').replace('{live}', 'FALSE' if batch else 'TRUE'))
-        rows = self.sql(sql)
+        # Live visits come from one indexed MongoDB lookup; Trino scans the
+        # event ledger only when MongoDB cannot answer.
+        live = None
+        try:
+            events = self.mongo_events()
+            live = mongo_store.patient_visits(events, patient_id) if events is not None else None
+            if live == [] and not batch:
+                live = None  # MongoDB may lag the ledger: let Trino answer a live code
+            # A legacy code with no live visit keeps the MongoDB answer: most legacy
+            # patients never come back, and scanning the ledger costs about 19 s.
+        except Exception:  # noqa: BLE001 - MongoDB is a serving copy; Iceberg still answers
+            self.mongo_failed()
+            LOG.exception('MongoDB patient lookup failed; reading the lakehouse instead')
+        rows = []
+        if batch or live is None:
+            sql = ((ROOT/'sql/trino/patient_record.sql').read_text().replace('{patient_id}', patient_id)
+                   .replace('{batch}', 'TRUE' if batch else 'FALSE')
+                   .replace('{live}', 'TRUE' if live is None else 'FALSE'))
+            rows = self.sql(sql)
         keys = ['source', 'encounter_id', 'encounter_type', 'department', 'started', 'ended', 'status']
         visits = [dict(zip(keys, row[:7])) for row in rows]
+        if live is not None:
+            continued = {v['encounter_id'] for v in live}
+            for visit in visits:
+                if visit['status'] == 'open' and visit['encounter_id'] in continued:
+                    visit['status'] = 'handed_over'
+            visits = sorted(visits + live, key=lambda v: started_at(v['started']), reverse=True)[:200]
         person = dict(full_name=rows[0][7], gender=rows[0][8], birth_year=rows[0][9]) if batch and rows else None
-        if not batch and rows:
+        if not batch and visits:
             person = identity(patient_id)
         return dict(patient_id=patient_id, source='batch' if batch else 'live', person=person, visits=visits,
                     queried_at=datetime.now(timezone.utc).isoformat())
@@ -527,6 +610,7 @@ class Handler(BaseHTTPRequestHandler):
                     result=dict(result,charts=charts)
             elif path.path=='/api/manual': result=manual_visits.listing(app.daily)
             elif path.path=='/api/rooms': result=app.rooms()
+            elif path.path=='/api/surgeries': result=app.surgeries()
             elif path.path=='/api/patients':
                 params = parse_qs(path.query, max_num_fields=12)
                 result=app.patients({k:v[0] for k,v in params.items()})

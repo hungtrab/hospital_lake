@@ -19,6 +19,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_active_patient ON manual_visits(patient
 CREATE TABLE IF NOT EXISTS manual_commands (
     request_id TEXT PRIMARY KEY, command TEXT NOT NULL, result TEXT NOT NULL);
 """
+UNDO_WINDOW = timedelta(minutes=10)
+
+
 class Conflict(ValueError):
     """The requested change cannot be applied to the current visit."""
 
@@ -52,7 +55,7 @@ def submit(service, body, now=None):
         raise ValueError('Yêu cầu phải là một đối tượng JSON.')
     action = body.get('action')
     fields = {'admit': {'code', 'department'}, 'transfer': {'encounter_id', 'revision', 'department'},
-              'discharge': {'encounter_id', 'revision'}}
+              'discharge': {'encounter_id', 'revision'}, 'undo': {'encounter_id', 'revision'}}
     details = {k: body[k] for k in ('age_years', 'condition_group') if k in body and action == 'admit'}
     if not isinstance(action, str) or action not in fields or set(body) != fields[action] | details.keys() | {'request_id', 'action'}:
         raise ValueError('Thao tác hoặc trường nhập không hợp lệ.')
@@ -66,7 +69,7 @@ def submit(service, body, now=None):
     if not hospital:
         raise ValueError('Cấu hình bệnh viện hiện tại chưa có sơ đồ giường.')
     ward = body.get('department')
-    if action != 'discharge' and (not isinstance(ward, str) or ward not in hospital.beds):
+    if action not in ('discharge', 'undo') and (not isinstance(ward, str) or ward not in hospital.beds):
         raise ValueError('Chọn một khoa có giường nội trú.')
     if action == 'admit':
         if 'age_years' in details and (type(details['age_years']) is not int or not 0 <= details['age_years'] <= 110):
@@ -104,7 +107,29 @@ def submit(service, body, now=None):
                 raise Conflict('Khoa tiếp nhận phải khác khoa hiện tại.')
 
         at = iso(now)
-        if action == 'discharge':
+        if action == 'undo':
+            # Events are never changed: a compensating event reverses the last
+            # admission or transfer, marked as a correction, within UNDO_WINDOW.
+            if now - datetime.fromisoformat(visit['updated_at'].replace('Z', '+00:00')) > UNDO_WINDOW:
+                raise Conflict('Chỉ hoàn tác được trong 10 phút sau thao tác.')
+            last = db.execute("SELECT body FROM outbox WHERE event_id GLOB ? ORDER BY event_id DESC LIMIT 1",
+                              (f"MAN-{encounter}-{visit['revision']:010}-*",)).fetchone()
+            last = json.loads(last[0]) if last else {}
+            if last.get('payload', {}).get('correction'):
+                raise Conflict('Thao tác gần nhất đã là một lần hoàn tác.')
+            if visit['revision'] == 1:
+                ward, bed = visit['department'], None
+                changes = [('BED_RELEASED', dict(bed_id=visit['bed_id'], correction='admission_entered_in_error')),
+                           ('DISCHARGE', dict(correction='admission_entered_in_error'))]
+            elif last.get('event_type') == 'TRANSFER' and last['payload'].get('from_department') in hospital.beds:
+                ward = last['payload']['from_department']
+                bed = choose_bed(db, hospital, ward, now)
+                changes = [('TRANSFER', dict(from_bed_id=visit['bed_id'], to_bed_id=bed,
+                                             from_department=visit['department'],
+                                             correction='transfer_entered_in_error'))]
+            else:
+                raise Conflict('Thao tác gần nhất không hoàn tác được.')
+        elif action == 'discharge':
             ward, bed = visit['department'], None
             changes = [('BED_RELEASED', dict(bed_id=visit['bed_id'])), ('DISCHARGE', {})]
         else:

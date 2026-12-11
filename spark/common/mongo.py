@@ -8,7 +8,7 @@ document and never changes the first one.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import os
 import urllib.parse
@@ -142,3 +142,60 @@ def journey(collection, encounter_id: str, limit: int = 100) -> list[dict]:
                 None if value is None else str(value))
         rows.append(row)
     return rows
+
+
+def _iso(value):
+    return value.isoformat().replace("+00:00", "Z") if isinstance(value, datetime) else value
+
+
+def patient_visits(collection, patient_id: str, limit: int = 5000) -> list[dict]:
+    """Live visits of one patient from the indexed events, with the rules of
+    sql/trino/patient_record.sql (CTE ``live``), newest first."""
+    visits: dict = {}
+    for doc in (collection.find({"patient_id": patient_id, "encounter_id": {"$ne": None}})
+                .sort([("event_time", 1), ("_id", 1)]).limit(limit)):
+        visit = visits.setdefault(doc["encounter_id"], {"types": set(), "department": None,
+                                                        "started": doc.get("event_time"), "ended": None})
+        kind = doc.get("event_type")
+        visit["types"].add(kind)
+        if doc.get("department"):
+            visit["department"] = doc["department"]
+        if kind in ("DISCHARGE", "OUTPATIENT_COMPLETED"):
+            visit["ended"] = doc.get("event_time")
+    rows = []
+    for encounter, visit in visits.items():
+        types, department = visit["types"], visit["department"]
+        encounter_type = ("outpatient" if "ADMISSION" not in types else
+                          "icu" if department == "ICU" else "emergency" if department == "EMERGENCY" else "inpatient")
+        status = next((state for kind, state in (("DISCHARGE", "discharged"), ("ADMISSION", "inpatient"),
+                                                 ("OUTPATIENT_COMPLETED", "completed"),
+                                                 ("CONSULTATION_STARTED", "consulting")) if kind in types), "waiting")
+        rows.append(dict(source="live", encounter_id=encounter, encounter_type=encounter_type, department=department,
+                         started=_iso(visit["started"]), ended=_iso(visit["ended"]), status=status))
+    return sorted(rows, key=lambda r: (r["started"] or ""), reverse=True)
+
+
+def surgeries(collection, since: datetime, now: datetime) -> list[dict]:
+    """Operations started since ``since`` with their state at ``now`` (in_progress, overdue or completed)."""
+    visits: dict = {}
+    for doc in (collection.find({"event_type": {"$in": ["SURGERY_STARTED", "SURGERY_COMPLETED"]},
+                                 "event_time": {"$gte": since, "$lte": now}})
+                .sort([("event_time", 1), ("_id", 1)])):
+        payload = doc.get("payload") or {}
+        visit = visits.setdefault(doc["encounter_id"], {"encounter_id": doc["encounter_id"],
+                                                        "patient_id": doc.get("patient_id")})
+        if doc.get("event_type") == "SURGERY_STARTED":
+            visit.update(operating_room=payload.get("operating_room"), started=_iso(doc.get("event_time")),
+                         planned_minutes=payload.get("planned_minutes"), ended=None)
+        else:
+            visit["ended"] = _iso(doc.get("event_time"))
+    def state(visit):
+        if visit.get("ended"):
+            return "completed"
+        # A lost or rejected completion must not keep a room busy for 12 hours:
+        # one hour past the planned end, the operation is reported as overdue.
+        started = datetime.fromisoformat(visit["started"].replace("Z", "+00:00"))
+        planned = (visit.get("planned_minutes") or 240) + 60
+        return "in_progress" if now <= started + timedelta(minutes=planned) else "overdue"
+    rows = [dict(v, status=state(v)) for v in visits.values() if "started" in v]
+    return sorted(rows, key=lambda r: (r["status"] != "in_progress", r["operating_room"] or ""))

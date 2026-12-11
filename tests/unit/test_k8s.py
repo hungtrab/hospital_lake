@@ -78,3 +78,17 @@ def test_close_run_rejects_unsafe_run_ids_and_skips_empty_runs():
     with patch.object(k8s, 'kubectl', return_value='') as kubectl:
         k8s.close_run('261205123013')
     assert kubectl.call_count == 1
+
+
+def test_handover_selects_one_patient_group_and_pipes_to_the_simulator():
+    visits = 'V\tE0000000000007\tP00000007\ticu\tICU\t2026-08-30 10:00:00.000000 UTC\n'
+    patients = 'P\tP00000007\nP\tP00000007\n'
+    with patch.object(k8s, 'kubectl', side_effect=[visits, patients, None]) as kubectl:
+        k8s.handover()
+    first, second = (c.args[-1] for c in kubectl.call_args_list[:2])
+    assert 'discharge_time IS NULL' in first and k8s.HANDOVER_SHARD in first
+    assert 'silver.patients' in second and k8s.HANDOVER_SHARD in second
+    args, kwargs = kubectl.call_args_list[2]
+    assert args[:3] == ('exec', '-i', 'deploy/hospital-api')
+    assert args[-1] == 'generators.stream_generator.handover'
+    assert kwargs['body'].splitlines()[0].startswith('V\tE0000000000007')

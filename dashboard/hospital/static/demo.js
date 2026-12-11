@@ -36,6 +36,8 @@ function flowButtons() {
   $('step-admit').disabled = !!stay;
   $('step-transfer').disabled = !stay || stay.department === 'ICU' || !stay.bed_id;
   $('step-discharge').disabled = !stay || !stay.bed_id;
+  // An admission or transfer entered by mistake can be reversed for 10 minutes (server checks).
+  if ($('step-undo')) $('step-undo').disabled = !stay || !stay.bed_id || Date.now() - new Date(stay.updated_at) > 600000;
   $('flow-state').textContent = stay ? [stay.full_name, stay.patient_id, departmentName(stay.department), stay.bed_id || t('manual.discharged')].filter(Boolean).join(' · ') : '';
 }
 let journeyBusy = false;
@@ -65,6 +67,7 @@ if ($('step-admit')) $('step-admit').onclick = () => {
   step(body);
 };
 if ($('step-transfer')) $('step-transfer').onclick = () => step({action: 'transfer', encounter_id: stay.encounter_id, revision: stay.revision, department: 'ICU'});
+if ($('step-undo')) $('step-undo').onclick = () => step({action: 'undo', encounter_id: stay.encounter_id, revision: stay.revision});
 if ($('step-discharge')) $('step-discharge').onclick = () => step({action: 'discharge', encounter_id: stay.encounter_id, revision: stay.revision});
 
 // --- 2. batch ----------------------------------------------------------------------

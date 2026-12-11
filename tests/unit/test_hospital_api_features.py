@@ -1,5 +1,6 @@
 """Website API: update schedule, patient record query, and the long-stay assistant inputs."""
 import unittest
+import unittest.mock
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -64,7 +65,7 @@ class PatientRecordTests(unittest.TestCase):
         app = bare_app(sql=lambda sql: self.queries.append(sql) or rows)
         return server.Application.patient_record(app, patient_id)
 
-    def test_batch_code_reads_only_the_batch_history(self):
+    def test_batch_code_reads_the_batch_history_and_the_live_ledger(self):
         data = self.record(" p00000005 ", [["batch", "E1", "icu", "ICU", "2026-01-01T00:00:00Z",
                                             "2026-01-03T00:00:00Z", "discharged", "Synthetic Name", "F", 1990]])
         self.assertEqual((data["patient_id"], data["source"]), ("P00000005", "batch"))
@@ -72,7 +73,8 @@ class PatientRecordTests(unittest.TestCase):
         self.assertEqual(data["visits"][0]["status"], "discharged")
         sql = self.queries[0]
         self.assertIn("FROM iceberg.silver.encounters WHERE TRUE AND patient_id = 'P00000005'", sql)
-        self.assertIn("WHERE FALSE AND patient_id = 'P00000005' AND encounter_id IS NOT NULL", sql)
+        self.assertIn("WHERE TRUE AND patient_id = 'P00000005' AND encounter_id IS NOT NULL", sql)
+        self.assertIn("'handed_over'", sql)
 
     def test_live_code_reads_only_the_event_ledger(self):
         data = self.record("P-BM-20261205-W6528", [["live", "E-BM-20261205-W6528", "inpatient", "SURGERY",
@@ -81,6 +83,42 @@ class PatientRecordTests(unittest.TestCase):
         self.assertIn("full_name", data["person"])   # synthetic identity derived from the code
         self.assertIn("WHERE TRUE AND patient_id = 'P-BM-20261205-W6528' AND encounter_id", self.queries[0])
         self.assertIn("FROM iceberg.silver.encounters WHERE FALSE", self.queries[0])
+
+    def mongo(self, docs):
+        class Cursor(list):
+            def sort(self, keys): return Cursor(sorted(self, key=lambda d: (d["event_time"], d["_id"])))
+            def limit(self, n): return Cursor(self[:n])
+        class Collection:
+            def find(self, query):
+                return Cursor(d for d in docs if d["patient_id"] == query["patient_id"] and d.get("encounter_id"))
+        return lambda: Collection()
+
+    def test_handed_over_patient_reads_live_visits_from_mongodb(self):
+        from datetime import datetime, timezone
+        at = lambda h: datetime(2026, 12, 11, h, tzinfo=timezone.utc)
+        docs = [dict(_id="HO-E7-01", event_type="ADMISSION", event_time=at(7), patient_id="P00000007",
+                     encounter_id="E7", department="ICU"),
+                dict(_id="HO-E7-02", event_type="BED_ASSIGNED", event_time=at(7), patient_id="P00000007",
+                     encounter_id="E7", department="ICU"),
+                dict(_id="X-01", event_type="ADMISSION", event_time=at(8), patient_id="P-OTHER",
+                     encounter_id="E9", department="ICU")]
+        app = bare_app(sql=lambda sql: self.queries.append(sql) or [
+            ["batch", "E7", "icu", "ICU", "2026-08-30T10:00:00Z", None, "open", "Synthetic Name", "F", 1950]],
+            mongo_events=self.mongo(docs))
+        data = server.Application.patient_record(app, "P00000007")
+        self.assertEqual([(v["source"], v["status"]) for v in data["visits"]],
+                         [("live", "inpatient"), ("batch", "handed_over")])
+        self.assertEqual(data["visits"][0]["encounter_type"], "icu")
+        self.assertIn("WHERE FALSE AND patient_id = 'P00000007' AND encounter_id", self.queries[0])
+
+    def test_live_code_needs_no_trino_when_mongodb_answers(self):
+        from datetime import datetime, timezone
+        docs = [dict(_id="V-01", event_type="CONSULTATION_STARTED", patient_id="P-BM-1", encounter_id="E-BM-1",
+                     event_time=datetime(2026, 12, 11, 7, tzinfo=timezone.utc), department=None)]
+        app = bare_app(sql=lambda sql: self.fail("Trino was queried"), mongo_events=self.mongo(docs))
+        data = server.Application.patient_record(app, "P-BM-1")
+        self.assertEqual(data["visits"][0]["status"], "consulting")
+        self.assertIn("full_name", data["person"])
 
     def test_unknown_code_has_no_person(self):
         self.assertEqual(self.record("P-BM-NOBODY", [])["person"], None)
@@ -112,3 +150,88 @@ class AssistantInputTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PatientListTests(unittest.TestCase):
+    def test_returning_legacy_patient_keeps_the_legacy_name(self):
+        queries = []
+        def sql(text):
+            queries.append(text)
+            if 'silver.patients' in text:
+                return [["P00000007", "Legacy Name", "F", 1950]]
+            return [["P00000007", "E-BM-1", "ICU", "ADMISSION", "2026-12-11T07:00:00Z", "inpatient"],
+                    ["P-BM-2", "E-BM-2", "ICU", "ADMISSION", "2026-12-11T07:00:00Z", "inpatient"]]
+        app = bare_app(sql=sql)
+        items = server.Application.patients(app, {"q": "E-BM"})
+        items = items["items"] if isinstance(items, dict) else items
+        self.assertEqual(items[0]["full_name"], "Legacy Name")
+        self.assertNotEqual(items[1]["full_name"], "Legacy Name")
+        self.assertIn("patient_id IN ('P00000007')", queries[-1])
+
+    def test_empty_mongodb_answer_for_a_live_code_falls_back_to_trino(self):
+        class Empty:
+            def find(self, query):
+                class Cursor(list):
+                    def sort(self, keys): return self
+                    def limit(self, n): return self
+                return Cursor()
+        queries = []
+        app = bare_app(sql=lambda s: queries.append(s) or [], mongo_events=lambda: Empty())
+        server.Application.patient_record(app, "P-BM-1")
+        self.assertIn("WHERE TRUE AND patient_id = 'P-BM-1' AND encounter_id", queries[0])
+
+
+class SurgeryTests(unittest.TestCase):
+    def test_operations_in_progress_come_first_with_their_room(self):
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone.utc)
+        docs = [dict(_id="A-1", event_type="SURGERY_STARTED", encounter_id="E-A", patient_id="P-A",
+                     event_time=now - timedelta(hours=3), payload=dict(operating_room="OR-02", planned_minutes=60)),
+                dict(_id="A-2", event_type="SURGERY_COMPLETED", encounter_id="E-A", patient_id="P-A",
+                     event_time=now - timedelta(hours=2), payload=dict(operating_room="OR-02")),
+                dict(_id="B-1", event_type="SURGERY_STARTED", encounter_id="E-B", patient_id="P-B",
+                     event_time=now - timedelta(minutes=30), payload=dict(operating_room="OR-07", planned_minutes=90))]
+        class Cursor(list):
+            def sort(self, keys): return Cursor(sorted(self, key=lambda d: (d["event_time"], d["_id"])))
+        class Collection:
+            def find(self, query):
+                return Cursor(d for d in docs if d["event_type"] in query["event_type"]["$in"]
+                              and query["event_time"]["$gte"] <= d["event_time"] <= query["event_time"]["$lte"])
+        app = bare_app(mongo_events=lambda: Collection(), sql=lambda s: self.fail("Trino was queried"))
+        data = server.Application.surgeries(app)
+        self.assertEqual([(i["operating_room"], i["status"]) for i in data["items"]],
+                         [("OR-07", "in_progress"), ("OR-02", "completed")])
+        self.assertEqual(data["source"], "mongodb")
+
+
+class MongoFallbackTests(unittest.TestCase):
+    def test_a_failed_mongodb_is_skipped_for_a_while_then_retried(self):
+        calls = []
+        app = bare_app(mongo_config={"database": "hospital"}, _mongo=None)
+        def connect(config, timeout_ms):
+            calls.append(1); raise ConnectionError("down")
+        with unittest.mock.patch.object(server.mongo_store, "connect", connect), \
+             unittest.mock.patch.object(server.time, "monotonic", side_effect=[100, 100, 101, 101, 131, 131]):
+            for _ in range(3):
+                try:
+                    server.Application.mongo_events(app)
+                except ConnectionError:
+                    server.Application.mongo_failed(app)
+        self.assertEqual(len(calls), 2)  # first call, skipped call, retry after 30 s
+
+    def test_empty_surgery_answer_is_checked_with_trino_and_overdue_is_not_running(self):
+        from datetime import datetime, timedelta, timezone
+        from spark.common import mongo
+        now = datetime.now(timezone.utc)
+        docs = [dict(_id="O-1", event_type="SURGERY_STARTED", encounter_id="E-O", patient_id="P-O",
+                     event_time=now - timedelta(hours=5), payload=dict(operating_room="OR-01", planned_minutes=60))]
+        class Cursor(list):
+            def sort(self, keys): return self
+        class Collection:
+            def find(self, query): return Cursor(docs)
+        self.assertEqual(mongo.surgeries(Collection(), now - timedelta(hours=12), now)[0]["status"], "overdue")
+        class Empty:
+            def find(self, query): return Cursor()
+        queries = []
+        app = bare_app(mongo_events=lambda: Empty(), sql=lambda s: queries.append(s) or [])
+        self.assertEqual(server.Application.surgeries(app)["source"], "trino")

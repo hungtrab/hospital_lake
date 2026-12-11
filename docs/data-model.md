@@ -411,6 +411,16 @@ replaced without accumulating rows or changing upstream entity partitions.
 The live provincial profile records outpatient visits with `PATIENT_REGISTERED`,
 `VITAL_MEASUREMENT`, `CONSULTATION_STARTED` and optionally `LAB_RESULT`.
 `OUTPATIENT_COMPLETED` ends an outpatient visit. Inpatients continue with
-admission, bed assignment, release and discharge. The event payload carries
+admission, bed assignment, release and discharge. In the `bach-mai-v1` profile a
+SURGERY inpatient also has one operation, `SURGERY_STARTED` (`operating_room`,
+`planned_minutes`) and `SURGERY_COMPLETED`, 1 to 6 hours after admission in the
+first free of 30 operating rooms (a team assumption, `operating_rooms` in
+`provincial.py`); it is skipped when the room queue would end it after the
+discharge. The stream rejects a surgery event without a department or room
+(`MISSING_OPERATING_ROOM`). `/api/surgeries` lists the operations of the last
+12 hours from MongoDB (Trino when MongoDB fails or returns none). An operation
+with no completion one hour after its planned end (240 minutes when unknown) is
+`overdue`; the overview shows it with a warning. A desk entry can be undone within 10 minutes; the undo
+is a compensating event with `correction` in its payload. The event payload carries
 `specialty` and, when applicable, room, nurse and doctor IDs and wait duration.
 The dashboard joins the Silver ledger to the original Bronze payload by event ID.

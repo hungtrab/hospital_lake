@@ -158,15 +158,28 @@ def baseline_rates(train):
 
 
 def classification_metrics(frame, score):
-    """ROC AUC, accuracy at 0.5 and Brier score of a probability column against label."""
+    """ROC AUC; accuracy, precision, recall and F1 at 0.5; Brier score; calibration bins."""
     from pyspark.ml.evaluation import BinaryClassificationEvaluator
     from pyspark.sql import functions as F
 
     auc = BinaryClassificationEvaluator(rawPredictionCol=score, labelCol="label",
                                         metricName="areaUnderROC").evaluate(frame)
-    row = frame.agg(F.avg(((F.col(score) >= 0.5).cast("double") == F.col("label")).cast("double")).alias("accuracy"),
-                    F.avg((F.col(score) - F.col("label")) ** 2).alias("brier")).first()
-    return {"auc": float(auc), "accuracy": float(row.accuracy), "brier": float(row.brier)}
+    predicted = (F.col(score) >= 0.5).cast("double")
+    row = frame.agg(F.avg((predicted == F.col("label")).cast("double")).alias("accuracy"),
+                    F.avg((F.col(score) - F.col("label")) ** 2).alias("brier"),
+                    F.sum(predicted * F.col("label")).alias("tp"), F.sum(predicted).alias("flagged"),
+                    F.sum("label").alias("positives")).first()
+    precision = float(row.tp / row.flagged) if row.flagged else None
+    recall = float(row.tp / row.positives) if row.positives else None
+    f1 = 2 * precision * recall / (precision + recall) if precision and recall else None
+    # Calibration: mean predicted probability against the observed rate in ten bins.
+    bins = (frame.groupBy(F.least(F.floor(F.col(score) * 10), F.lit(9)).alias("bin"))
+            .agg(F.count(F.lit(1)).alias("visits"), F.avg(score).alias("predicted"), F.avg("label").alias("observed"))
+            .orderBy("bin").collect())
+    return {"auc": float(auc), "accuracy": float(row.accuracy), "brier": float(row.brier),
+            "precision": precision, "recall": recall, "f1": f1,
+            "calibration": [{"bin": int(b.bin), "visits": int(b.visits), "predicted": float(b.predicted),
+                             "observed": float(b.observed)} for b in bins]}
 
 
 def check_export(model, scored_test, rows=500):
