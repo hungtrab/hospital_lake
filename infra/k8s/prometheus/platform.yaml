@@ -9,7 +9,8 @@ spec:
   resources:
     requests:
       # 2Gi filled up with 7 days of metrics on GKE (2026-12-10). Kubernetes can
-      # grow a claim but never shrink it, so this value only ever goes up.
+      # grow a claim but never shrink it, so this value only ever goes up:
+      # applying an older 2Gi manifest over the live 4Gi claim is rejected.
       storage: 4Gi
 ---
 apiVersion: v1

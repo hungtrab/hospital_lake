@@ -1,5 +1,23 @@
 # HospitalLake: tiến độ dự án
 
+## 24/11/2026 — tạm dừng ghi dữ liệu do ổ đĩa gần đầy
+
+Sau lần khởi động VPS ngày 24/11, GDM, Docker và các dịch vụ `hospital-live` đều hoạt động. Mô phỏng `bach-mai-v1` đã bật với lịch 5.315 lượt/ngày; API ghi nhận sự kiện gần nhất lúc 18:57:43 giờ Việt Nam. `STREAM_TRIGGER` là 60 giây và Spark đã chạy tiếp từ checkpoint.
+
+Đo lúc khoảng 18:58 cho thấy phân vùng `/` còn 21 GB trống trên 226 GB (91% đã dùng). Warehouse MinIO chiếm 58,2 GB: 42,1 GB Silver, 16,0 GB Bronze và khoảng 14 MB Gold. Ngày 21/11 warehouse còn 12,3 GB, tăng khoảng 45,9 GB trong ba ngày. Để tránh ghi thêm dữ liệu khi dung lượng gần cạn, lúc 18:58 đã tắt mô phỏng bằng API và dừng hai job Spark `stream` và `live-batch`. API, Kafka, ClickHouse, MinIO, Grafana, Prometheus, Trino và Iceberg REST vẫn chạy; dashboard còn phục vụ dữ liệu đã có nhưng biểu đồ realtime không còn cập nhật.
+
+API xác nhận `simulation.enabled=false`, không có lỗi producer và tổng outbox tại thời điểm dừng là 89.617 sự kiện. Stream dừng bằng SIGTERM (mã thoát 143). Job Gold gần nhất đã hoàn tất với `exit_code=0`; job mới sau đó bị kết thúc cùng lúc dừng container `live-batch` (mã 137, `OOMKilled=false`). Không xóa dữ liệu Iceberg, Kafka hay volume trong lần dừng này. Dịch vụ có thể khởi động lại sau khi đã kiểm tra và xử lý tăng trưởng dữ liệu.
+
+Kho MinIO tăng nhanh cần được điều tra trước khi bật mô phỏng lại. Chưa xác nhận retention hoặc expire Iceberg snapshot nào đang chạy định kỳ trên VPS. Việc tiếp theo là xác định bảng và metadata gây tăng dung lượng, thống nhất thời gian giữ lịch sử, rồi thử maintenance có kiểm tra số dòng và khả năng truy vấn trước khi xóa dữ liệu. Toàn bộ bệnh nhân trong luồng là dữ liệu tổng hợp.
+
+## 21/11/2026 — khôi phục dung lượng VPS và gộp PR
+
+Phân vùng gốc từng đầy 100%, còn 0 byte. Log ghi nhận lỗi “No space left on device” và GNOME Display Manager không khởi động được. RAM khi kiểm tra còn khoảng 13 GB khả dụng, nên lỗi khởi động ở lần đó gắn với hết dung lượng ổ đĩa. Sau khi dọn dung lượng, Docker tự chạy lại sau reboot ngày 21/11 nhưng GDM vẫn `failed` ở lần kiểm tra đầu tiên. Lần reboot ngày 24/11 sau đó đã khởi động GDM thành công và phiên đăng nhập desktop được mở.
+
+Theo lựa chọn của người dùng, đã tạo 8 gói `.tar.zst` cho 65 Docker image không có container tham chiếu, tổng khoảng 12,27 GiB nén. Các gói được kiểm tra SHA-256, hai tag `litcode-runner` đã được nạp thử và đối chiếu đúng ID gốc. Image đang được container dùng và volume dữ liệu không bị xóa. Bản nén nằm trên cùng ổ của VPS tại `~/docker-image-backups/2026-11-21-unused/`, kèm `inventory.tsv`, `SHA256SUMS`, `archive.log` và README hướng dẫn khôi phục. README cũng được lưu trên máy phát triển tại `~/Documents/homecoming-docker-restore-2026-11-21.md`. Sau đợt dọn, ổ còn khoảng 56 GiB trống; đến lần kiểm tra ngày 24/11 chỉ còn 23 GiB. Bản nén trên cùng ổ giúp khôi phục image khi tag đã bị gỡ, nhưng không phải bản sao ngoài máy nếu toàn bộ ổ hỏng.
+
+PR #31 đã được merge vào `main` tại `998be16`. PR #32 đã được audit độc lập `gpt-6.1-sol/high` với kết quả **PASS** rồi merge tại `50ccc93`. Kiểm tra PR #31 trên cụm kind cục bộ xác nhận Grafana truy vấn được ClickHouse, Prometheus scrape thành công, tài khoản Grafana chỉ đọc bị từ chối khi ghi, đổi mật khẩu hoạt động và dữ liệu ClickHouse còn nguyên sau khi pod thay thế. Full suite trên bản phát hành: 284 unit tests và 160 subtests đạt; 14 integration tests đạt, 17 trường hợp cần dịch vụ riêng được skip; 10 Worker tests và browser fixture đạt. Phần audit không chứng nhận lại benchmark, triển khai production hoặc toàn bộ gate streaming trên Kubernetes.
+
 ## 20/11 — biểu đồ theo giờ, thời gian chờ và nhóm người bệnh
 
 Dashboard có bốn biểu đồ cho ngày hiện tại theo giờ Hà Nội. Trino đếm sự kiện Silver, lấy tuổi, nhóm bệnh và thời gian chờ từ bản tin Bronze tương ứng. Phát lại bản tin giữ nguyên số đếm. Thiếu trường hoặc có nhiều giá trị mâu thuẫn được hiển thị riêng. Cùng yêu cầu đọc tổng quan của Dashboard lấy thêm bản số liệu biểu đồ được lưu đệm 90 giây.
@@ -96,9 +114,12 @@ Cloudflare Worker gọi API qua VPC service/Tunnel riêng; database chỉ mở l
 
 - Đã tích hợp helper clinical metrics/ClickHouse của TV2–TV3 và manifest quan sát
   của TV4; luồng live giữ một writer `realtime_aggregates.py`, không chạy hai sink.
-- Mô phỏng 100 lượt/ngày từ **21/11**, hiện **tạm dừng**. Đăng ký → nhập viện →
-  xét nghiệm/chỉ số → chuyển khoa → xuất viện; có nằm qua đêm. Outbox và trạng
-  thái bật/tắt được lưu bền vững; ID ổn định để xử lý gửi lại.
+- Tại thời điểm ghi nhận ngày 19/11, lịch triển khai dự kiến chạy 100 lượt/ngày từ
+  **21/11**, trạng thái đang tạm dừng. Mốc này là trạng thái lịch sử; cấu hình
+  mô phỏng hiện tại được cập nhật ở phần đầu file.
+- Luồng mô phỏng hỗ trợ đăng ký → nhập viện → xét nghiệm/chỉ số → chuyển khoa →
+  xuất viện và lưu các lượt nằm qua đêm. Outbox cùng trạng thái bật/tắt được lưu
+  bền vững; ID ổn định để xử lý gửi lại.
 - Gate VPS thật **PASS trong 89,09 giây**, có restart Spark: số đếm 0→1→0,
   Grafana đọc đúng, Bronze giữ nguyên bytes/offset, Silver loại trùng/trễ và tính
   lại xét nghiệm bất thường; dữ liệu JSON lỗi vào quarantine.
@@ -115,10 +136,13 @@ Cloudflare Worker gọi API qua VPC service/Tunnel riêng; database chỉ mở l
 Audit độc lập `gpt-6.1-sol/high`: **PASS** trong phạm vi VPS/Cloudflare;
 report và hash ở `results/live-deploy/audit.md`.
 
-**Còn thiếu cho toàn bộ tiêu chí môn học:** gate full Kubernetes, scale executor
-và phục hồi có tải trên Kubernetes. Kết quả Compose/VPS không thay thế các gate
-đó. Mô phỏng mới được kiểm chứng bằng lượt thử; chưa có số liệu chạy liên tục
-nhiều ngày. Không commit/push; các phần việc dưới đây là lịch sử trước tích hợp.
+**Còn thiếu cho toàn bộ tiêu chí môn học:** dù đã kiểm chứng một số luồng trên
+cluster kind một node và hoàn tất riêng cụm observability, chưa có báo cáo xác
+nhận đầy đủ các gate Kubernetes, scale executor và phục hồi có tải theo tiêu
+chuẩn của `works.md`. Kết quả Compose/VPS không thay thế các gate đó. Mô phỏng
+liên tục hiện được xác nhận đang gửi sự kiện, nhưng việc chạy nhiều ngày và tăng
+dung lượng dữ liệu vẫn cần theo dõi. Các mục bên dưới ghi lại trạng thái lịch sử
+trước những thay đổi trong phần cập nhật đầu file.
 
 ## Cập nhật 19/11/2026 — ba công cụ độc lập
 
