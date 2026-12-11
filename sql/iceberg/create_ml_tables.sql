@@ -34,6 +34,10 @@ CREATE TABLE IF NOT EXISTS iceberg.gold.los_risk_model (
     baseline_brier DOUBLE,
     layers STRING,
     model_json STRING,
-    trained_at TIMESTAMP_LTZ
+    trained_at TIMESTAMP_LTZ,
+    stream_test_rows BIGINT,
+    stream_mlp_auc DOUBLE,
+    stream_mlp_brier DOUBLE,
+    stream_baseline_auc DOUBLE
 ) USING iceberg
 TBLPROPERTIES ('format-version'='2', 'write.format.default'='parquet')
