@@ -84,6 +84,13 @@ optional services with `docker compose --profile kafka --profile realtime
   Checked on GKE on 2026-12-11: five admissions dated 2025-06-01 sent to Kafka
   were stored in `bronze.stream_events_raw` (5 rows), and `silver.realtime_events`,
   `silver.realtime_encounters` and `silver.realtime_rejected` had 0 rows for them.
+  The watermark had already advanced with the live producer, so this holds for a
+  running job, not for the first micro-batch of a job with no checkpoint. To
+  repeat it, send `ADMISSION` envelopes (`generators.stream_generator.event_models.envelope`)
+  with an old `event_time` and IDs `ET0TEST-n` through `kafka_sender` in the
+  `hospital-api` pod, wait a few micro-batches, then count `encounter_id LIKE 'ET0TEST%'`
+  in the three Silver tables and `event_time < TIMESTAMP '2026-01-01 00:00:00 UTC'`
+  in `bronze.stream_events_raw`.
 - Spark calculates department admission/discharge and abnormal-lab counts in
   one-second event-time buckets. ClickHouse views apply rolling 5/15-minute
   bounds at query time, so windows expire even when no new events arrive.
