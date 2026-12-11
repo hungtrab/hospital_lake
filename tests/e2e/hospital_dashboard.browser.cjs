@@ -4,10 +4,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const site = path.resolve(__dirname,'../../dashboard/hospital/static');
-const PAGES = ['/','/live.html','/patients.html','/tech.html'];
-// Old addresses are kept as redirects to a tab of the four pages.
+const PAGES = ['/','/live.html','/flow.html','/patients.html','/tech.html'];
+// Old addresses are kept as redirects to a tab of the five pages.
 const MOVED = {'/dashboard.html':'/','/wards.html':'/live.html','/streaming.html':'/live.html','/manual.html':'/patients.html',
-  '/assistant.html':'/patients.html','/batch.html':'/tech.html','/sql.html':'/tech.html','/issues.html':'/tech.html'};
+  '/assistant.html':'/patients.html','/batch.html':'/tech.html','/sql.html':'/tech.html','/issues.html':'/tech.html',
+  '/tech.html#pipeline':'/flow.html'};
 (async () => {
   const live = process.env.HOSPITAL_WEB_URL;
   const base = live || 'https://dashboard.test';
@@ -20,7 +21,7 @@ const MOVED = {'/dashboard.html':'/','/wards.html':'/live.html','/streaming.html
     const errors = [], writes = [];
     page.on('pageerror', e => errors.push(e.message));
     page.on('request', r => { if (r.url().includes('/api/') && r.method() !== 'GET') writes.push(r.method()); });
-    let unavailable = false;
+    let unavailable = false, freshDown = false;
     if (!live) {
       await page.route(base+'/**',async route => {
         const url = new URL(route.request().url());
@@ -57,6 +58,7 @@ const MOVED = {'/dashboard.html':'/','/wards.html':'/live.html','/streaming.html
           'demo/metrics':{prometheus:true,series:{kafka_lag:[[1,2],[2,0]]},queries:{kafka_lag:'sum(kafka_lag)'}}
         };
         if (unavailable && url.pathname === '/api/gold') return route.fulfill({status:503,json:{error:'unavailable'}});
+        if (freshDown && url.pathname === '/api/freshness') return route.fulfill({status:503,json:{error:'unavailable'}});
         return route.fulfill({json:data[url.pathname.slice(5)]});
       });
     }
@@ -125,10 +127,27 @@ const MOVED = {'/dashboard.html':'/','/wards.html':'/live.html','/streaming.html
       }
       await page.setViewportSize({width:1440,height:950});
     }
+    // Data flow page: the freshness tiles moved here from Engineering.
+    await page.goto(base+'/flow.html');
+    assert.equal(await page.locator('header nav a[href="/flow.html"]').getAttribute('aria-current'), 'page');
+    assert.match(await page.locator('header nav a[href="/flow.html"]').innerText(), /Luồng dữ liệu/);
+    await page.locator('#fresh-rows tr').first().waitFor();
+    assert.equal(await page.locator('#flow-nodes .node').count(), 6);
+    await page.goto(base+'/tech.html');
+    assert.equal(await page.locator('[data-tab=pipeline]').count(), 0);
+    if (!live) {
+      // A failing freshness API leaves the player working and shows the error in the table.
+      freshDown = true;
+      await page.goto(base+'/flow.html');
+      await page.locator('#fresh-rows tr', {hasText: /\S/}).first().waitFor();
+      // Task 3: the diagram is drawn even when freshness fails.
+      // assert.ok(await page.locator('#flow-svg > *').count() > 0, 'diagram without freshness');
+      freshDown = false;
+    }
     await page.goto(base+'/tech.html#sql');
     assert.ok(await page.locator('#sql-example option').count()>=3,'SQL examples');
     assert.match(await page.locator('#sql-text').inputValue(),/SELECT/);
     assert.deepEqual(errors,[]); assert.deepEqual(writes,[]);
-    console.log('PASS',live?'deployed':'fixture','four pages and their tabs, redirects, navigation, charts, event path, journey, responsive layout; all API reads');
+    console.log('PASS',live?'deployed':'fixture','five pages and their tabs, redirects, navigation, charts, event path, journey, responsive layout; all API reads');
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

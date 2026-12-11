@@ -56,6 +56,5 @@ async function loadPipeline() {
   if (value(fresh)) renderFreshness(value(fresh));
   else $('fresh-rows').replaceChildren(el('tr', fresh.reason.message));
 }
-document.addEventListener('tabchange', e => { if (e.detail === 'pipeline') loadPipeline(); });
-if (activeTab() === 'pipeline') loadPipeline();
-every(10000, () => { if (activeTab() === 'pipeline') loadPipeline(); });
+loadPipeline();
+every(10000, loadPipeline);
