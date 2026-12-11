@@ -93,6 +93,7 @@ const ICONS = {
   pause: '<path d="M8 5v14M16 5v14"/>',
   play: '<path d="m7 4 13 8-13 8Z"/>',
   ff: '<path d="m4 5 8 7-8 7ZM12 5l8 7-8 7Z"/>',
+  fff: '<path d="m1 6 7 6-7 6ZM8 6l7 6-7 6ZM15 6l7 6-7 6Z"/>',
   layers: '<path d="m12 2 10 5-10 5L2 7Z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/>',
   move: '<path d="M16 3l4 4-4 4M20 7H4M8 21l-4-4 4-4M4 17h16"/>',
   pill: '<path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7ZM8.5 8.5l7 7"/>',

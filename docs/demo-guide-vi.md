@@ -25,7 +25,7 @@ tương ứng.
 - **Nói:** "Phía trên là speed layer (ClickHouse, Silver realtime), phía dưới là batch layer (Gold qua Trino). Bệnh viện giả lập khoảng 5.300 lượt khám mỗi ngày, hiệu chỉnh theo số liệu công bố hằng năm."
 
 ### Đang diễn ra › Sự kiện
-- **Bấm:** » ×200 ở thanh tốc độ; sau vài giây các dòng sự kiện chạy liên tục. ⏸ để dừng hẳn (không thêm sự kiện), ▶ ×1 để về tốc độ thật. **Nhớ về ×1 sau khi demo.**
+- **Bấm:** » ×200 ở thanh tốc độ; sau vài giây các dòng sự kiện chạy liên tục. ⋙ ×500 nhanh nhất (một ngày bệnh viện khoảng 3 phút). ⏸ để dừng hẳn (không thêm sự kiện), ▶ ×1 để về tốc độ thật. **Nhớ về ×1 sau khi demo.**
 - **Thấy:** giờ hiện tại, trạng thái "Mô phỏng đang chạy ×200" hoặc "Đã dừng từ …"; đường số sự kiện mỗi phút (30 phút qua, từ MongoDB); đang nằm viện, giường hồi sức trống, độ trễ p95; mỗi dòng sự kiện có icon theo loại, tên người bệnh (bấm để mở hành trình) và nhãn khoa; xét nghiệm bất thường tô đỏ.
 - **Bấm icon "Đường đi"** ở một dòng: dòng mở ra 6 bước Xảy ra → Kafka → Bronze → Silver → MongoDB → Dashboard, mỗi bước kèm số giây sau khi xảy ra (rê chuột để xem phân vùng, vị trí Kafka). Danh sách tạm dừng làm mới khi đang mở đường đi; bấm lại icon để đóng.
 - **Nói:** "Đây là speed layer với từng sự kiện thật, không chỉ là con số tổng. Tua nhanh chỉ rút ngắn thời gian chờ; giờ của sự kiện vẫn là giờ thật nên luật thời gian sự kiện của stream không đổi."

@@ -663,9 +663,9 @@ qua có N sự kiện đến trễ, đã bù xong".
 
 ## 12. Tua nhanh: hai cách hiểu "đồng hồ" [Đã làm cách 1, cách 2 có thể làm]
 
-Trang **Đang diễn ra** có nút ⏸ ×1 ×20 ×200 (`daily_service.py`, `SPEEDS`).
+Trang **Đang diễn ra** có nút ⏸ ×1 ×200 ×500 (`daily_service.py`, `SPEEDS`).
 
 | Cách | Làm gì | Đổi lại |
 |---|---|---|
-| 1. Nén nhịp (đang dùng) | Người bệnh đến nhanh gấp N, mọi thời gian chờ/nằm viện ngắn đi N lần; giờ của sự kiện vẫn là giờ thật (`wall_event`) | Luật stream (event tương lai, watermark, cửa sổ 5 phút) giữ nguyên; số người nằm viện vẫn sát thực tế. Tổng theo ngày của một ngày chạy ×20 gấp khoảng 20 lần ngày thật. |
+| 1. Nén nhịp (đang dùng) | Người bệnh đến nhanh gấp N, mọi thời gian chờ/nằm viện ngắn đi N lần; giờ của sự kiện vẫn là giờ thật (`wall_event`) | Luật stream (event tương lai, watermark, cửa sổ 5 phút) giữ nguyên; số người nằm viện vẫn sát thực tế. Tổng theo ngày của một ngày chạy ×200 gấp khoảng 200 lần ngày thật. |
 | 2. Đồng hồ bệnh viện chạy trước giờ thật | Giờ sự kiện là giờ ảo (ví dụ ngày 3–4 tháng sau sau vài phút), web hiện "ngày bệnh viện" | Phải nới luật FUTURE_EVENT_TIME và watermark theo đồng hồ ảo, tách ngày ảo khỏi ngày thật ở Gold live và mọi truy vấn "hôm nay"; nhiều thay đổi, rủi ro cho demo. **Có thể làm** sau khi chốt cách nhận biết dữ liệu giờ ảo. |
