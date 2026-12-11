@@ -137,8 +137,10 @@
   function setPlaying(on) {
     playing = on;
     const button = $('flow-play');
-    button.setAttribute('aria-pressed', String(on));
+    // The label says what a click does; no aria-pressed, or "Pause, pressed" would read as paused.
     button.setAttribute('aria-label', t(on ? 'flow.pause' : 'flow.play'));
+    // Announce steps chosen by hand, not every automatic step.
+    $('flow-panel').setAttribute('aria-live', on ? 'off' : 'polite');
     button.replaceChildren(icon(on ? 'pause' : 'play'));
     page.classList.toggle('paused', !on);
     if (on) svg.unpauseAnimations(); else svg.pauseAnimations();

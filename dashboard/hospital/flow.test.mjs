@@ -92,6 +92,36 @@ test('languages match', () => {
   }
 });
 
+test('speed clocks never go backwards', () => {
+  for (const [lang, text] of Object.entries(FLOW_TEXT)) {
+    const seconds = text.speed.map(s => s.clock.match(/(\d\d):(\d\d)(?::(\d\d))?/)).filter(Boolean)
+      .map(([, h, m, s]) => +h * 3600 + +m * 60 + +(s || 0));
+    assert.equal(seconds.length, text.speed.length, lang);
+    seconds.forEach((value, i) => { if (i) assert.ok(value >= seconds[i - 1], `${lang} speed[${i}] ${text.speed[i].clock}`); });
+  }
+});
+
+test('texts make no claim the pipeline does not do', () => {
+  const all = JSON.stringify(FLOW_TEXT);
+  // bronze_to_silver keeps the UTC timestamps it reads; nothing converts time zones.
+  assert.doesNotMatch(all, /UTC/);
+  // data_issues.py lists catalog and logic codes only; garbage is counted on Stream health, not there.
+  assert.doesNotMatch(all, /only counted|chỉ đếm/);
+  // ⏮ goes back one step; the script loops to step 1 by itself.
+  assert.doesNotMatch(all, /⏮/);
+  // live_daily_gold recounts every event in silver.realtime_events, not only today's.
+  assert.doesNotMatch(all, /of today|hôm nay/);
+  // Reloading after a fix runs cleaning and aggregation, not cleaning alone.
+  assert.doesNotMatch(all, /only the cleaning step|chỉ cần chạy lại bước làm sạch/);
+  for (const text of Object.values(FLOW_TEXT)) {
+    // Stream events nest their fields in payload (AGENTS.md §12).
+    assert.match(text.speed[0].out, /"payload"/);
+    // Bronze quarantine also holds readable events with invalid values (realtime_aggregates.validate_payload).
+    assert.match(text.nodes.squar[2], /invalid|sai giá trị/);
+    assert.match(text.speed[3].C.what, /INVALID_VITAL|400/);
+  }
+});
+
 test('speed step 4 has three branches, C is bad', () => {
   const step = FLOW_SCRIPT.speed[3];
   assert.ok(step.A && step.B && step.C);

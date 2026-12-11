@@ -140,7 +140,8 @@ const MOVED = {'/dashboard.html':'/','/wards.html':'/live.html','/streaming.html
       // A failing freshness API leaves the player working and shows the error in the table.
       freshDown = true;
       await page.goto(base+'/flow.html');
-      await page.locator('#fresh-rows tr', {hasText: /\S/}).first().waitFor();
+      // The error replaces the loading row (which has a td), so wait for a bare row with the message.
+      await page.locator('#fresh-rows tr:not(:has(td))', {hasText: /\S/}).first().waitFor();
       // Task 3: the diagram is drawn even when freshness fails.
       assert.ok(await page.locator('#flow-svg > *').count() > 0, 'diagram without freshness');
       freshDown = false;
@@ -180,10 +181,14 @@ const MOVED = {'/dashboard.html':'/','/wards.html':'/live.html','/streaming.html
       assert.equal(await ahead.getAttribute('marker-end'), null, 'no arrow for a later step');
       assert.equal(await fp.locator('g.flow-badge[data-id=kafka]').textContent(), '2');
       assert.ok(await fp.locator('circle.flow-dot').count() > 0, 'moving dots');
-      const play = fp.locator('#flow-play');
+      const play = fp.locator('#flow-play'), panel = fp.locator('#flow-panel');
+      // One toggle with a changing label and no aria-pressed: "Pause, pressed" would read as paused.
+      assert.equal(await play.getAttribute('aria-pressed'), null);
+      assert.equal(await play.getAttribute('aria-label'), 'Tạm dừng');
+      assert.equal(await panel.getAttribute('aria-live'), 'off', 'no announcement every 7 s while playing');
       await play.click();
-      assert.equal(await play.getAttribute('aria-pressed'), 'false');
       assert.equal(await play.getAttribute('aria-label'), 'Chạy tiếp');
+      assert.equal(await panel.getAttribute('aria-live'), 'polite', 'steps chosen by hand are announced');
       await fp.clock.runFor(15000);
       assert.equal(await at(fp), '4', 'paused');
       await play.click();
@@ -200,7 +205,7 @@ const MOVED = {'/dashboard.html':'/','/wards.html':'/live.html','/streaming.html
       await fp.locator('[data-mode=batch]').click();
       assert.equal(await fp.locator('#flow-dots button').count(), 5);
       assert.equal(await at(fp), '1');
-      assert.equal(await play.getAttribute('aria-pressed'), 'false', 'switching keeps the pause');
+      assert.equal(await play.getAttribute('aria-label'), 'Chạy tiếp', 'switching keeps the pause');
       await fp.clock.runFor(15000);
       assert.equal(await at(fp), '1');
       await fp.locator('[data-mode=quar]').click();

@@ -23,8 +23,8 @@ through the whole Lambda architecture, step by step, and can be paused to explai
   sending broken events to Bronze quarantine and contradictions to Silver quarantine), **Past data**
   (5 steps; bad rows to Silver quarantine) and **Bad data** (4 steps): kept in 3 tables, never deleted →
   grouped by error code and value on the Needs attention block (Trino, refreshed every 60 s;
-  garbage only counted) → a person decides (catalog: add a mapping such as ICU2 → ICU; logic: pick
-  the right record; garbage: keep for lookup) → re-run cleaning from Bronze, which still holds the
+  garbage not listed there; its count is on Stream health) → a person decides (catalog: add a mapping such as ICU2 → ICU; logic: pick
+  the right record; garbage: keep for lookup) → re-run cleaning and aggregation from Bronze, which still holds the
   originals, so fixed rows flow into Silver and Gold. States the current limit: the speed layer has no
   job that replays Bronze quarantine.
 - Every block has a fixed colour by kind (source blue, queue violet, Spark orange, Bronze brown,
