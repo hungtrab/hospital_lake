@@ -84,5 +84,18 @@ class TodayCountsTests(unittest.TestCase):
         self.assertIn("event_time >= TIMESTAMP", seen[0])
 
 
+class GoldHistoryTests(unittest.TestCase):
+    def test_days_per_department_and_layer_from_the_serving_view(self):
+        app, seen = bare_app(), []
+        def sql(text):
+            seen.append(text)
+            return [['2025-01-01', 'ICU', 10, None, 'batch'], ['2026-12-05', 'ICU', 4, 3, 'live']]
+        app.sql = sql
+        result = app.gold_history()
+        self.assertEqual(result['rows'], [['2025-01-01', 'ICU', 10, 0, 'batch'], ['2026-12-05', 'ICU', 4, 3, 'live']])
+        self.assertIn('iceberg.gold.department_daily_unified', seen[0])
+        app.gold_history(); self.assertEqual(len(seen), 1, 'cached between calls')
+
+
 if __name__ == '__main__':
     unittest.main()
