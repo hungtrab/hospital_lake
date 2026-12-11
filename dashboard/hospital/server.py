@@ -224,7 +224,7 @@ class Application:
             with self.cache_lock:
                 self.refreshing.discard(key)
 
-    def warm(self, interval=20, idle=1800):
+    def warm(self, interval=30, idle=1800):
         """Keep the slow Overview sources loaded so the page never waits for Trino: once at start,
         then while someone has opened a page in the last `idle` seconds (no Trino load when idle)."""
         first = True
@@ -261,11 +261,11 @@ class Application:
                         today=dict(admissions=total[0],discharges=total[1],labs=total[2],abnormal_labs=total[3],arrivals=total[4],outpatients=total[5]),
                         hours=hours, departments=[dict(department=r[0],patients=r[1]) for r in active],
                         queried_at=datetime.now(timezone.utc).isoformat())
-        result=self.cached('today-counts',load,ttl=30,stale=True)
+        result=self.cached('today-counts',load,ttl=60,stale=True)
         if result['date'] != datetime.now(LOCAL).date().isoformat():  # never show yesterday as today
             with self.cache_lock:
                 self.cache.pop('today-counts', None)
-            result=self.cached('today-counts',load,ttl=30,stale=True)
+            result=self.cached('today-counts',load,ttl=60,stale=True)
         return result
 
     def overview(self):

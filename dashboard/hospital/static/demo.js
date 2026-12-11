@@ -202,6 +202,6 @@ if ($('metrics-reload')) $('metrics-reload').onclick = loadMetrics;
 // --- start the sections present on this page ---------------------------------------------
 if ($('flow-form')) { loadFlowOptions().catch(err => say(err.message)); flowButtons(); }
 if ($('storage-rows')) loadStorage();
-if ($('stream-status')) { loadStream(); setInterval(() => { if (!document.hidden) loadStream(); }, 10000); }
+if ($('stream-status')) { loadStream(); every(10000, loadStream); }
 if ($('metrics-grid')) loadMetrics();
 if ($('sql-form')) fillExamples();

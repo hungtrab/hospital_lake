@@ -4,6 +4,16 @@ const $ = id => document.getElementById(id);
 const departments = new Proxy({}, {get: (_, code) => DEPARTMENTS[LANG][code]});
 const events = new Proxy({}, {get: (_, code) => EVENTS[LANG][code]});
 function dateTime(s) { if (!s) return '—'; const iso=s.replace(' ','T'); return new Date(/[Z]|[+-]\d\d:\d\d$/.test(iso)?iso:iso+'Z').toLocaleString(LOCALE,{timeZone:'Asia/Ho_Chi_Minh'}); }
+// Run fn every ms while the page is visible, and at once when the reader comes back to the tab.
+function every(ms, fn) { const run = () => { if (!document.hidden) fn(); }; setInterval(run, ms); document.addEventListener('visibilitychange', run); }
+// Parse an API time; a time without zone is UTC (Trino/ClickHouse). Returns milliseconds or NaN.
+function timeMs(s) { if (!s) return NaN; const iso=String(s).replace(' ','T'); return Date.parse(/[Z]|[+-]\d\d:\d\d$/.test(iso)?iso:iso+'Z'); }
+// Set a value and flash it when it changed since the last refresh.
+function setLive(id, text) {
+  const node = $(id); if (!node || node.textContent === text) return;
+  const had = node.textContent !== '' && node.textContent !== '—'; node.textContent = text;
+  if (had) { node.classList.remove('flash'); void node.offsetWidth; node.classList.add('flash'); }
+}
 function el(tag,text,cls) { const node=document.createElement(tag); if(text!==undefined)node.textContent=text; if(cls)node.className=cls; return node; }
 async function api(path,options={}) { const response=await fetch('/api/'+path,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})},signal:AbortSignal.timeout(options.timeout||35000)}); const result=await response.json(); if(!response.ok)throw new Error(serverText(result.error)||t('common.fetchFailed')); return result; }
 function renderTimeline(list, rows) {

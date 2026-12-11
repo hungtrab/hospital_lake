@@ -16,21 +16,21 @@ async function panel(name, path, show) {
 
 function showNow(data) {
   const s = data.state || {};
-  $('k-current').textContent = num(s.current_patients);
-  $('k-current-sub').textContent = t('ov.arrivalsToday', {n: num(data.today.arrivals)});
+  setLive('k-current', num(s.current_patients));
+  setLive('k-current-sub', t('ov.arrivalsToday', {n: num(data.today.arrivals)}));
   if (s.available_icu_beds != null) {
-    $('k-icu').textContent = num(s.available_icu_beds);
+    setLive('k-icu', num(s.available_icu_beds));
     $('k-icu-sub').textContent = s.total_icu_beds ? t('live.ofBeds', {n: num(s.total_icu_beds)}) : '';
   } else {
-    $('k-icu').textContent = num(s.icu_occupancy);
+    setLive('k-icu', num(s.icu_occupancy));
     $('k-icu-sub').textContent = t('index.icu');
   }
-  $('k-adm').textContent = num(s.admissions_5m);
-  $('k-adm-sub').textContent = t('ov.today', {n: num(data.today.admissions)});
-  $('k-dis').textContent = num(s.discharges_5m);
-  $('k-dis-sub').textContent = t('ov.today', {n: num(data.today.discharges)});
+  setLive('k-adm', num(s.admissions_5m));
+  setLive('k-adm-sub', t('ov.today', {n: num(data.today.admissions)}));
+  setLive('k-dis', num(s.discharges_5m));
+  setLive('k-dis-sub', t('ov.today', {n: num(data.today.discharges)}));
   $('ov-date').textContent = new Date().toLocaleDateString(LOCALE, {timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'full'});
-  $('updated').textContent = t('live.asOf', {time: dateTime(s.event_time || data.queried_at)});
+  latest = timeMs(s.event_time || data.queried_at); showAge();
   chartDonut($('c-labs'), data.today.abnormal_labs, data.today.labs, t('ov.abnormal'));
   $('c-labs-note').textContent = t('ov.labsNote', {abnormal: num(data.today.abnormal_labs), n: num(data.today.labs)});
   const hours = data.hours || data.charts?.hours || [];
@@ -38,6 +38,13 @@ function showNow(data) {
     {name: t('index.arrivals'), color: COLORS.blue, values: hours.map(h => h.arrivals)},
     {name: t('dash.admit'), color: COLORS.teal, values: hours.map(h => h.admissions)}]);
   else empty($('c-hours'), t('ov.noData'));
+}
+
+// Age of the newest event the speed layer has processed, counted every second.
+let latest = NaN;
+function showAge() {
+  const age = Math.max(0, Math.round((Date.now() - latest) / 1000));
+  $('updated').textContent = Number.isNaN(latest) ? '' : t('ov.fresh', {n: age < 60 ? age + ' s' : Math.floor(age / 60) + ' min'});
 }
 
 function showStatus(data) {
@@ -103,17 +110,16 @@ function showSurgeries(data) {
 }
 
 function refreshFast() {
-  if (document.hidden) return;
   panel('overview', 'overview', showNow);
   panel('status', 'status', showStatus);
 }
 function refreshSlow() {
-  if (document.hidden) return;
   panel('rooms', 'rooms', showBeds);
   panel('history', 'history', showDays);
   panel('surgeries', 'surgeries', showSurgeries);
   panel('gold', 'gold', showGold);
 }
 refreshFast(); refreshSlow();
-setInterval(refreshFast, 20000);
-setInterval(refreshSlow, 60000);
+every(5000, refreshFast);
+every(30000, refreshSlow);
+setInterval(showAge, 1000);

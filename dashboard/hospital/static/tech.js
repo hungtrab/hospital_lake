@@ -58,4 +58,4 @@ async function loadPipeline() {
 }
 document.addEventListener('tabchange', e => { if (e.detail === 'pipeline') loadPipeline(); });
 if (activeTab() === 'pipeline') loadPipeline();
-setInterval(() => { if (!document.hidden && activeTab() === 'pipeline') loadPipeline(); }, 10000);
+every(10000, () => { if (activeTab() === 'pipeline') loadPipeline(); });
