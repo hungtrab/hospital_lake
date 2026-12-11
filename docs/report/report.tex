@@ -194,8 +194,21 @@ ClickHouse. For admissions and discharges per department and day, a Trino view
 answers every day it has computed, and live Gold, recomputed every hour from the
 event ledger, answers the days after; a \code{source} column names the layer.
 The batch layer does not yet correct the speed layer (late events, corrected
-records), and the batch and stream generators describe two separate hospitals
-(Section~\ref{sec:limits}).
+records).
+
+The two layers also share patients through a handover at T0. The batch dataset
+stands for the export of the legacy system and the live simulator for the new
+system. One group of legacy patients (number modulo 2000 equal to 7, 2{,}350
+patients) moves to the live hospital: each of their bed visits with no
+discharge time gets a free bed, an admission event at the handover with the
+same visit and patient identifiers, and a discharge after a remaining stay of
+1 to 9 days; the other patients of the group can come back as new live visits
+(20\,\% of new visits, a team assumption). The events go through Kafka like any
+other event, and a second run adds nothing. On GKE on 11 December, 44 of the
+50 open visits were handed over (6 had no free bed in their ward); within 3 minutes the
+live ICU count went from 139 to 158 of 160 beds, and the record of a handed-over
+patient lists the legacy visits and the visit that continues live. The dates of
+the two sides do not meet (Section~\ref{sec:limits}).
 
 Streaming all history through Kafka instead (the Kappa architecture) would not
 work with this speed layer as it stands. The stream keeps a 10 minute watermark
@@ -1369,9 +1382,11 @@ Kafka lag.
 while it runs (about 18 minutes on 10 December); it is not scheduled.
 \item Only daily admissions and discharges are merged across the two layers
 (a Trino view). The batch layer does not correct late or corrected events of
-the speed layer, and the batch and stream generators describe two separate
-hospitals, so the batch history and the live state cannot be compared for the
-same patients.
+the speed layer. Only one group of 2{,}350 legacy patients is handed over to the
+live hospital, and the dates do not meet: the batch export ends on 1 September
+2026, the live hospital started on 21 November and the handover ran on
+11 December. A handed-over visit stays open in the batch history, because the
+batch layer does not read live events back.
 \item The real dataset has only 100 patients, so its Gold numbers describe that
 sample, not a hospital. Historical occupancy and bed utilisation are reported
 only to demonstrate the analytical pipeline: the shifted patient timestamps and

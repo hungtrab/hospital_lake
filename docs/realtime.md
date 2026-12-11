@@ -78,8 +78,8 @@ optional services with `docker compose --profile kafka --profile realtime
 - An older admission can establish that a transfer belongs to an admitted
   encounter; it cannot reopen a discharged encounter. Current-patient and ICU
   counts use distinct patient IDs among admitted, non-discharged encounters.
-  They reflect accepted realtime events, start from empty state and are not
-  seeded from historical batch data. Events discarded beyond the watermark
+  They reflect accepted realtime events. Legacy (batch) visits enter them only
+  through the handover below, as live events. Events discarded beyond the watermark
   require a separate replay/reconciliation; this is not a clinical census.
   Checked on GKE on 2026-12-11: five admissions dated 2025-06-01 sent to Kafka
   were stored in `bronze.stream_events_raw` (5 rows), and `silver.realtime_events`,
@@ -178,3 +178,49 @@ and replay, including on UTC+7 hosts. `tests/integration/realtime_contract_smoke
 additionally checks actual Spark→Iceberg→ClickHouse publication/idle-window
 behavior; it requires a new empty isolated stack and `LIVE_SMOKE_ISOLATED=1`.
 See `progress.md` for the latest measured results and remaining milestones.
+
+## Handover from the legacy system (T0)
+
+The batch dataset stands for the legacy system's export; the live simulator is
+the new system. `python -m scripts.k8s handover` (or `make gke-handover`) moves
+one group of legacy patients into the live hospital:
+
+- **Group:** batch patients whose number modulo 2000 is 7
+  (`HANDOVER_SHARD` in `scripts/k8s.py`), 2,350 patients. A 1 in 1000 group had
+  35 open ICU visits; on 2026-12-11 the live ICU had 21 free beds, so the group
+  was halved.
+- **Open visits:** each bed visit of the group with no discharge time in
+  `silver.encounters` gets a free bed in the simulator's resource calendar, an
+  ADMISSION at the handover time with the same `encounter_id` and `patient_id`
+  (the legacy admission time is kept in the payload), and a BED_RELEASED and
+  DISCHARGE after a remaining stay drawn from the hospital profile (1 to 9
+  days). The events go through the simulator's outbox and Kafka like any other
+  event (`generators/stream_generator/handover.py`).
+- **Returning patients:** the other patients of the group form a pool. 20 % of
+  new live visits (a team assumption, `RETURNING_SHARE` in `daily_service.py`)
+  take a pool patient's ID instead of a new one and send no new registration.
+  Each pool patient comes back at most once.
+- **Patient record:** a legacy code reads both the batch history and the live
+  visits; a legacy visit that continues live shows as handed over. Live visits
+  come from the MongoDB event store (index on `patient_id`), Trino is the
+  fallback.
+
+Event IDs (`HO-<encounter>-nn`) and the `handover_visits` table make a second
+run add nothing. A visit whose ward has no free bed is counted as `no_bed` and
+not handed over.
+
+Measured on GKE on 2026-12-11 at 07:29 UTC: 50 open visits and 2,350 patients
+selected; 44 visits handed over (ICU 19, CARDIOLOGY 10, INTERNAL_MEDICINE 8,
+SURGERY 7), 6 without a free bed, 2,300 patients in the pool. Within 3 minutes
+`silver.realtime_encounters` had the 44 visits open and the live ICU count went
+from 139 to 158 of 160 beds. The record of `P00018007` lists its legacy visits,
+the open ICU visit as handed over in the batch history and as inpatient in the
+live part. Record lookups: 11 to 14 s for legacy codes (Trino), 0.1 s for live
+codes (MongoDB, 4.5 s with Trino before).
+
+Limits: the batch export ends on 2026-09-01 while the handover ran on
+2026-12-11 into a live hospital that started on 2026-11-21, so the dates of
+the two sides do not meet; the handover covers one group of the legacy
+patients, not all 4.7 million; patients handed over before their legacy visit
+ended keep that visit open in `silver.encounters`, because the batch layer does
+not read live events back.
