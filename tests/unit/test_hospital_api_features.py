@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def bare_app(**attributes):
     """An Application without its producer thread, tokens or state directory."""
     app = server.Application.__new__(server.Application)
-    app.cached = lambda key, loader, ttl=15: loader()
+    app.cached = lambda key, loader, ttl=15, stale=False: loader()
     for name, value in attributes.items():
         setattr(app, name, value)
     return app

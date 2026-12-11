@@ -31,6 +31,11 @@ LOG = logging.getLogger(__name__)
 DAY_SQL = "CAST(at_timezone(event_time, 'Asia/Ho_Chi_Minh') AS DATE)"
 
 
+def utc_stamp(value):
+    """A Trino timestamp literal (without zone) of an aware datetime, in UTC."""
+    return value.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M:%S.%f')
+
+
 
 # Batch generator patient IDs (silver.encounters); every other ID is a live visit.
 BATCH_PATIENT = re.compile(r'P[0-9]{1,12}')
@@ -156,6 +161,7 @@ class Application:
         self.mongo_config = mongo_store.settings('reader')
         self._mongo = None
         self.cache, self.cache_lock = {}, threading.Lock()
+        self.refreshing, self.last_visit = set(), 0.0
         self.stop = threading.Event()
         self.producer_error = None
         self.thread = threading.Thread(target=self.produce,daemon=True)
@@ -186,35 +192,91 @@ class Application:
     def sql(self, sql):
         return query(self.trino,sql,timeout=25)
 
-    def cached(self, key, loader, ttl=15):
+    def cached(self, key, loader, ttl=15, stale=False):
+        """Memoize loader() for ttl seconds. With stale=True an expired value is returned at once
+        and reloaded in the background, so a slow Trino query delays no reader once it has loaded."""
         with self.cache_lock:
             now=time.monotonic()
-            if key in self.cache and now-self.cache[key][0]<ttl:
-                return self.cache[key][1]
+            if threading.current_thread().name != 'cache-warm':
+                self.last_visit=now
+            entry=self.cache.get(key)
+            if entry and now-entry[0]<ttl:
+                return entry[1]
+            if entry and stale:
+                if key not in self.refreshing:
+                    self.refreshing.add(key)
+                    threading.Thread(target=self._refresh,args=(key,loader),daemon=True).start()
+                return entry[1]
         # Load outside the lock so one slow source (Trino, Prometheus) does not block the others.
         result=loader()
         with self.cache_lock:
             self.cache[key]=(time.monotonic(),result)
         return result
 
-    def overview(self):
+    def _refresh(self, key, loader):
+        try:
+            result=loader()
+            with self.cache_lock:
+                self.cache[key]=(time.monotonic(),result)
+        except Exception:  # noqa: BLE001 - readers keep the previous value; the next read retries
+            LOG.exception('background refresh of %s failed', key)
+        finally:
+            with self.cache_lock:
+                self.refreshing.discard(key)
+
+    def warm(self, interval=20, idle=1800):
+        """Keep the slow Overview sources loaded so the page never waits for Trino: once at start,
+        then while someone has opened a page in the last `idle` seconds (no Trino load when idle)."""
+        first = True
+        while first or not self.stop.wait(interval):
+            if first or time.monotonic() - self.last_visit < idle:
+                for name in ('today_counts', 'history', 'gold', 'rooms', 'surgeries'):
+                    try:
+                        getattr(self, name)()
+                    except Exception:  # noqa: BLE001 - a failed source is retried on the next round
+                        LOG.exception('cache warm-up of %s failed', name)
+            first = False
+
+    def today_counts(self):
+        """Today's ledger counts per Hanoi hour (Trino). Today's partition holds many small
+        streaming files until compaction, so the query takes seconds: served stale-while-reloading."""
         def load():
-            states=self.clickhouse.rows('SELECT * FROM hospital.realtime_hospital_state')
-            today=datetime.now(LOCAL).date().isoformat()
-            row=self.sql(f"SELECT count_if(event_type='ADMISSION'), count_if(event_type='DISCHARGE'), count_if(event_type='LAB_RESULT'), count_if(event_type='LAB_RESULT' AND is_abnormal), count_if(event_type='PATIENT_REGISTERED' AND encounter_id IS NOT NULL),count_if(event_type='OUTPATIENT_COMPLETED') FROM iceberg.silver.realtime_events WHERE {DAY_SQL}=DATE '{today}'")[0]
+            now=datetime.now(LOCAL)
+            midnight=now.replace(hour=0,minute=0,second=0,microsecond=0)
+            # A range on event_time prunes to today's partition (days(event_time)); a filter on
+            # the Hanoi date expression would scan the whole ledger.
+            rows=self.sql(f"""SELECT hour(at_timezone(event_time, 'Asia/Ho_Chi_Minh')), count_if(event_type='ADMISSION'),
+                count_if(event_type='DISCHARGE'), count_if(event_type='LAB_RESULT'), count_if(event_type='LAB_RESULT' AND is_abnormal),
+                count_if(event_type='PATIENT_REGISTERED' AND encounter_id IS NOT NULL), count_if(event_type='OUTPATIENT_COMPLETED')
+                FROM iceberg.silver.realtime_events
+                WHERE event_time >= TIMESTAMP '{utc_stamp(midnight)} UTC' AND event_time < TIMESTAMP '{utc_stamp(midnight+timedelta(days=1))} UTC'
+                GROUP BY 1""")
+            total=[sum(r[i] or 0 for r in rows) for i in range(1,7)]
+            hours=[dict(arrivals=0,admissions=0) for _ in range(now.hour+1)]
+            for r in rows:
+                if r[0] is not None and r[0] < len(hours):
+                    hours[r[0]]=dict(arrivals=r[5],admissions=r[1])
             active=self.sql("SELECT department,count(*) FROM iceberg.silver.realtime_encounters WHERE seen_admission AND event_type<>'DISCHARGE' GROUP BY department ORDER BY department")
-            return dict(state=states[0] if states else None, date=today,
-                        today=dict(admissions=row[0],discharges=row[1],labs=row[2],abnormal_labs=row[3],arrivals=row[4],outpatients=row[5]),
-                        departments=[dict(department=r[0],patients=r[1]) for r in active],
+            return dict(date=now.date().isoformat(),
+                        today=dict(admissions=total[0],discharges=total[1],labs=total[2],abnormal_labs=total[3],arrivals=total[4],outpatients=total[5]),
+                        hours=hours, departments=[dict(department=r[0],patients=r[1]) for r in active],
                         queried_at=datetime.now(timezone.utc).isoformat())
-        return self.cached('overview',load)
+        result=self.cached('today-counts',load,ttl=30,stale=True)
+        if result['date'] != datetime.now(LOCAL).date().isoformat():  # never show yesterday as today
+            with self.cache_lock:
+                self.cache.pop('today-counts', None)
+            result=self.cached('today-counts',load,ttl=30,stale=True)
+        return result
+
+    def overview(self):
+        """Speed-layer state from ClickHouse (fresh, sub-second) plus today's counts (Trino, cached)."""
+        states=self.cached('state', lambda: self.clickhouse.rows('SELECT * FROM hospital.realtime_hospital_state'), ttl=5)
+        return dict(self.today_counts(), state=states[0] if states else None)
 
     def visit_charts(self):
         now = datetime.now(LOCAL)
         def load():
             midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
-            def utc_stamp(value):
-                return value.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M:%S.%f')
             template = (ROOT/'sql/trino/live_visit_charts.sql').read_text()
             rows = self.sql(template.format(start_utc=utc_stamp(midnight), end_utc=utc_stamp(now)))
             hours = [dict(arrivals=0, admissions=0) for _ in range(now.hour + 1)]
@@ -377,7 +439,7 @@ class Application:
                 LOG.exception('MongoDB room lookup failed; reading the lakehouse instead')
             sql = (ROOT/'sql/trino/live_room_occupancy.sql').read_text()
             return snapshot(self.daily.profile, self.sql(sql))
-        return self.cached('rooms', load)
+        return self.cached('rooms', load, stale=True)
 
     def surgeries(self):
         """Operations of the last 12 hours: which rooms are operating now (live layer)."""
@@ -408,13 +470,16 @@ class Application:
                      for r in rows if r[2]]
             items.sort(key=lambda r: (r['status'] != 'in_progress', r['started']))
             return dict(as_of=now.isoformat(), source='trino', items=items)
-        return self.cached('surgeries', load)
+        return self.cached('surgeries', load, stale=True)
 
     def history(self):
         def load():
-            rows=self.sql(f"SELECT CAST({DAY_SQL} AS VARCHAR),count_if(event_type='ADMISSION'),count_if(event_type='DISCHARGE') FROM iceberg.silver.realtime_events GROUP BY 1 ORDER BY 1 DESC LIMIT 14")
+            since=datetime.now(LOCAL).replace(hour=0,minute=0,second=0,microsecond=0)-timedelta(days=13)
+            rows=self.sql(f"""SELECT CAST({DAY_SQL} AS VARCHAR),count_if(event_type='ADMISSION'),count_if(event_type='DISCHARGE')
+                FROM iceberg.silver.realtime_events WHERE event_time >= TIMESTAMP '{utc_stamp(since)} UTC'
+                GROUP BY 1 ORDER BY 1 DESC LIMIT 14""")
             return [dict(date=r[0],admissions=r[1],discharges=r[2]) for r in rows]
-        return self.cached('history',load)
+        return self.cached('history',load,ttl=60,stale=True)
 
     def gold(self):
         """Batch layer: the Gold tables over every Bronze batch (Spark recomputes them)."""
@@ -437,7 +502,7 @@ class Application:
                         departments=[dict(department=r[0],admissions=r[1],discharges=r[2],mean_stay_days=r[3]) for r in departments],
                         labs=[dict(test=r[0],tests=r[1],abnormal=r[2],abnormal_pct=r[3]) for r in labs],
                         queried_at=datetime.now(timezone.utc).isoformat())
-        return self.cached('gold',load,ttl=600)
+        return self.cached('gold',load,ttl=600,stale=True)
 
     def patient_record(self, patient_id):
         """Every visit of one patient: batch history (silver.encounters) and live visits (realtime_events).
@@ -719,6 +784,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     logging.basicConfig(level=logging.INFO)
     app=Application()
+    threading.Thread(target=app.warm,name='cache-warm',daemon=True).start()
     server=ThreadingHTTPServer(('0.0.0.0',8088),Handler)
     server.app=app
     try:
