@@ -59,8 +59,9 @@ const MOVED = {'/dashboard.html':'/','/wards.html':'/live.html','/streaming.html
       });
     }
     await page.goto(base+'/');
-    await page.locator('#g-departments .hbar').first().waitFor();
-    await page.locator('#c-hours svg').waitFor();
+    // The overview reads Trino; right after a rollout its caches are cold.
+    await page.locator('#g-departments .hbar').first().waitFor({timeout:90000});
+    await page.locator('#c-hours svg').waitFor({timeout:90000});
     for (const id of ['k-current','k-icu','k-adm','k-dis']) assert.notEqual(await page.locator('#'+id).textContent(),'—',id);
     assert.ok(await page.locator('#g-labs .hbar').count()>0);
     assert.match(await page.locator('#gold-note').textContent(),/\d{2}\/\d{2}\/\d{4}/);
