@@ -40,4 +40,4 @@ async function loadIssues() {
 }
 $('issue-filters').addEventListener('change', renderIssues);
 loadIssues();
-setInterval(() => { if (!document.hidden) loadIssues(); }, 60000);
+every(60000, loadIssues);

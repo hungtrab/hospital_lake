@@ -54,4 +54,4 @@ let roomsLoaded = false;
 function roomsWhenShown(tab) { if (tab === 'beds' && !roomsLoaded) { roomsLoaded = true; loadRooms(); } }
 document.addEventListener('tabchange', e => roomsWhenShown(e.detail));
 roomsWhenShown(activeTab());
-setInterval(() => { if (!document.hidden && activeTab() === 'beds') loadRooms(); }, 30000);
+every(30000, () => { if (activeTab() === 'beds') loadRooms(); });

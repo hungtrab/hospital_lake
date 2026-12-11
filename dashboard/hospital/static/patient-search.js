@@ -91,7 +91,7 @@ const preset = new URLSearchParams(location.search);
 if (preset.get('lab')) $('patient-lab').value = preset.get('lab');
 syncQuick();
 loadPatients();
-setInterval(() => { if (!document.hidden && patientPage === 1) loadPatients(); }, 20000);
+every(20000, () => { if (patientPage === 1) loadPatients(); });
 
 // Patient record: every visit of one patient, live (event ledger) or batch history (/api/patient-record).
 let recordRequest = 0;

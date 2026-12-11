@@ -95,3 +95,7 @@ details.more{margin-top:8px}details.more summary{cursor:pointer;color:#57707d;fo
   .rate{flex-basis:100%;order:3}.filter-bar label{min-width:0;flex:1 1 140px}.filter-bar select,.filter-bar input{min-width:0;width:100%}
   .feed>li>span:nth-child(4){display:none}.mini{flex-wrap:wrap}}
 @media(max-width:520px){header nav a{padding:8px 12px}.seg button{padding:7px 10px}}
+/* A value that changed on the last refresh */
+@keyframes flash{from{background:#cdeee8}to{background:transparent}}
+.flash{animation:flash 1.6s ease-out;border-radius:4px}
+@media (prefers-reduced-motion:reduce){.flash{animation:none}}

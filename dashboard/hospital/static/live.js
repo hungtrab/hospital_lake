@@ -149,6 +149,6 @@ for (const b of document.querySelectorAll('[data-speed]')) b.addEventListener('c
 const tick = () => { $('clock').textContent = new Date().toLocaleTimeString(LOCALE, {timeZone: 'Asia/Ho_Chi_Minh'}); };
 tick(); setInterval(tick, 1000);
 loadStatus(); loadNow(); loadFeed(); loadRate();
-setInterval(() => { if (!document.hidden && activeTab() === 'events') loadFeed(); }, 3000);
-setInterval(() => { if (!document.hidden) { loadNow(); loadRate(); } }, 10000);
-setInterval(() => { if (!document.hidden) loadStatus(); }, 5000);
+every(3000, () => { if (activeTab() === 'events') loadFeed(); });
+every(5000, () => { loadNow(); loadRate(); });
+every(5000, loadStatus);
