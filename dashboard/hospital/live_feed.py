@@ -102,6 +102,19 @@ def from_trino(sql, params, limit=LIMIT):
                        department=r[5], is_abnormal=r[6])) for r in rows]
 
 
+def rate(events, minutes=30, now=None):
+    """Accepted events per full minute over the last `minutes` minutes (index on event_time)."""
+    now = (now or datetime.now(timezone.utc)).replace(second=0, microsecond=0)
+    start = now - timedelta(minutes=minutes)
+    rows = events.aggregate([
+        {'$match': {'event_time': {'$gte': start, '$lt': now}}},
+        {'$group': {'_id': {'$dateToString': {'format': '%Y-%m-%dT%H:%M', 'date': '$event_time'}}, 'n': {'$sum': 1}}},
+    ], maxTimeMS=5000)
+    counts = {row['_id']: row['n'] for row in rows}
+    minutes_ = [start + timedelta(minutes=i) for i in range(minutes)]
+    return [dict(minute=_iso(m), events=counts.get(m.strftime('%Y-%m-%dT%H:%M'), 0)) for m in minutes_]
+
+
 def trace(event_id, *, mongo, sql, clickhouse):
     """Where one event is now. Each step: key, done, at (ISO time or None) and extra facts."""
     if not EVENT_ID.fullmatch(event_id or ''):

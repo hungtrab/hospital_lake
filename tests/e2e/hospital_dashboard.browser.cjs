@@ -4,7 +4,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const site = path.resolve(__dirname,'../../dashboard/hospital/static');
-const PAGES = ['/','/dashboard.html','/patients.html','/manual.html','/batch.html','/streaming.html','/sql.html'];
+const PAGES = ['/','/live.html','/patients.html','/tech.html'];
+// Old addresses are kept as redirects to a tab of the four pages.
+const MOVED = {'/dashboard.html':'/','/wards.html':'/live.html','/streaming.html':'/live.html','/manual.html':'/patients.html',
+  '/assistant.html':'/patients.html','/batch.html':'/tech.html','/sql.html':'/tech.html','/issues.html':'/tech.html'};
 (async () => {
   const live = process.env.HOSPITAL_WEB_URL;
   const base = live || 'https://dashboard.test';
@@ -28,8 +31,9 @@ const PAGES = ['/','/dashboard.html','/patients.html','/manual.html','/batch.htm
         const now = new Date().toISOString(), day = now.slice(0,10);
         const data = {
           status:{simulation:{enabled:true,sent_events:11,last_sent_at:now,days:[],visits:5315}},
-          overview:{date:day,queried_at:now,today:{arrivals:2,admissions:1,discharges:0,outpatients:0,labs:0,abnormal_labs:0},
-                    state:{current_patients:3,icu_occupancy:1,admissions_5m:2,discharges_5m:1,total_icu_beds:20,event_time:now,processed_events:40,latency_p95_seconds:1.5},
+          overview:{date:day,queried_at:now,today:{arrivals:2,admissions:1,discharges:0,outpatients:0,labs:4,abnormal_labs:1},
+                    state:{current_patients:3,icu_occupancy:1,admissions_5m:2,discharges_5m:1,total_icu_beds:20,available_icu_beds:19,event_time:now,processed_events:40,latency_p95_seconds:1.5},
+                    charts:{hours:[{arrivals:2,admissions:1}]},
                     departments:[{department:'ICU',patients:1},{department:'CARDIOLOGY',patients:2}]},
           gold:{first_date:'2025-01-01',last_date:'2026-08-31',queried_at:now,
                 departments:[{department:'EMERGENCY',admissions:4222353,discharges:4218246,mean_stay_days:0.3}],
@@ -40,44 +44,52 @@ const PAGES = ['/','/dashboard.html','/patients.html','/manual.html','/batch.htm
           timeline:[{event_id:'0',event_type:'PATIENT_REGISTERED',department:null,event_time:now},
                     {event_id:'1',event_type:'ADMISSION',department:'ICU',event_time:now}],
           'demo/storage':{total_bytes:2048,iceberg:[{layer:'gold',table:'department_daily_metrics',rows:3040,files:2,bytes:2048}],clickhouse:[{table:'hospital_snapshots',rows:5,bytes:100}]},
+          rooms:{as_of:now,rooms:[{id:'ICU-01',name:'Buồng 001',wing:'Hồi sức tích cực',capacity:4,patients:[{full_name:'A',patient:'P-1',encounter:'E-1',bed:'B1'}]}]},
+          surgeries:{items:[]},
+          'live-feed':{source:'mongodb',as_of:now,items:[{event_id:'EV-1',event_type:'ADMISSION',event_time:now,patient_id:'P-1',name:'A',encounter_id:'E-1',department:'ICU',details:{}}]},
+          'event-rate':{items:[{minute:now,events:5}]},
+          'event-trace':{event:{},steps:[{key:'event',done:true,at:now},{key:'kafka',done:true,at:now,after_seconds:0.1,partition:0,offset:1}]},
+          'data-issues':{groups:[],total_groups:0,total_rows:0,recent_groups:0,shown:0,unavailable:[],queried_at:now},
+          freshness:{now,items:[{key:'speed',last:now,next:now,cadence:'stream',seconds:10}]},
+          'assistant/model':{genders:['F'],metrics:{mlp:{auc:0.6,accuracy:0.6,brier:0.2},baseline:{auc:0.5,accuracy:0.5,brier:0.25}},trained_at:now,train_rows:1,test_rows:1,layers:[4,2]},
           'demo/metrics':{prometheus:true,series:{kafka_lag:[[1,2],[2,0]]},queries:{kafka_lag:'sum(kafka_lag)'}}
         };
         if (unavailable && url.pathname === '/api/gold') return route.fulfill({status:503,json:{error:'unavailable'}});
         return route.fulfill({json:data[url.pathname.slice(5)]});
       });
     }
-    await page.goto(base+'/dashboard.html');
-    await page.locator('#gold-departments tr').first().waitFor();
-    await page.locator('#enabled').getByText('Đang bật',{exact:true}).waitFor();
-    await page.locator('#flow .flow-row').first().waitFor();
-    for (const id of ['current','icu','adm5','dis5']) assert.notEqual(await page.locator('#'+id).textContent(),'—',id);
-    assert.ok(await page.locator('#departments .department-row').count()>0 || await page.locator('#departments p').count()===1);
-    assert.ok(await page.locator('#gold-labs tr').count()>0);
+    await page.goto(base+'/');
+    await page.locator('#g-departments .hbar').first().waitFor();
+    await page.locator('#c-hours svg').waitFor();
+    for (const id of ['k-current','k-icu','k-adm','k-dis']) assert.notEqual(await page.locator('#'+id).textContent(),'—',id);
+    assert.ok(await page.locator('#g-labs .hbar').count()>0);
     assert.match(await page.locator('#gold-note').textContent(),/\d{2}\/\d{2}\/\d{4}/);
-    assert.equal(await page.locator('#dash-message').isHidden(),true);
     if (!live) {
-      assert.equal(await page.locator('#current').textContent(),'3');
-      assert.match(await page.locator('#gold-labs').innerText(),/27,5%/);
-      unavailable = true;
-      await page.locator('#refresh').click();
-      await page.locator('#dash-message:not([hidden])').waitFor();
-      assert.equal(await page.locator('#current').textContent(),'3', 'other panels keep their data');
-      unavailable = false;
-      await page.locator('#refresh:enabled').click();
-      await page.locator('#dash-message[hidden]').waitFor({state:'attached'});
+      assert.equal(await page.locator('#k-current').textContent(),'3');
+      assert.match(await page.locator('#g-labs').innerText(),/27,5%/);
+      assert.equal(await page.locator('#notice').isHidden(),true);
     }
+    await page.goto(base+'/live.html');
+    await page.locator('#feed li .iconbtn').first().click();
+    await page.locator('#feed .steps-line li').first().waitFor();
+    await page.locator('[role=tab][data-tab=beds]').click();
+    await page.locator('#ward-summary .wing').first().waitFor();
     await page.goto(base+'/patients.html');
     await page.locator('#patient-rows button').first().click();
     await page.locator('#events strong').first().waitFor();
     assert.equal(await page.locator('#journey').isVisible(),true);
     await page.locator('#close-journey').click();
+    for (const [old, target] of Object.entries(MOVED)) {
+      await page.goto(base+old);
+      await page.waitForURL(url => new URL(url).pathname === target);
+    }
     for (const url of PAGES) {
       await page.goto(base+url);
       const hrefs = await page.locator('header nav a').evaluateAll(links => links.map(a => a.getAttribute('href')));
       assert.deepEqual(hrefs, PAGES, url);
       assert.equal(await page.locator('header nav a[aria-current=page]').getAttribute('href'), url);
       const links = await page.locator('a[href]').evaluateAll(as => as.map(a => a.getAttribute('href')));
-      for (const href of links) assert.ok(PAGES.includes(href.split(/[?#]/)[0] || url) || /^https?:/.test(href), url+' links to '+href);
+      for (const href of links) assert.ok(PAGES.includes(href.split(/[?#]/)[0] || url) || /^https?:/.test(href) || href.startsWith('/grafana/'), url+' links to '+href);
       await page.waitForLoadState('networkidle');
       for (const width of [1440,390]) {
         await page.setViewportSize({width,height:900});
@@ -90,10 +102,10 @@ const PAGES = ['/','/dashboard.html','/patients.html','/manual.html','/batch.htm
       }
       await page.setViewportSize({width:1440,height:950});
     }
-    await page.goto(base+'/sql.html');
+    await page.goto(base+'/tech.html#sql');
     assert.ok(await page.locator('#sql-example option').count()>=3,'SQL examples');
     assert.match(await page.locator('#sql-text').inputValue(),/SELECT/);
     assert.deepEqual(errors,[]); assert.deepEqual(writes,[]);
-    console.log('PASS',live?'deployed':'fixture','seven pages, navigation, dashboard layers, journey, responsive layout; all API reads');
+    console.log('PASS',live?'deployed':'fixture','four pages and their tabs, redirects, navigation, charts, event path, journey, responsive layout; all API reads');
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

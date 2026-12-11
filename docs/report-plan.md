@@ -305,15 +305,15 @@ vào Kafka"). Cần soát cả bản tiếng Anh cùng file.
 
 ### Dashboard số bệnh nhân, phòng trống, ca mổ hiện tại (truy vấn tuỳ chỉnh)
 
-- **[Có]** `dashboard.html`, `wards.html` (bảng giường từ MongoDB), Grafana
+- **[Có]** trang Tổng quan (biểu đồ speed layer và Gold), Đang diễn ra › Giường (bảng giường từ MongoDB), Grafana
   Hospital Overview và Realtime Operations.
-- **[Có]** truy vấn tuỳ chỉnh: `sql.html` (Trino, user chỉ đọc).
+- **[Có]** truy vấn tuỳ chỉnh: Kỹ thuật › SQL (Trino, user chỉ đọc).
 - **[Cần làm]** "ca mổ hiện tại": dữ liệu chưa có sự kiện phẫu thuật. Gần nhất
   với dữ liệu sẵn có là số bệnh nhân đang nằm khoa SURGERY.
 
 ### Dashboard trạng thái hệ thống (lần cập nhật tới…)
 
-- **[Có]** `streaming.html`, `batch.html`, Grafana Pipeline Monitoring: Kafka
+- **[Có]** Đang diễn ra › Sức khỏe stream, Kỹ thuật › Đường dữ liệu và Nhập batch, Grafana Pipeline Monitoring: Kafka
   lag, sự kiện trễ, thời gian micro-batch.
 - **[Cần làm]** hiện thời điểm và lần cập nhật tới bằng lời thường: "Số liệu
   hiện tại: tự cập nhật mỗi 10 giây, lần tới 14:32:20"; "Thống kê theo ngày: cập
@@ -336,7 +336,7 @@ vào Kafka"). Cần soát cả bản tiếng Anh cùng file.
 
 ### Thêm bệnh nhân / cập nhật trạng thái
 
-- **[Có]** `manual.html`: nhập viện, chuyển khoa, xuất viện; chống gửi trùng,
+- **[Có]** Người bệnh › Nhập tay: nhập viện, chuyển khoa, xuất viện; chống gửi trùng,
   khoá lạc quan.
 - **[Cần làm]** sửa và huỷ thao tác nhầm (critic mục 7.3).
 

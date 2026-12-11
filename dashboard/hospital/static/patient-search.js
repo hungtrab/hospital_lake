@@ -71,19 +71,25 @@ function changePatientFilters(delay = 0) {
   $('previous-patients').disabled = $('next-patients').disabled = true;
   typingTimer = setTimeout(loadPatients, delay);
 }
-patientForm.addEventListener('input', e => changePatientFilters(e.target.type === 'search' ? 300 : 0));
+// Quick filters: all visits, patients in hospital now, visits with an out-of-range lab result.
+function syncQuick() {
+  const status = $('patient-status').value, lab = $('patient-lab').value;
+  const key = !status && !lab ? '' : status === 'inpatient' && !lab ? 'inpatient' : lab === 'abnormal' && !status ? 'abnormal' : null;
+  for (const b of document.querySelectorAll('[data-quick]')) b.setAttribute('aria-pressed', String(b.dataset.quick === key));
+}
+for (const b of document.querySelectorAll('[data-quick]')) b.addEventListener('click', () => {
+  $('patient-status').value = b.dataset.quick === 'inpatient' ? 'inpatient' : '';
+  $('patient-lab').value = b.dataset.quick === 'abnormal' ? 'abnormal' : '';
+  syncQuick(); changePatientFilters();
+});
+patientForm.addEventListener('input', e => { syncQuick(); changePatientFilters(e.target.type === 'search' ? 300 : 0); });
 patientForm.addEventListener('submit', e => { e.preventDefault(); changePatientFilters(); });
-patientForm.addEventListener('reset', () => changePatientFilters());
+patientForm.addEventListener('reset', () => setTimeout(() => { syncQuick(); changePatientFilters(); }));
 $('previous-patients').onclick = () => { patientPage--; loadPatients(true); };
 $('next-patients').onclick = () => { patientPage++; loadPatients(true); };
 const preset = new URLSearchParams(location.search);
-if (preset.get('lab')) {
-  $('patient-lab').value = preset.get('lab');
-  if (preset.get('lab') === 'abnormal') {
-    const h = document.querySelector('#patients h2'); if (h) h.textContent = t('labs.heading');
-    const c = document.querySelector('#patients .context'); if (c) c.textContent = t('labs.lead');
-  }
-}
+if (preset.get('lab')) $('patient-lab').value = preset.get('lab');
+syncQuick();
 loadPatients();
 setInterval(() => { if (!document.hidden && patientPage === 1) loadPatients(); }, 20000);
 
