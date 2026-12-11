@@ -21,9 +21,9 @@ const MOVED = {'/dashboard.html':'/','/wards.html':'/live.html','/streaming.html
     const errors = [], writes = [];
     page.on('pageerror', e => errors.push(e.message));
     page.on('request', r => { if (r.url().includes('/api/') && r.method() !== 'GET') writes.push(r.method()); });
-    let unavailable = false, freshDown = false;
+    let unavailable = false, freshDown = false, serve;
     if (!live) {
-      await page.route(base+'/**',async route => {
+      serve = async route => {
         const url = new URL(route.request().url());
         if (!url.pathname.startsWith('/api/')) {
           const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
@@ -60,7 +60,8 @@ const MOVED = {'/dashboard.html':'/','/wards.html':'/live.html','/streaming.html
         if (unavailable && url.pathname === '/api/gold') return route.fulfill({status:503,json:{error:'unavailable'}});
         if (freshDown && url.pathname === '/api/freshness') return route.fulfill({status:503,json:{error:'unavailable'}});
         return route.fulfill({json:data[url.pathname.slice(5)]});
-      });
+      };
+      await page.route(base+'/**', serve);
     }
     await page.goto(base+'/');
     // The overview reads Trino; right after a rollout its caches are cold.
@@ -141,8 +142,84 @@ const MOVED = {'/dashboard.html':'/','/wards.html':'/live.html','/streaming.html
       await page.goto(base+'/flow.html');
       await page.locator('#fresh-rows tr', {hasText: /\S/}).first().waitFor();
       // Task 3: the diagram is drawn even when freshness fails.
-      // assert.ok(await page.locator('#flow-svg > *').count() > 0, 'diagram without freshness');
+      assert.ok(await page.locator('#flow-svg > *').count() > 0, 'diagram without freshness');
       freshDown = false;
+      // The player, on a fake clock: steps, branches, pause and continue, scripts, background tabs, reduced motion, phones.
+      const contexts = [];
+      const player = async (options = {}, lang = 'vi') => {
+        const ctx = await browser.newContext({viewport:{width:1440,height:950}, ...options});
+        contexts.push(ctx);
+        await ctx.addInitScript(l => localStorage.setItem('hospital-lang', l), lang);
+        await ctx.route(base+'/**', serve);
+        const p = await ctx.newPage();
+        p.on('pageerror', e => errors.push(e.message));
+        await p.clock.install();
+        await p.goto(base+'/flow.html');
+        await p.locator('g.flow-node').first().waitFor();
+        return p;
+      };
+      const at = p => p.locator('#flow-dots button[aria-current=step]').innerText();
+      const lit = async (p, ids) => {
+        for (const id of ids) assert.match(await p.locator(`g.flow-node[data-id=${id}]`).getAttribute('class'), /\bon\b/, id);
+      };
+      const fp = await player();
+      assert.equal(await fp.locator('#flow-dots button').count(), 8);
+      assert.equal(await at(fp), '1');
+      await lit(fp, ['gen']);
+      for (let i = 0; i < 3; i++) await fp.locator('#flow-next').click();
+      assert.equal(await at(fp), '4');
+      await lit(fp, ['bronze', 'silver', 'squar', 'quar']);
+      assert.equal(await fp.locator('#flow-panel .box').count(), 4, 'In + three branches');
+      for (const id of ['gen_kafka', 'kafka_spark']) {
+        const edge = fp.locator(`path.flow-edge[data-id=${id}]`);
+        assert.match(await edge.getAttribute('class'), /\bdone\b/, id);
+        assert.ok(await edge.getAttribute('marker-end'), id);
+      }
+      const ahead = fp.locator('path.flow-edge[data-id=spark_ch]');
+      assert.match(await ahead.getAttribute('class'), /\bdim\b/);
+      assert.equal(await ahead.getAttribute('marker-end'), null, 'no arrow for a later step');
+      assert.equal(await fp.locator('g.flow-badge[data-id=kafka]').textContent(), '2');
+      assert.ok(await fp.locator('circle.flow-dot').count() > 0, 'moving dots');
+      const play = fp.locator('#flow-play');
+      await play.click();
+      assert.equal(await play.getAttribute('aria-pressed'), 'false');
+      assert.equal(await play.getAttribute('aria-label'), 'Chạy tiếp');
+      await fp.clock.runFor(15000);
+      assert.equal(await at(fp), '4', 'paused');
+      await play.click();
+      assert.equal(await play.getAttribute('aria-label'), 'Tạm dừng');
+      await fp.clock.runFor(7100);
+      assert.equal(await at(fp), '5', 'continues after 7 s');
+      // A background tab or a sleeping laptop counts as at most one second.
+      await fp.clock.fastForward(120000);
+      await fp.clock.runFor(100);
+      assert.equal(await at(fp), '5', 'no catch-up after a long gap');
+      await fp.clock.runFor(7100);
+      assert.equal(await at(fp), '6');
+      await play.click();
+      await fp.locator('[data-mode=batch]').click();
+      assert.equal(await fp.locator('#flow-dots button').count(), 5);
+      assert.equal(await at(fp), '1');
+      assert.equal(await play.getAttribute('aria-pressed'), 'false', 'switching keeps the pause');
+      await fp.clock.runFor(15000);
+      assert.equal(await at(fp), '1');
+      await fp.locator('[data-mode=quar]').click();
+      assert.equal(await fp.locator('#flow-dots button').count(), 4);
+      await lit(fp, ['squar', 'quar']);
+      await fp.locator('#flow-dots button').nth(3).click();
+      await lit(fp, ['bronze', 'b2s', 'silver', 's2g', 'gold']);
+      const rp = await player({reducedMotion: 'reduce'});
+      await rp.locator('#flow-next').click();
+      assert.equal(await rp.locator('circle.flow-dot').count(), 0, 'no moving dots with reduced motion');
+      await rp.clock.runFor(7100);
+      assert.equal(await at(rp), '3', 'reduced motion still advances');
+      const ep = await player({}, 'en');
+      assert.match(await ep.locator('g.flow-node[data-id=kafka]').textContent(), /Event queue/);
+      assert.match(await ep.locator('#flow-panel').innerText(), /Something happens in the hospital/);
+      const mp = await player({viewport: {width: 390, height: 844}});
+      assert.ok(await mp.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'page fits a phone');
+      assert.ok(await mp.locator('.flow-scroll').evaluate(n => n.scrollWidth > n.clientWidth), 'diagram scrolls sideways');
+      for (const ctx of contexts) await ctx.close();
     }
     await page.goto(base+'/tech.html#sql');
     assert.ok(await page.locator('#sql-example option').count()>=3,'SQL examples');
