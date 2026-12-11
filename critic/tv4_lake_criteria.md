@@ -611,3 +611,52 @@ Năm nguyên nhân gốc:
 
 Việc 1 và 2 giải quyết phần lớn: mọi dữ liệu xấu đều truy được và sửa được, không
 chỉ "được giữ lại".
+
+## 11. Phân loại dữ liệu lỗi: chỉ một phần cần người sửa
+
+Đối chiếu với `main` tại `a830a67`, 11/12/2026. Quyết định của TV4 (11/12): tab
+"Cần xử lý" chỉ chứa loại A bên dưới; sự kiện trễ do máy tự bù, không vào tab.
+
+### 11.1 Quarantine hiện tại trộn bốn loại
+
+Ba bảng `bronze.stream_events_quarantine`, `silver.realtime_rejected`,
+`silver.quarantine` có khoảng 40 mã lỗi nhưng không có trạng thái, người xử lý
+hay thông báo.
+
+| Loại | Mã lỗi | Người sửa được? | Hiển thị |
+|---|---|---|---|
+| **A. Cần người** | Danh mục: `UNKNOWN_DEPARTMENT`, `UNKNOWN_LAB_TEST`, `UNSUPPORTED_LAB_UNIT`, `INVALID_ENCOUNTER_TYPE`, `INVALID_STATUS`, `INVALID_BED_EVENT_TYPE`, `UNSUPPORTED_EVENT_TYPE`, `UNSUPPORTED_VERSION`. Logic: `ENCOUNTER_PATIENT_CONFLICT`, `ENCOUNTER_PATIENT_MISMATCH`, `STATUS_DISCHARGE_MISMATCH`, `EVENT_AFTER_DISCHARGE` | Có: thêm ánh xạ, hoặc quyết định sự kiện nào đúng | Tab "Cần xử lý", gom theo nhóm |
+| **B. Rác** | `INVALID_JSON`, `MISSING_*`, `INVALID_PAYLOAD`, `INVALID_EVENT_TIME`, `FUTURE_EVENT_TIME`, sinh hiệu/xét nghiệm/liều vô lý, `INVALID_GENDER` | Không sửa được từng dòng; chỉ khi tăng đột biến (nguồn hỏng) | Số đếm theo mã, cảnh báo khi vượt ngưỡng |
+| **C. Dây chuyền** | `UNKNOWN_PATIENT`, `UNKNOWN_ENCOUNTER` ở batch (D3) | Không cần: sửa bản ghi cha là hết | Ghi "kéo theo N dòng" ở dòng cha |
+| **D. Máy nên tự xử lý** | `DUPLICATE_KEY`: cả hai bản cùng khoá đều bị loại (`spark/common/data_quality.py:124-150`) | Không nên bắt người chọn; ngoài đời thường là bản cập nhật | Hết sau khi có luật "bản mới nhất" (mục 10.3 việc 2) |
+
+### 11.2 Sự kiện trễ không nằm trong quarantine
+
+Quá watermark 10 phút, sự kiện vẫn ở `bronze.stream_events_raw` nhưng bị bỏ khỏi
+Silver realtime mà không ghi lại ở đâu. Không cần người: batch hằng đêm đọc lại
+Bronze và bù vào Silver/Gold (mục 8.9, 10.3 việc 1). Màn hình chỉ cần dòng "Hôm
+qua có N sự kiện đến trễ, đã bù xong".
+
+### 11.3 Đề xuất tab "Cần xử lý" [Cần làm]
+
+- **Bảng `silver.data_issues`**, mỗi dòng là một nhóm lỗi loại A, khoá
+  `group_key` = mã lỗi + giá trị gây lỗi (ví dụ `UNKNOWN_DEPARTMENT|ICU2`, 1.240
+  dòng → một phiếu). Cột: mã lỗi, nhóm (danh mục/logic), số dòng, lần đầu và lần
+  cuối thấy, trạng thái (MỚI, ĐANG XỬ LÝ, CHỜ CHẠY LẠI, XONG, BỎ QUA), người xử
+  lý, ghi chú. Job gom từ ba bảng quarantine mỗi 10 phút, MERGE theo
+  `group_key` để không tạo phiếu trùng.
+- **Sửa nhóm danh mục**: danh mục khoa và xét nghiệm hiện cứng trong code
+  (`spark/common/normalization.py:36`, `:58`). Cần bảng ánh xạ trong Iceberg đọc
+  cùng danh mục cứng; thêm ánh xạ rồi chạy lại cả nhóm từ Bronze.
+- **Sửa nhóm logic**: hiện timeline lượt khám để người chọn sự kiện đúng; cần sự
+  kiện huỷ (mục 10.2 trường hợp 9), nên để mức có thể làm.
+- **XONG** chỉ khi chạy lại thành công và các dòng đã vào Silver, không phải lúc
+  bấm nút.
+- **Thông báo**: alert rule Grafana trên query Trino: có nhóm mới, hoặc nhóm MỚI
+  quá 1 giờ → email/Telegram. Không thêm công nghệ.
+
+| Việc | Ước lượng (chưa đo) |
+|---|---|
+| Bảng, job gom, trang danh sách (Bỏ qua, Chạy lại), cảnh báo | ~2 ngày |
+| Bảng ánh xạ danh mục và form thêm ánh xạ | 1–2 ngày |
+| Sửa nhóm logic bằng sự kiện huỷ | Có thể làm |
