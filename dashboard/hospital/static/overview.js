@@ -33,7 +33,7 @@ function showNow(data) {
   $('updated').textContent = t('live.asOf', {time: dateTime(s.event_time || data.queried_at)});
   chartDonut($('c-labs'), data.today.abnormal_labs, data.today.labs, t('ov.abnormal'));
   $('c-labs-note').textContent = t('ov.labsNote', {abnormal: num(data.today.abnormal_labs), n: num(data.today.labs)});
-  const hours = data.charts?.hours || [];
+  const hours = data.hours || data.charts?.hours || [];
   if (hours.length) chartColumns($('c-hours'), hours.map((_, h) => h + 'h'), [
     {name: t('index.arrivals'), color: COLORS.blue, values: hours.map(h => h.arrivals)},
     {name: t('dash.admit'), color: COLORS.teal, values: hours.map(h => h.admissions)}]);
@@ -104,7 +104,7 @@ function showSurgeries(data) {
 
 function refreshFast() {
   if (document.hidden) return;
-  panel('overview', 'overview?charts=1', showNow);
+  panel('overview', 'overview', showNow);
   panel('status', 'status', showStatus);
 }
 function refreshSlow() {
