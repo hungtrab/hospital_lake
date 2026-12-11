@@ -81,6 +81,9 @@ optional services with `docker compose --profile kafka --profile realtime
   They reflect accepted realtime events, start from empty state and are not
   seeded from historical batch data. Events discarded beyond the watermark
   require a separate replay/reconciliation; this is not a clinical census.
+  Checked on GKE on 2026-12-11: five admissions dated 2025-06-01 sent to Kafka
+  were stored in `bronze.stream_events_raw` (5 rows), and `silver.realtime_events`,
+  `silver.realtime_encounters` and `silver.realtime_rejected` had 0 rows for them.
 - Spark calculates department admission/discharge and abnormal-lab counts in
   one-second event-time buckets. ClickHouse views apply rolling 5/15-minute
   bounds at query time, so windows expire even when no new events arrive.

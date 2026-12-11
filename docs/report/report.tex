@@ -197,6 +197,17 @@ The batch layer does not yet correct the speed layer (late events, corrected
 records), and the batch and stream generators describe two separate hospitals
 (Section~\ref{sec:limits}).
 
+Streaming all history through Kafka instead (the Kappa architecture) would not
+work with this speed layer as it stands. The stream keeps a 10 minute watermark
+so that its deduplication state stays small, and Spark drops events older than
+the watermark. We checked this on GKE on 2026-12-11: five admissions dated
+1~June 2025 sent to Kafka reached Bronze (all five rows), but none reached the
+Silver event table, the encounter table or the rejected table, and the current
+patient count moved only with the live producer. Replaying history would need
+a second job without a watermark, which is a batch job. Batch also recomputes
+Silver and Gold when a metric definition changes, without keeping years of
+events in Kafka.
+
 \begin{table}[h]
 \centering\small
 \begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}X@{}}
