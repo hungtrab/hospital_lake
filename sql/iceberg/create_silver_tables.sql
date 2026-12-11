@@ -1,7 +1,10 @@
 -- Spark SQL, Iceberg format v2. Silver is fully recomputed from Bronze by
 -- spark/batch/bronze_to_silver.py; every table carries lineage columns
 -- _bronze_batch_id (earliest Bronze batch containing the record) and
--- _processed_at (Silver run time).
+-- _processed_at (Silver run time), and _source: 'batch' (or NULL, rows written
+-- before the column existed) for rows cleaned from the batch Bronze tables,
+-- 'stream' for rows the nightly recompute cleaned from bronze.stream_events_raw.
+-- Each part overwrites only its own rows (see bronze_to_silver.run).
 CREATE NAMESPACE IF NOT EXISTS iceberg.silver;
 
 CREATE TABLE IF NOT EXISTS iceberg.silver.patients (
@@ -13,7 +16,8 @@ CREATE TABLE IF NOT EXISTS iceberg.silver.patients (
     national_id STRING,
     created_at TIMESTAMP_LTZ,
     _bronze_batch_id STRING,
-    _processed_at TIMESTAMP_LTZ
+    _processed_at TIMESTAMP_LTZ,
+    _source STRING
 ) USING iceberg
 TBLPROPERTIES ('format-version'='2', 'write.format.default'='parquet');
 
@@ -29,7 +33,8 @@ CREATE TABLE IF NOT EXISTS iceberg.silver.encounters (
     status STRING,
     length_of_stay_hours DOUBLE,
     _bronze_batch_id STRING,
-    _processed_at TIMESTAMP_LTZ
+    _processed_at TIMESTAMP_LTZ,
+    _source STRING
 ) USING iceberg
 PARTITIONED BY (months(admission_time))
 TBLPROPERTIES ('format-version'='2', 'write.format.default'='parquet');
@@ -41,7 +46,8 @@ CREATE TABLE IF NOT EXISTS iceberg.silver.quarantine (
     reason_codes ARRAY<STRING>,
     raw_record STRING,
     _bronze_batch_id STRING,
-    _processed_at TIMESTAMP_LTZ
+    _processed_at TIMESTAMP_LTZ,
+    _source STRING
 ) USING iceberg
 PARTITIONED BY (entity)
 TBLPROPERTIES ('format-version'='2', 'write.format.default'='parquet');
@@ -60,7 +66,8 @@ CREATE TABLE IF NOT EXISTS iceberg.silver.lab_results (
     is_abnormal BOOLEAN,
     measured_at TIMESTAMP_LTZ,
     _bronze_batch_id STRING,
-    _processed_at TIMESTAMP_LTZ
+    _processed_at TIMESTAMP_LTZ,
+    _source STRING
 ) USING iceberg
 PARTITIONED BY (months(measured_at))
 TBLPROPERTIES ('format-version'='2', 'write.format.default'='parquet');
@@ -75,7 +82,8 @@ CREATE TABLE IF NOT EXISTS iceberg.silver.bed_events (
     event_type STRING,
     event_time TIMESTAMP_LTZ,
     _bronze_batch_id STRING,
-    _processed_at TIMESTAMP_LTZ
+    _processed_at TIMESTAMP_LTZ,
+    _source STRING
 ) USING iceberg
 PARTITIONED BY (months(event_time))
 TBLPROPERTIES ('format-version'='2', 'write.format.default'='parquet');
@@ -92,7 +100,8 @@ CREATE TABLE IF NOT EXISTS iceberg.silver.medications (
     start_time TIMESTAMP_LTZ,
     end_time TIMESTAMP_LTZ,
     _bronze_batch_id STRING,
-    _processed_at TIMESTAMP_LTZ
+    _processed_at TIMESTAMP_LTZ,
+    _source STRING
 ) USING iceberg
 PARTITIONED BY (months(start_time))
 TBLPROPERTIES ('format-version'='2', 'write.format.default'='parquet');
@@ -109,7 +118,8 @@ CREATE TABLE IF NOT EXISTS iceberg.silver.vitals (
     temperature DOUBLE,
     measured_at TIMESTAMP_LTZ,
     _bronze_batch_id STRING,
-    _processed_at TIMESTAMP_LTZ
+    _processed_at TIMESTAMP_LTZ,
+    _source STRING
 ) USING iceberg
 PARTITIONED BY (months(measured_at))
 TBLPROPERTIES ('format-version'='2', 'write.format.default'='parquet');

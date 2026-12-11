@@ -53,6 +53,12 @@ class StreamFrames:
     vitals: object
     handover_ids: object  # one column: encounter_id
     report: dict
+    cached: tuple = ()
+
+    def unpersist(self):
+        """Free the cached intermediate frames; Spark would reuse them for a later read of the same table."""
+        for frame in self.cached:
+            frame.unpersist()
 
 
 def _text(name):
@@ -255,4 +261,4 @@ def stream_frames(raw, cutoff: datetime, batch_patient_ids) -> StreamFrames:
         deferred_encounters=deferred.count(),
         handover_encounters=handover_ids.count(),
         cutoff=cutoff.isoformat(), batch_id=batch_id)
-    return StreamFrames(handover_ids=handover_ids, report=report, **frames)
+    return StreamFrames(handover_ids=handover_ids, report=report, cached=(events, shaped), **frames)
