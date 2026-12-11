@@ -92,6 +92,8 @@ const ICONS = {
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   pause: '<path d="M8 5v14M16 5v14"/>',
   play: '<path d="m7 4 13 8-13 8Z"/>',
+  prev: '<path d="M6 5v14M19 5 9 12l10 7Z"/>',
+  next: '<path d="M18 5v14M5 5l10 7-10 7Z"/>',
   ff: '<path d="m4 5 8 7-8 7ZM12 5l8 7-8 7Z"/>',
   fff: '<path d="m1 6 7 6-7 6ZM8 6l7 6-7 6ZM15 6l7 6-7 6Z"/>',
   layers: '<path d="m12 2 10 5-10 5L2 7Z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/>',
@@ -124,6 +126,11 @@ function ago(value) {
   return relative.format(Math.round(n), unit);
 }
 
+// The Data path tab became its own page.
+const toFlowPage = () => { if (location.pathname === '/tech.html' && location.hash === '#pipeline') location.replace('/flow.html'); };
+toFlowPage();
+addEventListener('hashchange', toFlowPage);
+
 // --- tabs: <button role="tab" data-tab="x"> shows <section id="tab-x">; the URL hash keeps the choice ----
 const tabButtons = [...document.querySelectorAll('[role=tab][data-tab]')];
 function showTab(name) {
@@ -142,9 +149,9 @@ if (tabButtons.length) {
   addEventListener('hashchange', () => showTab(location.hash.slice(1)));
 }
 
-// Four pages: what happens in the hospital, what happens now, one patient, and the pipeline itself.
-const NAV = [['/', 'nav.overview', 'grid'], ['/live.html', 'nav.live', 'zap'], ['/patients.html', 'nav.patients', 'user'],
-  ['/tech.html', 'nav.tech', 'tool']];
+// Five pages: what happens in the hospital, what happens now, how the data flows, one patient, and engineering.
+const NAV = [['/', 'nav.overview', 'grid'], ['/live.html', 'nav.live', 'zap'], ['/flow.html', 'nav.flow', 'route'],
+  ['/patients.html', 'nav.patients', 'user'], ['/tech.html', 'nav.tech', 'tool']];
 (function buildNav() {
   const nav = document.querySelector('header nav');
   if (!nav) return;

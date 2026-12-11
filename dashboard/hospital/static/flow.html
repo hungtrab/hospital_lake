@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Data flow · HospitalLake</title><meta name="i18n-title" content="flow.title"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/ui.css"></head>
+<body><header><a class="brand" href="/"><span class="mark" aria-hidden="true"><i data-icon="heart"></i></span><span>HospitalLake<small data-i18n="site.tagline">Group 22 · simulated hospital</small></span></a>
+<nav aria-label="Navigation" data-i18n-aria-label="nav.label"></nav><button id="lang-toggle" class="lang" type="button" lang="vi">Tiếng Việt</button></header>
+<main class="flow-page">
+<div class="page-head"><div><h1 data-i18n="nav.flow">Data flow</h1><p class="muted small" data-i18n="flow.lead">Follow the data step by step: what goes in, what happens, what comes out and how long it waits.</p></div></div>
+<section class="card">
+<div class="flow-bar">
+<div class="seg" id="flow-mode" role="group" data-i18n-aria-label="flow.modes" aria-label="Scenario"><button type="button" data-mode="speed" data-i18n="flow.mode.speed">New data (every second)</button><button type="button" data-mode="batch" data-i18n="flow.mode.batch">Past data (in batches)</button><button type="button" data-mode="quar" data-i18n="flow.mode.quar">Bad data (quarantine)</button></div>
+<div class="flow-ctl"><button type="button" id="flow-prev" class="iconbtn" data-i18n-aria-label="flow.prev" aria-label="Previous step"><i data-icon="prev"></i></button><button type="button" id="flow-play" class="iconbtn play" data-i18n-aria-label="flow.pause" aria-label="Pause"><i data-icon="pause"></i></button><button type="button" id="flow-next" class="iconbtn" data-i18n-aria-label="flow.forward" aria-label="Next step"><i data-icon="next"></i></button></div>
+<div class="flow-dots" id="flow-dots"></div>
+</div>
+<div class="flow-progress" id="flow-progress"><i></i></div>
+<div class="flow-scroll"><svg id="flow-svg" viewBox="0 0 1480 700" role="img" data-i18n-aria-label="flow.diagram" aria-label="HospitalLake pipeline"></svg></div>
+<div class="flow-legend" id="flow-legend"></div>
+<div id="flow-panel" aria-live="off"></div>
+<p class="muted small" data-i18n="flow.example">Sample values follow one synthetic patient; waiting times are approximate, from runs on the GKE deployment.</p>
+</section>
+<div class="card"><h2 class="card-title"><i data-icon="route"></i><span data-i18n="flow.freshTitle">Freshness of each stage</span><span id="flow-note" class="muted small"></span></h2><div class="flow" id="flow-nodes"><p class="muted" data-i18n="index.loading">Loading</p></div></div>
+<div class="card spaced"><h2 class="card-title"><i data-icon="clock"></i><span data-i18n="fresh.title">Update schedule</span><span id="fresh-note" class="muted small" role="status"></span></h2>
+<div class="table-wrap"><table class="update-table"><thead><tr><th data-i18n="fresh.data">Data</th><th data-i18n="fresh.last">Last update</th><th data-i18n="fresh.next">Next update</th><th data-i18n="fresh.how">How it updates</th></tr></thead><tbody id="fresh-rows"><tr><td colspan="4" data-i18n="index.loading">Loading</td></tr></tbody></table></div></div>
+</main>
+<script defer src="/i18n.js"></script><script defer src="/shared.js"></script><script defer src="/flow-steps.js"></script><script defer src="/flow.js"></script><script defer src="/flow-freshness.js"></script></body></html>
