@@ -551,3 +551,63 @@ lượt khám thành một dòng lượt khám.
 | Chỉ số đối chiếu (5.3 Phần 2) | **Chưa** | |
 | D6 quy tắc MERGE và xung đột của stream | **Chưa** | |
 | "Bình thường" từ lịch sử (8.6 đề xuất 2) | **Chưa** | |
+
+## 10. Lỗi và dữ liệu xấu: hệ thống biết lúc nào, sửa được tới đâu
+
+Đối chiếu với `main` tại `f95daa9`, 11/12/2026.
+
+### 10.1 Sự cố hạ tầng: tự chạy lại khi ngắn, dừng mà không báo khi hỏng hẳn
+
+| Sự cố | Hệ thống làm gì |
+|---|---|
+| ClickHouse lỗi tạm | Thử lại sau 1, 2, 4… giây |
+| Job stream chết | Spark Operator khởi động lại tối đa 3 lần, cách 10 giây (`infra/k8s/spark/hospital-stream.yaml:14-17`), đọc tiếp từ checkpoint; MERGE theo offset nên không ghi trùng |
+| Mất một máy GKE | K8s dựng lại pod; đã thử: phục hồi sau 302 s, mỗi sự kiện đúng một lần trong Bronze |
+| MongoDB lỗi | Ghi log rồi chạy tiếp; phải chạy tay `make gke-mongo-backfill` |
+| Live Gold một giờ lỗi | CronJob phút thứ 7 mỗi giờ tính lại toàn bộ, giờ sau tự đúng |
+| Job batch lỗi | Thử lại 3 lần; sau đó chạy tay `make batch` (idempotent) |
+| Hết 3 lần khởi động lại | Job stream ở trạng thái FAILED và đứng yên |
+| Spark tắt quá 24 giờ, Kafka đã xoá tin | `failOnDataLoss=true`: dừng có chủ đích |
+
+**Thiếu cảnh báo:** repo không có alert rule Prometheus hay Alertmanager. Stream
+chết hẳn, Kafka dồn, sự kiện trễ hoặc quarantine tăng vọt, MongoDB ghi lỗi: chỉ
+hiện thành biểu đồ, không ai được báo cho tới khi có người mở Grafana.
+
+### 10.2 Dữ liệu xấu: phát hiện tốt, xử lý tiếp còn thiếu
+
+Phần phát hiện và giữ lại đã tốt (mã lý do, không xoá âm thầm). Quarantine của
+**batch sửa được**: Bronze giữ tất cả, Silver ghi đè toàn bộ, nên sửa luật rồi
+chạy lại là dòng đó quay về Silver. Stream không có đường tương tự.
+
+| # | Trường hợp | Hiện tại | Tại sao |
+|---|---|---|---|
+| 1 | Sự kiện trễ > 10 phút | Bị loại khỏi Silver, không vào quarantine; chỉ có con số trên Prometheus, không biết là sự kiện nào, không job nào đếm lại | Silver realtime đọc thẳng Kafka qua watermark; không job nào đọc lại `bronze.stream_events_raw` |
+| 2 | Quarantine của stream là ngõ cụt | `stream_events_quarantine`, `realtime_rejected` chỉ để xem; topic `hospital.dlq` không code nào dùng | Không có công cụ sửa rồi đưa lại vào pipeline |
+| 3 | Bản sửa hồ sơ ở batch | Cả nhóm vào quarantine `DUPLICATE_KEY` (mục 5.2) | Không có quy tắc phiên bản (`updated_at` hay batch mới nhất) |
+| 4 | Quarantine dây chuyền (D3) | Lượt khám bị loại kéo theo xét nghiệm, sinh hiệu, thuốc thành `UNKNOWN_ENCOUNTER` | Kiểm tra khoá ngoại so với Silver đã lọc |
+| 5 | Sự kiện của lượt khám không tồn tại | Xét nghiệm, chuyển giường cho `encounter_id` chưa từng nhập viện vẫn được nhận và đếm | Stream chỉ kiểm tra hai mâu thuẫn (`spark/streaming/realtime_aggregates.py:117-121`), không tra lượt khám đã biết |
+| 6 | Xuất viện khi chưa nhập viện; xét nghiệm sau xuất viện | Được nhận | `EVENT_AFTER_DISCHARGE` chỉ áp cho ADMISSION và TRANSFER |
+| 7 | Cùng `event_id`, khác `event_time` (D6) | Hai dòng trong `silver.realtime_events` | MERGE so khớp (`event_id`, `event_time`) (`realtime_aggregates.py:134-136`) |
+| 8 | Một người, hai hồ sơ | `national_id` có trong Silver nhưng không ai kiểm tra trùng | Không có bước ghép danh tính |
+| 9 | Sửa hoặc huỷ sau 10 phút | Chỉ huỷ được bước cuối trong 10 phút; MongoDB `$setOnInsert` không nhận bản sửa | Hợp đồng sự kiện không có sự kiện sửa đổi |
+
+Năm nguyên nhân gốc:
+1. Stream không bao giờ đọc lại Bronze (1, 2).
+2. Không có quy tắc phiên bản (3, 7, 9).
+3. Stream không tra dữ liệu tham chiếu (5, 6).
+4. Kiểm tra khoá ngoại trên dữ liệu đã lọc (4).
+5. Không ghép danh tính bệnh nhân (8).
+
+### 10.3 Thứ tự đề xuất (ước lượng, chưa đo)
+
+| Ưu tiên | Việc | Giải quyết | Ước lượng |
+|---|---|---|---|
+| 1 | Batch hằng đêm đọc Bronze (mục 8.9), kèm danh sách sự kiện trễ với lý do `LATE_EVENT` và chạy lại quarantine đã sửa luật | 1, 2 | 2–3 ngày |
+| 2 | Silver lấy bản của batch mới nhất thay vì quarantine cả nhóm | 3, giảm 4 | ~1 ngày |
+| 3 | Stream tra lượt khám đã biết (`realtime_encounters` và lượt khám bàn giao), mở rộng luật sau xuất viện | 5, 6 | ~1 ngày |
+| 4 | MERGE theo riêng `event_id` | 7 | vài giờ |
+| 5 | Alert rule Prometheus: stream không tiến triển 5 phút, Kafka dồn, sự kiện trễ và quarantine vượt ngưỡng, MongoDB ghi lỗi | Mục 10.1 | vài giờ |
+| Có thể làm | Sự kiện sửa đổi; gộp hồ sơ theo `national_id` | 8, 9 | Phải đổi hợp đồng sự kiện |
+
+Việc 1 và 2 giải quyết phần lớn: mọi dữ liệu xấu đều truy được và sửa được, không
+chỉ "được giữ lại".
