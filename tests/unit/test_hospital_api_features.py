@@ -149,3 +149,32 @@ class AssistantInputTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PatientListTests(unittest.TestCase):
+    def test_returning_legacy_patient_keeps_the_legacy_name(self):
+        queries = []
+        def sql(text):
+            queries.append(text)
+            if 'silver.patients' in text:
+                return [["P00000007", "Legacy Name", "F", 1950]]
+            return [["P00000007", "E-BM-1", "ICU", "ADMISSION", "2026-12-11T07:00:00Z", "inpatient"],
+                    ["P-BM-2", "E-BM-2", "ICU", "ADMISSION", "2026-12-11T07:00:00Z", "inpatient"]]
+        app = bare_app(sql=sql)
+        items = server.Application.patients(app, {"q": "E-BM"})
+        items = items["items"] if isinstance(items, dict) else items
+        self.assertEqual(items[0]["full_name"], "Legacy Name")
+        self.assertNotEqual(items[1]["full_name"], "Legacy Name")
+        self.assertIn("patient_id IN ('P00000007')", queries[-1])
+
+    def test_empty_mongodb_answer_for_a_live_code_falls_back_to_trino(self):
+        class Empty:
+            def find(self, query):
+                class Cursor(list):
+                    def sort(self, keys): return self
+                    def limit(self, n): return self
+                return Cursor()
+        queries = []
+        app = bare_app(sql=lambda s: queries.append(s) or [], mongo_events=lambda: Empty())
+        server.Application.patient_record(app, "P-BM-1")
+        self.assertIn("WHERE TRUE AND patient_id = 'P-BM-1' AND encounter_id", queries[0])

@@ -34,6 +34,13 @@ DAY_SQL = "CAST(at_timezone(event_time, 'Asia/Ho_Chi_Minh') AS DATE)"
 
 # Batch generator patient IDs (silver.encounters); every other ID is a live visit.
 BATCH_PATIENT = re.compile(r'P[0-9]{1,12}')
+
+
+def started_at(value):
+    """Sort key for ISO times from Trino (fractional seconds) and MongoDB (none)."""
+    if not value:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    return datetime.fromisoformat(value.replace('Z', '+00:00'))
 # Bounds of the assistant form: the Silver validation rules where they exist
 # (spark/batch/bronze_to_silver.py), wide physical limits otherwise.
 ASSISTANT_LIMITS = {'age': (0, 110), 'heart_rate': (1, 300), 'spo2': (0, 100), 'systolic_bp': (1, 300),
@@ -300,6 +307,15 @@ class Application:
                 OFFSET {(int(page)-1)*size} ROWS LIMIT {size+int(paged)}""")
             keys = ['patient_id','encounter_id','department','last_event','event_time','status']
             items = [dict(zip(keys,row), **(identity(row[0]) if row[0] else {})) for row in rows[:size]]
+            # Handed-over and returning legacy patients keep their legacy name.
+            legacy = sorted({i['patient_id'] for i in items if BATCH_PATIENT.fullmatch(i['patient_id'] or '')})
+            if legacy:
+                names = {r[0]: r[1:] for r in self.sql("SELECT patient_id, full_name, gender, birth_year "
+                         "FROM iceberg.silver.patients WHERE patient_id IN ("
+                         + ','.join(f"'{p}'" for p in legacy) + ")")}
+                for item in items:
+                    if item['patient_id'] in names:
+                        item.update(zip(('full_name', 'gender', 'birth_year'), names[item['patient_id']]))
             return dict(items=items, more=len(rows)>size, as_of=as_of) if paged else items
 
         if not conditions and page == '1' and 'as_of' not in filters:
@@ -396,6 +412,8 @@ class Application:
         try:
             events = self.mongo_events()
             live = mongo_store.patient_visits(events, patient_id) if events is not None else None
+            if live == [] and not batch:
+                live = None  # MongoDB may lag the ledger: let Trino answer a live code
         except Exception:  # noqa: BLE001 - MongoDB is a serving copy; Iceberg still answers
             LOG.exception('MongoDB patient lookup failed; reading the lakehouse instead')
         rows = []
@@ -411,7 +429,7 @@ class Application:
             for visit in visits:
                 if visit['status'] == 'open' and visit['encounter_id'] in continued:
                     visit['status'] = 'handed_over'
-            visits = sorted(visits + live, key=lambda v: v['started'] or '', reverse=True)[:200]
+            visits = sorted(visits + live, key=lambda v: started_at(v['started']), reverse=True)[:200]
         person = dict(full_name=rows[0][7], gender=rows[0][8], birth_year=rows[0][9]) if batch and rows else None
         if not batch and visits:
             person = identity(patient_id)
