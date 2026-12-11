@@ -178,3 +178,26 @@ class PatientListTests(unittest.TestCase):
         app = bare_app(sql=lambda s: queries.append(s) or [], mongo_events=lambda: Empty())
         server.Application.patient_record(app, "P-BM-1")
         self.assertIn("WHERE TRUE AND patient_id = 'P-BM-1' AND encounter_id", queries[0])
+
+
+class SurgeryTests(unittest.TestCase):
+    def test_operations_in_progress_come_first_with_their_room(self):
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone.utc)
+        docs = [dict(_id="A-1", event_type="SURGERY_STARTED", encounter_id="E-A", patient_id="P-A",
+                     event_time=now - timedelta(hours=3), payload=dict(operating_room="OR-02", planned_minutes=60)),
+                dict(_id="A-2", event_type="SURGERY_COMPLETED", encounter_id="E-A", patient_id="P-A",
+                     event_time=now - timedelta(hours=2), payload=dict(operating_room="OR-02")),
+                dict(_id="B-1", event_type="SURGERY_STARTED", encounter_id="E-B", patient_id="P-B",
+                     event_time=now - timedelta(minutes=30), payload=dict(operating_room="OR-07", planned_minutes=90))]
+        class Cursor(list):
+            def sort(self, keys): return Cursor(sorted(self, key=lambda d: (d["event_time"], d["_id"])))
+        class Collection:
+            def find(self, query):
+                return Cursor(d for d in docs if d["event_type"] in query["event_type"]["$in"]
+                              and query["event_time"]["$gte"] <= d["event_time"] <= query["event_time"]["$lte"])
+        app = bare_app(mongo_events=lambda: Collection(), sql=lambda s: self.fail("Trino was queried"))
+        data = server.Application.surgeries(app)
+        self.assertEqual([(i["operating_room"], i["status"]) for i in data["items"]],
+                         [("OR-07", "in_progress"), ("OR-02", "completed")])
+        self.assertEqual(data["source"], "mongodb")

@@ -73,6 +73,7 @@ class Hospital:
     triage_nurses: int
     admission_share: float
     stay_days: tuple
+    operating_rooms: int = 0  # 0: surgery is not simulated for this profile
 
 
 BACH_MAI_CLINICS = tuple(
@@ -89,7 +90,9 @@ HOSPITALS = {
     DONG_ANH: Hospital("DA", DONG_ANH_CLINICS, DONG_ANH_BEDS, 4, 12, 30635/264970, (2, 10, 6)),
     PROFILE: Hospital("BM", BACH_MAI_CLINICS,
                       {"ICU": 160, "EMERGENCY": 260, "CARDIOLOGY": 620, "SURGERY": 560, "INTERNAL_MEDICINE": 2400},
-                      28, 72, 263000/1940000, (1, 9, 4.67)),
+                      28, 72, 263000/1940000, (1, 9, 4.67),
+                      # Operating rooms are a team assumption, not a published figure.
+                      operating_rooms=30),
 }
 
 
@@ -264,6 +267,17 @@ def journey(visit, arrival, seed, free, profile=PROFILE, *, blocked_beds=()):
         bed, admitted = reserve(free, [key for key in beds if key not in blocked_beds], end, stay)
         add("ADMISSION", admitted, department=ward, encounter_type="icu" if ward == "ICU" else "inpatient")
         add("BED_ASSIGNED", admitted, department=ward, bed_id=bed)
+        if ward == "SURGERY" and hospital.operating_rooms:
+            # One operation 1 to 6 hours after admission in the first free room;
+            # skipped when the room queue would push it past the discharge.
+            minutes = rng.randint(45, 240)
+            rooms = [f"OR-{i:02}" for i in range(1, hospital.operating_rooms + 1)]
+            room = min(rooms, key=lambda k: free.get(k, 0))
+            start = max(admitted + rng.uniform(1, 6) * 3600, free.get(room, 0))
+            if start + minutes * 60 <= admitted + stay:
+                free[room] = start + minutes * 60
+                add("SURGERY_STARTED", start, department=ward, operating_room=room, planned_minutes=minutes)
+                add("SURGERY_COMPLETED", start + minutes * 60, department=ward, operating_room=room)
         add("BED_RELEASED", admitted + stay, department=ward, bed_id=bed)
         add("DISCHARGE", admitted + stay, department=ward)
     else:

@@ -38,6 +38,7 @@ function showOverview(data) {
     $('departments').append(node);
   }
   $('updated').textContent = t('index.updatedAt', {time: dateTime(data.queried_at)});
+  api('surgeries').then(showSurgeries).catch(() => {});
   // Next speed layer update (/api/freshness); the page itself reloads every 20 s.
   api('freshness').then(fresh => {
     const speed = fresh.items.find(item => item.key === 'speed');
@@ -77,3 +78,20 @@ function clock() {
 }
 clock(); setInterval(clock, 30000);
 refresh(); setInterval(() => { if (!document.hidden) refresh(); }, 20000);
+
+function showSurgeries(data) {
+  const running = data.items.filter(item => item.status === 'in_progress');
+  $('surgery-summary').textContent = t('index.surgerySummary', {now: running.length, done: data.items.length - running.length});
+  const body = $('surgeries');
+  body.replaceChildren();
+  if (!running.length) {
+    const row = el('tr'); const cell = el('td', t('index.surgeryNone'), 'muted'); cell.colSpan = 4; row.append(cell);
+    body.append(row); return;
+  }
+  for (const item of running) {
+    const end = item.planned_minutes ? new Date(new Date(item.started).getTime() + item.planned_minutes * 60000).toISOString() : null;
+    const row = el('tr');
+    row.append(el('td', item.operating_room || '—'), el('td', item.patient_id), el('td', dateTime(item.started)), el('td', dateTime(end)));
+    body.append(row);
+  }
+}

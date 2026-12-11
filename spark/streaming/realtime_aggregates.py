@@ -54,6 +54,9 @@ def payload_values(payload, event_type, version):
         reason = "MISSING_BED_ID"
     elif event_type in ("BED_ASSIGNED", "BED_RELEASED") and not identifier("bed_id"):
         reason = "MISSING_BED_ID"
+    elif event_type in ("SURGERY_STARTED", "SURGERY_COMPLETED") and (
+            dept is None or not identifier("operating_room")):
+        reason = "MISSING_OPERATING_ROOM"
     elif event_type == "LAB_RESULT":
         if not all(number(k) for k in ("result_value", "reference_low", "reference_high")):
             reason = "INVALID_LAB_VALUE"

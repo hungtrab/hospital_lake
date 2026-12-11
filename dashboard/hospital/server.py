@@ -367,6 +367,33 @@ class Application:
             return snapshot(self.daily.profile, self.sql(sql))
         return self.cached('rooms', load)
 
+    def surgeries(self):
+        """Operations of the last 12 hours: which rooms are operating now (live layer)."""
+        def load():
+            now = datetime.now(timezone.utc)
+            since = now - timedelta(hours=12)
+            try:
+                events = self.mongo_events()
+                if events is not None:
+                    items = mongo_store.surgeries(events, since, now)
+                    return dict(as_of=now.isoformat(), source='mongodb', items=items)
+            except Exception:  # noqa: BLE001 - MongoDB is a serving copy; Iceberg still answers
+                LOG.exception('MongoDB surgery lookup failed; reading the lakehouse instead')
+            # The ledger has no room column: the fallback lists the operations without rooms.
+            rows = self.sql(f"""SELECT encounter_id, max(patient_id),
+                to_iso8601(min(event_time) FILTER (WHERE event_type='SURGERY_STARTED')),
+                to_iso8601(max(event_time) FILTER (WHERE event_type='SURGERY_COMPLETED'))
+                FROM iceberg.silver.realtime_events
+                WHERE event_type IN ('SURGERY_STARTED','SURGERY_COMPLETED')
+                AND event_time >= from_iso8601_timestamp('{since.isoformat()}')
+                GROUP BY encounter_id""")
+            items = [dict(encounter_id=r[0], patient_id=r[1], operating_room=None, started=r[2],
+                          planned_minutes=None, ended=r[3], status='completed' if r[3] else 'in_progress')
+                     for r in rows if r[2]]
+            items.sort(key=lambda r: (r['status'] != 'in_progress', r['started']))
+            return dict(as_of=now.isoformat(), source='trino', items=items)
+        return self.cached('surgeries', load)
+
     def history(self):
         def load():
             rows=self.sql(f"SELECT CAST({DAY_SQL} AS VARCHAR),count_if(event_type='ADMISSION'),count_if(event_type='DISCHARGE') FROM iceberg.silver.realtime_events GROUP BY 1 ORDER BY 1 DESC LIMIT 14")
@@ -564,6 +591,7 @@ class Handler(BaseHTTPRequestHandler):
                     result=dict(result,charts=charts)
             elif path.path=='/api/manual': result=manual_visits.listing(app.daily)
             elif path.path=='/api/rooms': result=app.rooms()
+            elif path.path=='/api/surgeries': result=app.surgeries()
             elif path.path=='/api/patients':
                 params = parse_qs(path.query, max_num_fields=12)
                 result=app.patients({k:v[0] for k,v in params.items()})

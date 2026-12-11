@@ -51,7 +51,7 @@ server {
         try_files $uri $uri/ =404;
     }
 
-    location ~ ^/api/(status|overview|patients|rooms|history|weekly|gold|timeline|patient-record|freshness|assistant/model|assistant/predict|demo/storage|demo/preview|demo/metrics)$ {
+    location ~ ^/api/(status|overview|patients|rooms|surgeries|history|weekly|gold|timeline|patient-record|freshness|assistant/model|assistant/predict|demo/storage|demo/preview|demo/metrics)$ {
         auth_basic "HospitalLake";
         auth_basic_user_file /etc/nginx/auth/htpasswd;
         limit_except GET { deny all; }

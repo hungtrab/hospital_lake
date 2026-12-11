@@ -19,6 +19,8 @@ SUPPORTED_EVENT_TYPES = (
     "VITAL_MEASUREMENT",
     "BED_ASSIGNED",
     "BED_RELEASED",
+    "SURGERY_STARTED",
+    "SURGERY_COMPLETED",
 )
 _TOPIC = re.compile(r"^[A-Za-z0-9._-]+$")
 _WATERMARK = re.compile(r"^[1-9][0-9]*\s+(second|minute|hour|day)s?$", re.IGNORECASE)

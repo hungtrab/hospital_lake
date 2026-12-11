@@ -173,3 +173,21 @@ def patient_visits(collection, patient_id: str, limit: int = 5000) -> list[dict]
         rows.append(dict(source="live", encounter_id=encounter, encounter_type=encounter_type, department=department,
                          started=_iso(visit["started"]), ended=_iso(visit["ended"]), status=status))
     return sorted(rows, key=lambda r: (r["started"] or ""), reverse=True)
+
+
+def surgeries(collection, since: datetime, now: datetime) -> list[dict]:
+    """Operations started since ``since`` with their state at ``now`` (in_progress or completed)."""
+    visits: dict = {}
+    for doc in (collection.find({"event_type": {"$in": ["SURGERY_STARTED", "SURGERY_COMPLETED"]},
+                                 "event_time": {"$gte": since, "$lte": now}})
+                .sort([("event_time", 1), ("_id", 1)])):
+        payload = doc.get("payload") or {}
+        visit = visits.setdefault(doc["encounter_id"], {"encounter_id": doc["encounter_id"],
+                                                        "patient_id": doc.get("patient_id")})
+        if doc.get("event_type") == "SURGERY_STARTED":
+            visit.update(operating_room=payload.get("operating_room"), started=_iso(doc.get("event_time")),
+                         planned_minutes=payload.get("planned_minutes"), ended=None)
+        else:
+            visit["ended"] = _iso(doc.get("event_time"))
+    rows = [dict(v, status="completed" if v.get("ended") else "in_progress") for v in visits.values() if "started" in v]
+    return sorted(rows, key=lambda r: (r["status"] != "in_progress", r["operating_room"] or ""))
