@@ -1,4 +1,4 @@
-// Opt-in: on the Manual entry page, admits one synthetic patient, moves it to ICU, then discharges it on the target.
+// Opt-in: on the Patients page, Manual entry tab, admits one synthetic patient, moves it to ICU, then discharges it on the target.
 const {chromium} = require('playwright');
 const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
@@ -13,7 +13,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     // These checks read the Vietnamese UI; the site defaults to English (i18n.js).
     await page.addInitScript(() => localStorage.setItem('hospital-lang', 'vi'));
     page.on('dialog', dialog => dialog.accept());
-    await page.goto(base+'/manual.html');
+    await page.goto(base+'/patients.html#manual');
     await page.locator('#flow-ward option[value=EMERGENCY]').waitFor({state:'attached'});
     await page.locator('#flow-code').fill(code);
     await page.locator('#flow-ward').selectOption('EMERGENCY');

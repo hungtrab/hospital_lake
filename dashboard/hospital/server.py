@@ -568,6 +568,19 @@ class Application:
                         as_of=datetime.now(timezone.utc).isoformat())
         return self.cached(key, load, ttl=2)
 
+    def event_rate(self):
+        """Events per minute over the last 30 minutes (MongoDB); empty without MongoDB."""
+        def load():
+            try:
+                events = self.mongo_events()
+                items = live_feed.rate(events) if events is not None else []
+            except Exception:  # noqa: BLE001 - the sparkline is optional
+                self.mongo_failed()
+                LOG.exception('event rate: MongoDB unavailable')
+                items = []
+            return dict(items=items, as_of=datetime.now(timezone.utc).isoformat())
+        return self.cached('event-rate', load, ttl=10)
+
     def event_trace(self, event_id):
         events = None
         try:
@@ -654,6 +667,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path.path=='/api/live-feed':
                 params=parse_qs(path.query, max_num_fields=4)
                 result=app.live_feed({k:v[0] for k,v in params.items() if k in ('type','department')})
+            elif path.path=='/api/event-rate': result=app.event_rate()
             elif path.path=='/api/event-trace': result=app.event_trace(parse_qs(path.query).get('event_id',[''])[0])
             elif path.path=='/api/assistant/model': result=app.assistant_model()[1]
             elif path.path=='/api/assistant/predict':

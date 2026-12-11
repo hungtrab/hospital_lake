@@ -28,10 +28,6 @@ const fs = require('node:fs/promises');
       assert.ok(['true','false'].includes(process.env.HOSPITAL_EXPECT_ENABLED));
       assert.equal(results.status.simulation.enabled,process.env.HOSPITAL_EXPECT_ENABLED==='true');
     }
-    if (process.env.HOSPITAL_EXPECT_PILOT === 'true') {
-      await page.getByText('Đang chạy thử',{exact:true}).waitFor();
-      assert.match(await page.locator('#sim-detail').textContent(),/lượt thử hôm nay/);
-    }
     assert.ok(results.overview.state,'expected a real published snapshot after the gate');
     assert.ok(results.patients.length>0,'run live gate before browser test');
     const id=results.patients[0].encounter_id;
@@ -41,7 +37,7 @@ const fs = require('node:fs/promises');
     assert.ok(results.timeline.some(r=>['PATIENT_REGISTERED','ADMISSION'].includes(r.event_type)));
     const denied=await page.request.post(base+'/api/simulation',{data:{enabled:true}});
     assert.equal(denied.status(),403);
-    await page.waitForFunction(()=>document.getElementById('updated').textContent.includes('Dữ liệu lúc'));
+    await page.waitForFunction(()=>document.getElementById('updated').textContent.includes('lúc'));
     await page.goto(base+'/patients.html');
     await page.waitForFunction(()=>document.querySelector('#patient-rows button'));
     await page.locator('#patient-rows button').first().click();

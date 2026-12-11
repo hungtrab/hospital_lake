@@ -80,6 +80,22 @@ class FeedTests(unittest.TestCase):
         self.assertEqual(rows[0]['details'], {})
 
 
+class RateTests(unittest.TestCase):
+    def test_events_per_full_minute_with_empty_minutes(self):
+        seen = []
+
+        class Store:
+            def aggregate(self, pipeline, maxTimeMS):
+                seen.append(pipeline)
+                return [{'_id': '2026-12-11T07:58', 'n': 12}, {'_id': '2026-12-11T07:59', 'n': 30}]
+
+        items = live_feed.rate(Store(), minutes=3, now=T + timedelta(minutes=30, seconds=40))
+        self.assertEqual([i['events'] for i in items], [0, 12, 30])
+        self.assertEqual(items[-1]['minute'], '2026-12-11T07:59:00Z')
+        window = seen[0][0]['$match']['event_time']
+        self.assertEqual((window['$gte'], window['$lt']), (T + timedelta(minutes=27), T + timedelta(minutes=30)))
+
+
 class TraceTests(unittest.TestCase):
     def test_every_layer_of_one_event(self):
         class ClickHouse:
@@ -126,7 +142,7 @@ class GatewayTests(unittest.TestCase):
     def test_new_paths_are_allowed_in_both_gateways(self):
         worker = (ROOT / 'dashboard/hospital/worker.mjs').read_text(encoding='utf-8')
         nginx = (ROOT / 'infra/deploy/nginx/hospital.conf.template').read_text(encoding='utf-8')
-        for path in ('live-feed', 'event-trace'):
+        for path in ('live-feed', 'event-trace', 'event-rate'):
             self.assertIn(f"'/api/{path}'", worker)
             self.assertIn(f'|{path}|', nginx)
 

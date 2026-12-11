@@ -1,34 +1,48 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Happening now · HospitalLake</title><meta name="i18n-title" content="live.title"><link rel="stylesheet" href="/style.css"></head>
-<body><header><a class="brand" href="/"><span class="mark" aria-hidden="true">H</span><span>HospitalLake<small data-i18n="site.tagline">Group 22 · simulated hospital</small></span></a>
-<nav aria-label="Navigation" data-i18n-aria-label="nav.label"><a href="/" data-i18n="nav.overview">Overview</a><a href="/live.html" aria-current="page" data-i18n="nav.live">Happening now</a></nav><button id="lang-toggle" class="lang" type="button" lang="vi">Tiếng Việt</button></header>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Happening now · HospitalLake</title><meta name="i18n-title" content="live.title"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/ui.css"></head>
+<body><header><a class="brand" href="/"><span class="mark" aria-hidden="true"><i data-icon="heart"></i></span><span>HospitalLake<small data-i18n="site.tagline">Group 22 · simulated hospital</small></span></a>
+<nav aria-label="Navigation" data-i18n-aria-label="nav.label"></nav><button id="lang-toggle" class="lang" type="button" lang="vi">Tiếng Việt</button></header>
 <main>
-<div class="section-title"><div><p class="context" data-i18n="live.context">Simulated hospital, live</p><h1 data-i18n="live.heading">Happening now</h1><p class="muted" data-i18n="live.lead">Every line is one event of the simulated hospital, in the order it happened. Click a line to see how the system handled it.</p></div></div>
-<section class="panel live-control" aria-labelledby="sim-state">
-<div><strong id="clock" class="live-clock">—</strong><p id="sim-state" class="muted small" role="status" data-i18n="live.reading">Reading the simulator</p></div>
-<div class="speed-buttons" role="group" data-i18n-aria-label="live.speedLabel" aria-label="Simulation speed">
-<button type="button" class="secondary" data-speed="0" data-i18n-title="live.pause" title="Pause">⏸</button>
-<button type="button" class="secondary" data-speed="1" data-i18n-title="live.speed1" title="Real speed">▶ ×1</button>
-<button type="button" class="secondary" data-speed="20" data-i18n-title="live.speed20" title="20 times faster">› ×20</button>
-<button type="button" class="secondary" data-speed="200" data-i18n-title="live.speed200" title="200 times faster">» ×200</button>
-</div>
-<p id="sim-note" class="muted small live-note" data-i18n="live.speedNote">At ×20 and ×200 patients arrive faster and every stay is shorter by the same factor, so the number of patients in the hospital stays realistic. Times shown are real times.</p>
+<div class="page-head"><div><h1 data-i18n="live.heading">Happening now</h1><p class="muted small" data-i18n="live.lead">Every event of the simulated hospital as the system receives it.</p></div></div>
+<section class="card control" aria-label="Simulation speed" data-i18n-aria-label="live.speedLabel">
+<div><strong id="clock" class="live-clock">—</strong><span id="sim-state" class="pill" role="status" data-i18n="live.reading">Reading the simulator</span></div>
+<div class="seg" role="group" aria-label="Simulation speed" data-i18n-aria-label="live.speedLabel" title="" data-i18n-title="live.speedNote">
+<button type="button" data-speed="0" aria-label="Pause" data-i18n-aria-label="live.pause"><i data-icon="pause"></i></button>
+<button type="button" data-speed="1" aria-label="Real speed" data-i18n-aria-label="live.speed1"><i data-icon="play"></i>×1</button>
+<button type="button" data-speed="20" aria-label="20 times faster" data-i18n-aria-label="live.speed20">×20</button>
+<button type="button" data-speed="200" aria-label="200 times faster" data-i18n-aria-label="live.speed200"><i data-icon="ff"></i>×200</button></div>
+<div class="rate"><div id="rate-chart"></div><small id="rate-note"></small></div>
+<div class="mini"><span><b id="m-inpatients">—</b><span data-i18n="live.inpatients">In hospital now</span></span><span><b id="m-icu">—</b><span data-i18n="live.icuFree">Free ICU beds</span></span><span><b id="m-p95">—</b><span data-i18n="live.p95">Delay (p95)</span></span></div>
 </section>
-<section class="metrics" id="now-metrics" aria-live="polite">
-<article><span data-i18n="live.inpatients">In hospital now</span><strong id="m-inpatients">—</strong><small id="m-asof"></small></article>
-<article><span data-i18n="live.icuFree">Free ICU beds</span><strong id="m-icu">—</strong><small id="m-icu-total"></small></article>
-<article><span data-i18n="live.admitted5">Admitted, last 5 minutes</span><strong id="m-adm">—</strong><small data-i18n="live.window">whole hospital</small></article>
-<article><span data-i18n="live.discharged5">Discharged, last 5 minutes</span><strong id="m-dis">—</strong><small data-i18n="live.window">whole hospital</small></article>
-</section>
-<section class="panel">
-<div class="section-title"><h2 data-i18n="live.feedTitle">Events</h2><span id="feed-note" class="muted small" role="status"></span></div>
+<div role="tablist" aria-label="Views" data-i18n-aria-label="live.views">
+<button role="tab" data-tab="events"><i data-icon="pulse"></i><span data-i18n="live.tab.events">Events</span></button>
+<button role="tab" data-tab="beds"><i data-icon="bed"></i><span data-i18n="live.tab.beds">Beds</span></button>
+<button role="tab" data-tab="health"><i data-icon="heart"></i><span data-i18n="live.tab.health">Stream health</span></button></div>
+
+<section id="tab-events" role="tabpanel" class="card">
 <form id="feed-filters" class="filter-bar">
 <label><span data-i18n="live.type">Event</span><select id="feed-type"><option value="" data-i18n="live.allTypes">All events</option></select></label>
 <label><span data-i18n="index.department">Department</span><select id="feed-department"><option value="" data-i18n="index.allDepartments">All departments</option></select></label>
-<label class="check"><input type="checkbox" id="feed-hold"> <span data-i18n="live.hold">Hold the list</span></label></form>
-<ol id="feed" class="feed"><li class="muted" data-i18n="index.loading">Loading</li></ol>
+<label class="check"><input type="checkbox" id="feed-hold"> <span data-i18n="live.hold">Hold the list</span></label>
+<span id="feed-note" class="muted small" role="status"></span></form>
+<ul id="feed" class="feed"><li class="muted" data-i18n="index.loading">Loading</li></ul>
+</section>
+
+<section id="tab-beds" role="tabpanel" hidden>
+<form id="ward-filters" class="filter-bar"><label class="check"><input type="checkbox" id="ward-free"> <span data-i18n="wards.free">Free beds only</span></label><span id="wards-note" class="muted small" role="status"></span></form>
+<div id="ward-summary" class="wing-grid"></div>
+<div id="rooms" class="room-grid"><p class="muted" data-i18n="index.loading">Loading</p></div>
+</section>
+
+<section id="tab-health" role="tabpanel" hidden>
+<p id="demo-message" class="notice" role="status" hidden></p>
+<div class="row c11">
+<div class="card"><h2 class="card-title"><i data-icon="zap"></i><span data-i18n="demo.streamTitle">Live event stream</span></h2><dl id="stream-status" class="facts"></dl>
+<details class="more"><summary data-i18n="live.flushTitle">End the demo patients</summary><p class="muted small" data-i18n="demo.streamLead">Start or pause the live event generator. Flush also discharges the patients admitted on this site.</p><button type="button" id="stream-flush" class="secondary" data-i18n="demo.streamFlush">Flush</button></details></div>
+<div class="card"><h2 class="card-title"><i data-icon="chart"></i><span data-i18n="live.grafana">Grafana dashboards</span></h2><p class="muted small" data-i18n="live.grafanaLead">Kafka lag, Spark batches and resources in Grafana.</p><a class="pill on" href="/grafana/" target="_blank" rel="noopener"><span data-i18n="live.openGrafana">Open Grafana</span></a></div></div>
+<div class="card"><h2 class="card-title"><i data-icon="pulse"></i><span data-i18n="demo.metricsTitle">Prometheus: streaming health, last 30 minutes</span><button type="button" id="metrics-reload" class="secondary" data-i18n="common.refresh">Refresh</button></h2>
+<div id="metrics-grid" class="metric-grid"></div></div>
 </section>
 </main>
-<dialog id="trace"><div class="section-title"><h2 data-i18n="live.traceTitle">How the system handled this event</h2><button id="close-trace" class="secondary" data-i18n="common.close">Close</button></div><p id="trace-event" class="muted small"></p><ol id="trace-steps" class="timeline"></ol></dialog>
 <dialog id="journey"><div class="section-title"><h2 data-i18n="journey.title">Visit journey</h2><button id="close-journey" class="secondary" data-i18n="common.close">Close</button></div><p id="journey-id" class="muted small"></p><ol id="events" class="timeline"></ol></dialog>
-<script defer src="/i18n.js"></script><script defer src="/shared.js"></script><script defer src="/live.js"></script></body></html>
+<script defer src="/i18n.js"></script><script defer src="/shared.js"></script><script defer src="/charts.js"></script><script defer src="/live.js"></script><script defer src="/wards.js"></script><script defer src="/demo.js"></script></body></html>

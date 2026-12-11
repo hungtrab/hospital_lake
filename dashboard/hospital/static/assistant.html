@@ -1,28 +1,3 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Long-stay assistant · HospitalLake</title><meta name="i18n-title" content="assistant.title"><link rel="stylesheet" href="/style.css"></head>
-<body><header><a class="brand" href="/"><span class="mark" aria-hidden="true">H</span><span>HospitalLake<small data-i18n="site.tagline">Group 22 · simulated hospital</small></span></a>
-<nav aria-label="Navigation" data-i18n-aria-label="nav.label"></nav><button id="lang-toggle" class="lang" type="button" lang="vi">Tiếng Việt</button></header>
-<main>
-<div class="section-title"><div><h1 data-i18n="assistant.heading">Long-stay assistant</h1><p class="muted" data-i18n="assistant.lead">Will this admission last more than 72 hours? A multilayer perceptron trained by Spark MLlib on the lakehouse (Silver encounters, patients, first lab results and vital signs).</p></div></div>
-<p class="notice warning" data-i18n="assistant.disclaimer">Illustration on synthetic data, not a diagnosis.</p>
-<p id="assistant-message" class="notice" role="status" hidden></p>
-<div class="two-column">
-<section class="panel"><h2 data-i18n="assistant.inputTitle">Admission</h2>
-<form id="assistant-form" class="filter-bar">
-<label><span data-i18n="assistant.type">Visit type</span><select name="encounter_type" id="a-type" required></select></label>
-<label><span data-i18n="index.department">Department</span><select name="department" id="a-department" required></select></label>
-<label><span data-i18n="assistant.gender">Gender</span><select name="gender" id="a-gender"><option value="" data-i18n="assistant.notRecorded">Not recorded</option></select></label>
-<label><span data-i18n="assistant.age">Age</span><input name="age" type="number" min="0" max="110" step="1"></label>
-<fieldset class="field-group"><legend data-i18n="assistant.vitals">First vital signs (optional)</legend><div id="a-vitals" class="filter-bar"></div></fieldset>
-<fieldset class="field-group"><legend data-i18n="assistant.labs">First lab results (optional)</legend><div id="a-labs" class="filter-bar"></div></fieldset>
-<button type="submit" data-i18n="assistant.predict">Estimate</button>
-<button type="button" class="secondary" id="a-example" data-i18n="assistant.example">Fill example</button></form>
-</section>
-<section class="panel" aria-live="polite"><h2 data-i18n="assistant.resultTitle">Estimate</h2>
-<div id="assistant-result"><p class="muted" data-i18n="assistant.empty">Fill in the admission and press Estimate.</p></div>
-<h3 data-i18n="assistant.modelTitle">Model on held-out visits</h3>
-<div class="table-wrap"><table><thead><tr><th></th><th class="num">AUC</th><th class="num" data-i18n="assistant.accuracy">Accuracy</th><th class="num" data-i18n="assistant.brier">Brier score</th></tr></thead><tbody id="model-metrics"></tbody></table></div>
-<p id="model-note" class="muted small"></p>
-</section></div>
-</main>
-<script defer src="/i18n.js"></script><script defer src="/shared.js"></script><script defer src="/assistant.js"></script></body></html>
+<html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/patients.html#assistant"><link rel="canonical" href="/patients.html#assistant"><title>HospitalLake</title></head>
+<body><a href="/patients.html#assistant">HospitalLake</a></body></html>
