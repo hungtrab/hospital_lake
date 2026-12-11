@@ -6,8 +6,10 @@ Only two kinds of quarantine reasons are listed (critic/tv4_lake_criteria.md sec
   encounter type, ...). One group per code and offending value, so 1,240 rows
   with department "ICU2" are one line; the fix is a new mapping.
 * logic: records that contradict each other (an encounter owned by two
-  patients, an admission after discharge, ...). One group per encounter or
-  record; a person decides which record is right.
+  patients, an admission after discharge, ...). One group per code, with the
+  count and one example record: on the GKE demo 27,936 batch encounters end
+  before they start, which is one problem for a person, not 27,936 lines.
+  Listing the records of a group is part of the deferred fix workflow.
 
 Garbage (unreadable JSON, impossible vital signs), rows quarantined only
 because their parent was, and late events are not listed: no person can fix
@@ -20,7 +22,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-# Reason codes and the field whose value identifies the group (None: the record or encounter).
+# Catalog reason codes and the field whose value identifies the group.
 CATALOG = {
     'UNKNOWN_DEPARTMENT': 'department',
     'INVALID_ENCOUNTER_TYPE': 'encounter_type',
@@ -49,8 +51,8 @@ def _in(codes):
     return ', '.join(f"'{code}'" for code in codes)
 
 
-def _value(document, path_prefix, fallback):
-    """SQL for the offending value of a quarantined row (catalog: a field, logic: the fallback)."""
+def _value(document, path_prefix):
+    """SQL for the offending value of a quarantined row: a field for catalog codes, NULL for logic codes."""
     cases = []
     for code, field in CATALOG.items():
         value = f"json_extract_scalar({document}, '{path_prefix}{field}')"
@@ -60,18 +62,21 @@ def _value(document, path_prefix, fallback):
         if path_prefix == '$.payload.' and field in ('event_type', 'version'):
             value = f"json_extract_scalar({document}, '$.{field}')"  # envelope fields of a Kafka event
         cases.append(f"WHEN '{code}' THEN {value}")
-    return f"CASE code {' '.join(cases)} ELSE {fallback} END"
+    return f"CASE code {' '.join(cases)} ELSE NULL END"
 
 
 def _grouped(inner, value, source, entity, seen, example):
-    """One row per reason code and offending value (and entity, when the table has that column)."""
+    """One row per reason code and offending value (and entity, when the table has that column).
+
+    value None: the table holds logic codes only, so groups are per code."""
+    group = '2' + (', 3' if value else '') + (', 5' if entity == 'entity' else '')
     return f"""SELECT CASE WHEN code IN ({_in(LOGIC)}) THEN 'logic' ELSE 'catalog' END,
-        code, {value}, '{source}', {entity}, count(*),
+        code, {value or 'CAST(NULL AS varchar)'}, '{source}', {entity}, count(*),
         to_iso8601(min({seen})), to_iso8601(max({seen})), min({example}),
         count(*) OVER (), sum(count(*)) OVER ()
     FROM ({inner})
     WHERE code IN ({_in(CODES)})
-    GROUP BY 2, 3{', 5' if entity == 'entity' else ''}
+    GROUP BY {group}
     ORDER BY max({seen}) DESC, count(*) DESC
     LIMIT {LIMIT}"""
 
@@ -81,22 +86,21 @@ STREAM_QUARANTINE = _grouped(
     """SELECT code, from_utf8(raw_payload) AS doc, _ingested_at, _event_id
     FROM iceberg.bronze.stream_events_quarantine
     CROSS JOIN UNNEST(split(error_reason, '|')) AS r(code)""",
-    _value('doc', '$.payload.', "json_extract_scalar(doc, '$.payload.encounter_id')"),
+    _value('doc', '$.payload.'),
     'stream', "'events'", '_ingested_at', '_event_id')
 
 # Stream: valid events that contradict the encounter state.
 STREAM_REJECTED = _grouped(
-    """SELECT error_reason AS code, encounter_id, event_time, event_id
+    """SELECT error_reason AS code, encounter_id, event_time
     FROM iceberg.silver.realtime_rejected""",
-    'encounter_id', 'stream', "'events'", 'event_time', 'event_id')
+    None, 'stream', "'events'", 'event_time', 'encounter_id')
 
 # Batch: every Bronze -> Silver run rewrites an entity's partition; raw_record is the Bronze row as JSON.
 BATCH_QUARANTINE = _grouped(
     """SELECT code, entity, raw_record, record_key, _processed_at
     FROM iceberg.silver.quarantine
     CROSS JOIN UNNEST(reason_codes) AS r(code)""",
-    _value('raw_record', '$.', "CASE WHEN code = 'ENCOUNTER_PATIENT_MISMATCH' "
-                               "THEN json_extract_scalar(raw_record, '$.encounter_id') ELSE record_key END"),
+    _value('raw_record', '$.'),
     'batch', 'entity', '_processed_at', 'record_key')
 
 SOURCES = (('iceberg.bronze.stream_events_quarantine', STREAM_QUARANTINE),

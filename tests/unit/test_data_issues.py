@@ -36,6 +36,13 @@ class CodesTests(unittest.TestCase):
         self.assertIn("'$.event_type'", data_issues.STREAM_QUARANTINE)
         self.assertIn("'$.department'", data_issues.BATCH_QUARANTINE)
 
+    def test_logic_problems_are_one_group_per_code(self):
+        # 27,936 batch encounters ending before they start must be one line, not 27,936.
+        self.assertIn('ELSE NULL END', data_issues.BATCH_QUARANTINE)
+        self.assertIn('GROUP BY 2, 3, 5', data_issues.BATCH_QUARANTINE)
+        self.assertIn('GROUP BY 2\n', data_issues.STREAM_REJECTED)
+        self.assertIn('min(encounter_id)', data_issues.STREAM_REJECTED)
+
 
 class CollectTests(unittest.TestCase):
     def test_merges_sources_newest_first_with_totals(self):

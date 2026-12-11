@@ -10,7 +10,9 @@ function renderIssues() {
     const problem = el('td');
     problem.append(el('strong', t('issues.code.' + g.error_code)));
     if (g.recent) problem.append(' ', el('span', t('issues.new'), 'badge'));
-    const value = el('td', g.value == null || g.value === '' ? t('issues.blank') : g.value, 'code');
+    // Logic problems are one line per code; the value cell shows one affected record.
+    const value = el('td', g.category === 'logic' ? t('issues.example', {id: g.example || '—'})
+      : g.value == null || g.value === '' ? t('issues.blank') : g.value, 'code');
     const where = el('td', t('issues.source.' + g.source) + ' · ' + t('issues.entity.' + g.entity));
     const count = el('td', Number(g.rows).toLocaleString(NUMBER_LOCALE), 'num');
     tr.append(problem, value, where, count, el('td', dateTime(g.first_seen)), el('td', dateTime(g.last_seen)),
