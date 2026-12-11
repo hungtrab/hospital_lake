@@ -322,6 +322,10 @@ vào Kafka"). Cần soát cả bản tiếng Anh cùng file.
   màn hình.)
 - **[Cần làm]** chỉ số đối chiếu bằng lời thường: "Số liệu khớp" hoặc "Có 3 lượt
   khám mở quá 48 giờ, cần kiểm tra".
+- **[Cần làm]** tab "Cần xử lý": chỉ lỗi người phải sửa (mã khoa/xét nghiệm lạ,
+  mâu thuẫn bệnh nhân–lượt khám), gom theo nhóm, có thông báo; dữ liệu rác chỉ
+  hiện số đếm; sự kiện trễ do batch đêm tự bù, chỉ báo "đã bù N sự kiện" (critic
+  mục 11).
 
 ### Tra cứu trạng thái bệnh nhân (quá khứ → hiện tại)
 
