@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Happening now · HospitalLake</title><meta name="i18n-title" content="live.title"><link rel="stylesheet" href="/style.css"></head>
+<body><header><a class="brand" href="/"><span class="mark" aria-hidden="true">H</span><span>HospitalLake<small data-i18n="site.tagline">Group 22 · simulated hospital</small></span></a>
+<nav aria-label="Navigation" data-i18n-aria-label="nav.label"><a href="/" data-i18n="nav.overview">Overview</a><a href="/live.html" aria-current="page" data-i18n="nav.live">Happening now</a></nav><button id="lang-toggle" class="lang" type="button" lang="vi">Tiếng Việt</button></header>
+<main>
+<div class="section-title"><div><p class="context" data-i18n="live.context">Simulated hospital, live</p><h1 data-i18n="live.heading">Happening now</h1><p class="muted" data-i18n="live.lead">Every line is one event of the simulated hospital, in the order it happened. Click a line to see how the system handled it.</p></div></div>
+<section class="panel live-control" aria-labelledby="sim-state">
+<div><strong id="clock" class="live-clock">—</strong><p id="sim-state" class="muted small" role="status" data-i18n="live.reading">Reading the simulator</p></div>
+<div class="speed-buttons" role="group" data-i18n-aria-label="live.speedLabel" aria-label="Simulation speed">
+<button type="button" class="secondary" data-speed="0" data-i18n-title="live.pause" title="Pause">⏸</button>
+<button type="button" class="secondary" data-speed="1" data-i18n-title="live.speed1" title="Real speed">▶ ×1</button>
+<button type="button" class="secondary" data-speed="20" data-i18n-title="live.speed20" title="20 times faster">› ×20</button>
+<button type="button" class="secondary" data-speed="200" data-i18n-title="live.speed200" title="200 times faster">» ×200</button>
+</div>
+<p id="sim-note" class="muted small live-note" data-i18n="live.speedNote">At ×20 and ×200 patients arrive faster and every stay is shorter by the same factor, so the number of patients in the hospital stays realistic. Times shown are real times.</p>
+</section>
+<section class="metrics" id="now-metrics" aria-live="polite">
+<article><span data-i18n="live.inpatients">In hospital now</span><strong id="m-inpatients">—</strong><small id="m-asof"></small></article>
+<article><span data-i18n="live.icuFree">Free ICU beds</span><strong id="m-icu">—</strong><small id="m-icu-total"></small></article>
+<article><span data-i18n="live.admitted5">Admitted, last 5 minutes</span><strong id="m-adm">—</strong><small data-i18n="live.window">whole hospital</small></article>
+<article><span data-i18n="live.discharged5">Discharged, last 5 minutes</span><strong id="m-dis">—</strong><small data-i18n="live.window">whole hospital</small></article>
+</section>
+<section class="panel">
+<div class="section-title"><h2 data-i18n="live.feedTitle">Events</h2><span id="feed-note" class="muted small" role="status"></span></div>
+<form id="feed-filters" class="filter-bar">
+<label><span data-i18n="live.type">Event</span><select id="feed-type"><option value="" data-i18n="live.allTypes">All events</option></select></label>
+<label><span data-i18n="index.department">Department</span><select id="feed-department"><option value="" data-i18n="index.allDepartments">All departments</option></select></label>
+<label class="check"><input type="checkbox" id="feed-hold"> <span data-i18n="live.hold">Hold the list</span></label></form>
+<ol id="feed" class="feed"><li class="muted" data-i18n="index.loading">Loading</li></ol>
+</section>
+</main>
+<dialog id="trace"><div class="section-title"><h2 data-i18n="live.traceTitle">How the system handled this event</h2><button id="close-trace" class="secondary" data-i18n="common.close">Close</button></div><p id="trace-event" class="muted small"></p><ol id="trace-steps" class="timeline"></ol></dialog>
+<dialog id="journey"><div class="section-title"><h2 data-i18n="journey.title">Visit journey</h2><button id="close-journey" class="secondary" data-i18n="common.close">Close</button></div><p id="journey-id" class="muted small"></p><ol id="events" class="timeline"></ol></dialog>
+<script defer src="/i18n.js"></script><script defer src="/shared.js"></script><script defer src="/live.js"></script></body></html>

@@ -23,6 +23,12 @@ và tiếng Việt.
 - **Thấy:** bệnh viện giả lập hôm nay: bệnh nhân nội trú theo khoa, xét nghiệm hôm nay.
 - **Nói:** "Bệnh viện giả lập khoảng 5.300 lượt khám mỗi ngày, hiệu chỉnh theo số liệu công bố hằng năm."
 
+### Happening now (Đang diễn ra)
+- **Bấm:** » ×200 ở thanh tốc độ; sau vài giây các dòng sự kiện chạy liên tục. ⏸ để dừng hẳn (không thêm sự kiện), ▶ ×1 để về tốc độ thật. **Nhớ về ×1 sau khi demo.**
+- **Thấy:** giờ hiện tại, trạng thái "Mô phỏng đang chạy ×200" hoặc "Đã dừng từ …"; bốn số của bệnh viện lúc này; dòng sự kiện viết bằng câu thường (ai đến, ai nhập viện khoa nào, kết quả xét nghiệm nào bất thường, ai ra viện sau bao lâu).
+- **Bấm "Đường đi"** ở một dòng: thấy sự kiện đó vào Kafka (phân vùng, vị trí), Bronze, Silver, MongoDB, rồi lên số liệu dashboard, kèm số giây sau khi xảy ra.
+- **Nói:** "Đây là speed layer với từng sự kiện thật, không chỉ là con số tổng. Tua nhanh chỉ rút ngắn thời gian chờ; giờ của sự kiện vẫn là giờ thật nên luật thời gian sự kiện của stream không đổi."
+
 ### Wards and beds
 - **Chọn:** khu *Hồi sức tích cực* (mặc định) hoặc khu khác; tick *Free beds only* để chỉ xem buồng còn giường.
 - **Thấy:** mỗi khu có số giường đang dùng trên tổng số; mỗi buồng liệt kê người bệnh theo giường. Bấm vào người bệnh để mở hành trình.
