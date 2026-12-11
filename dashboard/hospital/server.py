@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 from generators.identity import identity
 from generators.stream_generator import manual_visits
 from generators.stream_generator.daily_service import DailyService, LOCAL
-from dashboard.hospital import data_issues, demo_api
+from dashboard.hospital import data_issues, demo_api, live_feed
 from dashboard.hospital.room_map import WARD_LABELS, snapshot
 from spark.common.clickhouse import ClickHouse
 from spark.common import mongo as mongo_store
@@ -550,6 +550,32 @@ class Application:
         return dict(probability=result['probability'], baseline=result['baseline'], imputed=imputed,
                     model_run_id=card['model_run_id'], long_stay_hours=card['long_stay_hours'])
 
+    def live_feed(self, params):
+        """Newest hospital events as they reach the speed layer (dashboard/hospital/live_feed.py)."""
+        key = 'live-feed:' + params.get('type', '') + ':' + params.get('department', '')
+        def load():
+            try:
+                events = self.mongo_events()
+                if events is not None:
+                    return dict(items=live_feed.from_mongo(events, params), source='mongodb',
+                                as_of=datetime.now(timezone.utc).isoformat())
+            except ValueError:
+                raise
+            except Exception:  # noqa: BLE001 - MongoDB is a serving copy; the Silver ledger still answers
+                self.mongo_failed()
+                LOG.exception('live feed: MongoDB unavailable, reading the lakehouse')
+            return dict(items=live_feed.from_trino(self.sql, params), source='trino',
+                        as_of=datetime.now(timezone.utc).isoformat())
+        return self.cached(key, load, ttl=2)
+
+    def event_trace(self, event_id):
+        events = None
+        try:
+            events = self.mongo_events()
+        except Exception:  # noqa: BLE001
+            self.mongo_failed()
+        return live_feed.trace(event_id, mongo=events, sql=self.sql, clickhouse=self.clickhouse)
+
     def data_issues(self):
         """Quarantined data a person must fix (dashboard/hospital/data_issues.py)."""
         return self.cached('data-issues', lambda: data_issues.collect(self.sql, log=LOG), ttl=60)
@@ -625,6 +651,10 @@ class Handler(BaseHTTPRequestHandler):
             elif path.path=='/api/patient-record': result=app.patient_record(parse_qs(path.query).get('patient_id',[''])[0])
             elif path.path=='/api/freshness': result=app.freshness()
             elif path.path=='/api/data-issues': result=app.data_issues()
+            elif path.path=='/api/live-feed':
+                params=parse_qs(path.query, max_num_fields=4)
+                result=app.live_feed({k:v[0] for k,v in params.items() if k in ('type','department')})
+            elif path.path=='/api/event-trace': result=app.event_trace(parse_qs(path.query).get('event_id',[''])[0])
             elif path.path=='/api/assistant/model': result=app.assistant_model()[1]
             elif path.path=='/api/assistant/predict':
                 params=parse_qs(path.query, max_num_fields=20)
@@ -657,8 +687,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200,demo_api.load_batch(app) if path=='/api/demo/batch' else demo_api.flush(app))
             if path == '/api/manual':
                 return self.reply(200,manual_visits.submit(self.server.app.daily, body))
-            if not isinstance(body,dict) or set(body)!={'enabled'}: raise ValueError('Cần trường enabled.')
-            self.reply(200,self.server.app.daily.set_enabled(body['enabled']))
+            if not isinstance(body,dict) or not body or not set(body)<={'enabled','speed'}:
+                raise ValueError('Cần trường enabled hoặc speed.')
+            daily=self.server.app.daily
+            result=daily.set_speed(body['speed']) if 'speed' in body else None
+            if 'enabled' in body: result=daily.set_enabled(body['enabled'])
+            self.reply(200,result)
         except manual_visits.Conflict as exc:
             self.reply(409, dict(error=str(exc)))
         except (ValueError,TimeoutError) as exc:

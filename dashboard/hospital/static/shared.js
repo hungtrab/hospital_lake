@@ -48,7 +48,7 @@ function empty(node, text, columns) {
 
 // Two areas: what hospital staff use every day, and the engineering views of the pipeline.
 const NAV = [
-  ['nav.clinical', [['/', 'nav.overview'], ['/wards.html', 'nav.wards'], ['/patients.html', 'nav.patients'],
+  ['nav.clinical', [['/', 'nav.overview'], ['/live.html', 'nav.live'], ['/wards.html', 'nav.wards'], ['/patients.html', 'nav.patients'],
     ['/manual.html', 'nav.manual'], ['/patients.html?lab=abnormal', 'nav.labAlerts'], ['/assistant.html', 'nav.assistant']]],
   ['nav.engineering', [['/dashboard.html', 'nav.dashboard'], ['/batch.html', 'nav.batch'],
     ['/streaming.html', 'nav.streaming'], ['/sql.html', 'nav.sql'], ['/issues.html', 'nav.issues']]],

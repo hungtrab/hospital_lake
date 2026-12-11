@@ -1,4 +1,4 @@
-const READ_PATHS = new Set(['/api/status','/api/manual','/api/overview','/api/patients','/api/rooms','/api/surgeries','/api/history','/api/weekly','/api/gold','/api/timeline','/api/patient-record','/api/freshness','/api/data-issues','/api/assistant/model','/api/assistant/predict','/api/demo/storage','/api/demo/preview','/api/demo/metrics']);
+const READ_PATHS = new Set(['/api/status','/api/manual','/api/overview','/api/patients','/api/rooms','/api/surgeries','/api/history','/api/weekly','/api/gold','/api/timeline','/api/patient-record','/api/freshness','/api/data-issues','/api/live-feed','/api/event-trace','/api/assistant/model','/api/assistant/predict','/api/demo/storage','/api/demo/preview','/api/demo/metrics']);
 // Query parameters forwarded per read path; anything else is dropped.
 const ASSISTANT_PARAMS = ['encounter_type','department','gender','age','heart_rate','spo2','systolic_bp','diastolic_bp','temperature','lab_GLU','lab_HGB','lab_WBC','lab_NA','lab_K','lab_CREA','lab_LACT'];
 const CONTROL_PATHS = new Set(['/api/simulation','/api/manual','/api/demo/sql','/api/demo/batch','/api/demo/flush']);
@@ -62,6 +62,10 @@ export default {
       if(url.pathname==='/api/assistant/predict'){
         for(const key of ASSISTANT_PARAMS)if(url.searchParams.has(key))target.searchParams.set(key,url.searchParams.get(key));
       }
+      if(url.pathname==='/api/live-feed'){
+        for(const key of ['type','department'])if(url.searchParams.has(key))target.searchParams.set(key,url.searchParams.get(key));
+      }
+      if(url.pathname==='/api/event-trace')target.searchParams.set('event_id',url.searchParams.get('event_id')||'');
       if(url.pathname==='/api/demo/preview')target.searchParams.set('table',url.searchParams.get('table')||'');
       const result=await env.HOSPITAL_API.fetch(target.href,{method:request.method,headers,body,redirect:'manual',signal:AbortSignal.timeout(url.pathname==='/api/demo/batch'?150000:30000)});
       if(result.status>=300&&result.status<400)return json({error:'Unexpected backend redirect'},502);

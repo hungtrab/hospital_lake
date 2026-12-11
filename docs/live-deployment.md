@@ -72,8 +72,17 @@ This value controls the long-run mean across weekdays and weekends. Individual
 dates have random counts. See [calibration and resources](hospital-profile.md).
 Unstarted visits missed by over three seconds expire. Patients already registered
 keep their follow-up events in the durable Kafka outbox.
-New arrivals cover 31 dates (21 Nov–21 Dec); already planned discharges continue
-afterwards. Plan a new run explicitly if more arrival dates are needed.
+New arrivals cover 366 simulated days from `SIM_START_DATE`; already planned
+discharges continue afterwards.
+
+The page **Happening now** (`live.html`) sets the speed of the simulated
+hospital clock: ×1, ×20 or ×200 (`POST /api/simulation {"speed": 20}`), or pauses
+it. At ×N arrivals come N times faster and every planned delay (wait, stay, lab
+turnaround) takes 1/N of the wall time, so occupancy stays realistic. Events
+still carry wall-clock event times (`wall_event` in `daily_service.py`), so the
+stream's future-event rule, watermark and 5-minute windows are unchanged. Pause
+freezes the simulated time; resume continues from it. Daily totals of a day run
+at ×20 are about 20 times a real day.
 This is synthetic operational data, not real patients or medical guidance.
 
 Open the website over HTTPS, sign in as **admin** in the browser login dialog,
