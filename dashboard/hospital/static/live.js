@@ -115,7 +115,9 @@ async function loadRate() {
     const items = (await api('event-rate')).items;
     if (!items.length) { $('rate-note').textContent = ''; return; }
     chartSpark($('rate-chart'), items.map(i => i.events));
-    $('rate-note').textContent = t('live.perMinute', {n: fmt(items.at(-1).events)});
+    const last = items.at(-1);
+    $('rate-note').textContent = t('live.perMinute', {n: fmt(last.events), time: new Date(last.minute)
+      .toLocaleTimeString(LOCALE, {timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit'})});
   } catch { $('rate-note').textContent = ''; }
 }
 

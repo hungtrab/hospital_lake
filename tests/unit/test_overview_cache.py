@@ -69,7 +69,9 @@ class TodayCountsTests(unittest.TestCase):
         result = app.overview()
         self.assertEqual(result['state'], dict(current_patients=7))
         self.assertEqual(result['today'], dict(admissions=3, discharges=1, labs=2, abnormal_labs=1, arrivals=9, outpatients=5))
-        self.assertEqual(result['hours'][:2], [dict(arrivals=4, admissions=1), dict(arrivals=5, admissions=2)])
+        # One slot per Hanoi hour so far (hour 1 only exists after 01:00 when the test runs).
+        self.assertEqual(result['hours'][0], dict(arrivals=4, admissions=1))
+        self.assertEqual(len(result['hours']), MODULE.datetime.now(MODULE.LOCAL).hour + 1)
         self.assertEqual(result['departments'], [dict(department='ICU', patients=3)])
         ledger = seen[0]
         self.assertIn("event_time >= TIMESTAMP", ledger)

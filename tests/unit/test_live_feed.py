@@ -89,11 +89,32 @@ class RateTests(unittest.TestCase):
                 seen.append(pipeline)
                 return [{'_id': '2026-12-11T07:58', 'n': 12}, {'_id': '2026-12-11T07:59', 'n': 30}]
 
+            def find_one(self, query, fields, sort):
+                seen.append(sort)
+                return {'event_time': T + timedelta(minutes=30, seconds=5)}
+
         items = live_feed.rate(Store(), minutes=3, now=T + timedelta(minutes=30, seconds=40))
         self.assertEqual([i['events'] for i in items], [0, 12, 30])
         self.assertEqual(items[-1]['minute'], '2026-12-11T07:59:00Z')
-        window = seen[0][0]['$match']['event_time']
+        self.assertEqual(seen[0], [('event_time', -1)], 'newest stored event')
+        window = seen[1][0]['$match']['event_time']
         self.assertEqual((window['$gte'], window['$lt']), (T + timedelta(minutes=27), T + timedelta(minutes=30)))
+
+    def test_minutes_the_stream_has_not_finished_are_left_out(self):
+        seen = []
+
+        class Store:
+            def aggregate(self, pipeline, maxTimeMS):
+                seen.append(pipeline)
+                return []
+
+            def find_one(self, query, fields, sort):
+                # The newest stored event is from 07:57; 07:57 and later are still being written.
+                return {'event_time': T + timedelta(minutes=27, seconds=50)}
+
+        items = live_feed.rate(Store(), minutes=3, now=T + timedelta(minutes=30, seconds=40))
+        self.assertEqual(items[-1]['minute'], '2026-12-11T07:56:00Z')
+        self.assertEqual(seen[0][0]['$match']['event_time']['$lt'], T + timedelta(minutes=27))
 
 
 class TraceTests(unittest.TestCase):

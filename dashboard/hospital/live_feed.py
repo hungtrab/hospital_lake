@@ -103,8 +103,14 @@ def from_trino(sql, params, limit=LIMIT):
 
 
 def rate(events, minutes=30, now=None):
-    """Accepted events per full minute over the last `minutes` minutes (index on event_time)."""
+    """Accepted events per minute over the last `minutes` complete minutes (index on event_time).
+
+    A minute is complete once the stream has stored an event of a later minute: the minute
+    in progress, and the ones the next micro-batches still have to write, would read too low."""
     now = (now or datetime.now(timezone.utc)).replace(second=0, microsecond=0)
+    newest = events.find_one({}, {'event_time': 1}, sort=[('event_time', -1)])
+    if newest is not None:
+        now = min(now, _time(newest['event_time']).replace(second=0, microsecond=0))
     start = now - timedelta(minutes=minutes)
     rows = events.aggregate([
         {'$match': {'event_time': {'$gte': start, '$lt': now}}},
