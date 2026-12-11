@@ -132,8 +132,10 @@ const MOVED = {'/dashboard.html':'/','/wards.html':'/live.html','/streaming.html
     await page.goto(base+'/flow.html');
     assert.equal(await page.locator('header nav a[href="/flow.html"]').getAttribute('aria-current'), 'page');
     assert.match(await page.locator('header nav a[href="/flow.html"]').innerText(), /Luồng dữ liệu/);
-    await page.locator('#fresh-rows tr').first().waitFor();
+    // The tiles wait for /api/overview, which reads Trino and is slow on a cold deployment.
+    await page.locator('#flow-nodes .node').first().waitFor({timeout:90000});
     assert.equal(await page.locator('#flow-nodes .node').count(), 6);
+    await page.locator('#fresh-rows tr:not(:has(td[colspan]))').first().waitFor({timeout:90000});
     await page.goto(base+'/tech.html');
     assert.equal(await page.locator('[data-tab=pipeline]').count(), 0);
     if (!live) {
