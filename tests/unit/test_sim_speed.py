@@ -1,4 +1,4 @@
-"""Simulated hospital clock: x20 / x200 speeds, pause at the simulated time, wall-clock event times."""
+"""Simulated hospital clock: x200 / x500 speeds, pause at the simulated time, wall-clock event times."""
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import uuid4
@@ -30,26 +30,26 @@ def arrivals(svc, low, high):
         return db.execute("SELECT count(*) FROM arrivals WHERE due>? AND due<=?", (low, high)).fetchone()[0]
 
 
-def test_x20_sends_twenty_simulated_minutes_per_wall_minute_at_wall_times(tmp_path):
+def test_x200_sends_200_simulated_minutes_per_wall_minute_at_wall_times(tmp_path):
     svc = service(tmp_path)
     svc.set_enabled(True, now=T0)
-    svc.set_speed(20, now=T0)
+    svc.set_speed(200, now=T0)
     sent = []
     run(svc, T0, 60, sent)
     registered = [e for e in sent if e['event_type'] == 'PATIENT_REGISTERED']
-    expected = arrivals(svc, T0.timestamp(), T0.timestamp() + 20 * 60)
+    expected = arrivals(svc, T0.timestamp(), T0.timestamp() + 200 * 60)
     assert expected > 50 and len(registered) >= 0.95 * expected
     times = [datetime.fromisoformat(e['event_time'].replace('Z', '+00:00')) for e in sent]
     # Event times stay on the wall clock: the stream's future-event and watermark rules are unchanged.
     assert min(times) >= T0 - timedelta(seconds=3) and max(times) <= T0 + timedelta(seconds=61)
     status = svc.status()
-    assert status['speed'] == 20 and status['speeds'] == [1, 20, 200]
+    assert status['speed'] == 200 and status['speeds'] == [1, 200, 500]
 
 
 def test_pause_freezes_the_simulated_time_and_resume_continues_from_it(tmp_path):
     svc = service(tmp_path)
     svc.set_enabled(True, now=T0)
-    svc.set_speed(20, now=T0)
+    svc.set_speed(200, now=T0)
     sent = []
     run(svc, T0, 30, sent)
     paused = T0 + timedelta(seconds=30)
@@ -59,7 +59,7 @@ def test_pause_freezes_the_simulated_time_and_resume_continues_from_it(tmp_path)
     assert len(sent) == count  # nothing new while paused
     status = svc.status()
     assert status['paused_at'] == iso(paused)
-    assert status['simulated_time'] == iso(T0 + timedelta(minutes=10))
+    assert status['simulated_time'] == iso(T0 + timedelta(minutes=100))  # 30 s at x200
     resumed = T0 + timedelta(hours=2)
     svc.set_enabled(True, now=resumed)
     run(svc, resumed, 10, sent)
@@ -68,7 +68,7 @@ def test_pause_freezes_the_simulated_time_and_resume_continues_from_it(tmp_path)
     assert all(e['event_time'] >= iso(resumed - timedelta(seconds=3)) for e in later)
     with svc.connect() as db:  # visits of the pause were not dropped as missed
         missed = db.execute("SELECT count(*) FROM arrivals WHERE state='missed' AND due>?",
-                            (T0.timestamp() + 600,)).fetchone()[0]
+                            (T0.timestamp() + 6000,)).fetchone()[0]
     assert missed == 0
 
 
@@ -99,10 +99,11 @@ def test_wall_event_moves_the_event_and_payload_times_together():
 
 def test_speed_is_validated(tmp_path):
     svc = service(tmp_path)
-    for bad in (0, 2, 20.0, '20', True):
+    for bad in (0, 2, 20, 200.0, '200', True):  # x20 is no longer offered
         with pytest.raises(ValueError):
             svc.set_speed(bad)
+    assert svc.set_speed(500)['speed'] == 500
     legacy = DailyService(tmp_path / 'legacy.sqlite', start_date='2026-11-21', visits=2)
     with pytest.raises(ValueError):
-        legacy.set_speed(20)
+        legacy.set_speed(200)
     assert legacy.set_speed(1)['speed'] == 1

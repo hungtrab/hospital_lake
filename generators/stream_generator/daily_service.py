@@ -23,9 +23,9 @@ DEPARTMENTS = ["ICU", "CARDIOLOGY", "INTERNAL_MEDICINE", "SURGERY", "EMERGENCY"]
 RETURNING_SHARE = 0.2
 # Demo speeds of the simulated hospital clock: arrivals come N times faster and
 # every planned delay (wait, stay, lab turnaround) takes 1/N of the wall time.
-SPEEDS = (1, 20, 200)
+SPEEDS = (1, 200, 500)
 # Days after start_date that receive new arrivals (live profiles); at x200 a
-# simulated day passes in about 7 minutes.
+# simulated day passes in about 7 minutes, at x500 in about 3.
 ARRIVAL_DAYS = 366
 
 
