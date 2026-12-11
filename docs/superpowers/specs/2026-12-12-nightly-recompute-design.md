@@ -167,6 +167,11 @@ quarantine them. The one deliberate exception is handover (section 4).
 - `los_mlp.py --as-of <cutoff>`: the hash sample keeps about 200 k of about 14 M visits. Add
   "always include rows with `_source = 'stream'`", so the model really trains on the new data.
   The website already reads the latest model row.
+- Each model row also records the metrics (AUC, Brier, count) **on the stream visits of the test
+  split alone**, so the page and the docs can show how the model does on the new data. Stream
+  visits have no gender (always `UNKNOWN`), only glucose among the labs and near-constant triage
+  vitals, so this number is expected to be close to the per-type baseline. Improving what the model
+  can learn (data with real signal) is a separate, later project.
 - Gap months (September–November 2026, when no generator ran) stay empty. That is correct.
 
 ### 4. Handed-over legacy visits (2a)
