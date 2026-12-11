@@ -8,11 +8,16 @@ function dateTime(s) { if (!s) return '—'; const iso=s.replace(' ','T'); retur
 function every(ms, fn) { const run = () => { if (!document.hidden) fn(); }; setInterval(run, ms); document.addEventListener('visibilitychange', run); }
 // Parse an API time; a time without zone is UTC (Trino/ClickHouse). Returns milliseconds or NaN.
 function timeMs(s) { if (!s) return NaN; const iso=String(s).replace(' ','T'); return Date.parse(/[Z]|[+-]\d\d:\d\d$/.test(iso)?iso:iso+'Z'); }
-// Set a value and flash it when it changed since the last refresh.
-function setLive(id, text) {
-  const node = $(id); if (!node || node.textContent === text) return;
-  const had = node.textContent !== '' && node.textContent !== '—'; node.textContent = text;
-  if (had) { node.classList.remove('flash'); void node.offsetWidth; node.classList.add('flash'); }
+// Set a figure; when its number went up since the last refresh it flashes green, down red.
+function setLive(id, text, value) {
+  const node = $(id); if (!node) return;
+  node.textContent = text;
+  const before = node.dataset.value === undefined ? NaN : Number(node.dataset.value);
+  if (value == null || Number.isNaN(Number(value))) { delete node.dataset.value; return; }
+  node.dataset.value = value;
+  if (Number.isNaN(before) || before === Number(value)) return;
+  node.classList.remove('up', 'down'); void node.offsetWidth;
+  node.classList.add(Number(value) > before ? 'up' : 'down');
 }
 function el(tag,text,cls) { const node=document.createElement(tag); if(text!==undefined)node.textContent=text; if(cls)node.className=cls; return node; }
 async function api(path,options={}) { const response=await fetch('/api/'+path,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})},signal:AbortSignal.timeout(options.timeout||35000)}); const result=await response.json(); if(!response.ok)throw new Error(serverText(result.error)||t('common.fetchFailed')); return result; }

@@ -95,7 +95,8 @@ details.more{margin-top:8px}details.more summary{cursor:pointer;color:#57707d;fo
   .rate{flex-basis:100%;order:3}.filter-bar label{min-width:0;flex:1 1 140px}.filter-bar select,.filter-bar input{min-width:0;width:100%}
   .feed>li>span:nth-child(4){display:none}.mini{flex-wrap:wrap}}
 @media(max-width:520px){header nav a{padding:8px 12px}.seg button{padding:7px 10px}}
-/* A value that changed on the last refresh */
-@keyframes flash{from{background:#cdeee8}to{background:transparent}}
-.flash{animation:flash 1.6s ease-out;border-radius:4px}
-@media (prefers-reduced-motion:reduce){.flash{animation:none}}
+/* A figure that went up (green) or down (red) on the last refresh */
+@keyframes up{0%,40%{color:#15803d;background:#dcfce7}100%{background:transparent}}
+@keyframes down{0%,40%{color:#b91c1c;background:#fee2e2}100%{background:transparent}}
+.up,.down{border-radius:4px}.up{animation:up 2.4s ease-out}.down{animation:down 2.4s ease-out}
+@media (prefers-reduced-motion:reduce){.up{animation:none;color:#15803d}.down{animation:none;color:#b91c1c}}
