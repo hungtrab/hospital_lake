@@ -344,7 +344,8 @@ checks probe failure/order behavior, partition input validation and profile isol
 | `infra/deploy/` | API image and persistent Compose live overlay, private tunnel | VPS demo |
 | `generators/stream_generator/provincial.py` | Poisson arrivals, clinic queues and ward beds calibrated to published figures of a large Hanoi general hospital | P1 |
 | `docs/hospital-profile.md` | Hospital statistics and simulation assumptions | VPS demo |
-| `generators/stream_generator/daily_service.py` | Persistent daily synthetic journeys and Kafka outbox | P1 |
+| `generators/stream_generator/daily_service.py` | Persistent daily synthetic journeys and Kafka outbox; returning legacy patients | P1 |
+| `generators/stream_generator/handover.py` | T0 handover of one group of legacy (batch) open visits and patients to the live simulator (`make gke-handover`) | P1 |
 | `spark/batch/live_daily_gold.py` | Hourly historical department totals from the Silver event ledger | P0/P1 |
 | `scripts/live_batch_loop.py`, `scripts/live_gate.py` | Run/retry batch recomputation and execute the live integration gate | VPS demo |
 | `infra/k8s/observability/` | Peer observability manifests, independent of live Compose deployment | P2 |

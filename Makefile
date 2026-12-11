@@ -49,6 +49,10 @@ gke-stream:
 gke-mongo-backfill:
 	$(GKE_K8S) mongo-backfill --executors $(K8S_EXECUTORS)
 # Merge the small files of the streaming tables; stops the stream, then starts it again.
+# T0 handover: one group of legacy (batch) open visits and patients goes to the
+# live simulator (generators/stream_generator/handover.py). A rerun adds nothing.
+gke-handover:
+	$(GKE_K8S) handover
 gke-compact:
 	$(GKE_KUBECTL) delete sparkapplication hospital-stream --ignore-not-found --wait=true
 	$(GKE_K8S) compact --executors $(K8S_EXECUTORS)

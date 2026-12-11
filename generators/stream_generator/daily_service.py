@@ -11,13 +11,16 @@ import random
 import sqlite3
 
 from generators.stream_generator.daily_schedule import build_schedule
-from generators.stream_generator import provincial, manual_visits
+from generators.stream_generator import provincial, manual_visits, handover
 
 LOG = logging.getLogger(__name__)
 LOCAL = timezone(timedelta(hours=7))
 SLOTS = [{"start": "08:00", "end": "12:00", "weight": 3},
          {"start": "13:00", "end": "17:00", "weight": 2}]
 DEPARTMENTS = ["ICU", "CARDIOLOGY", "INTERNAL_MEDICINE", "SURGERY", "EMERGENCY"]
+# Share of new visits made by a patient handed over from the legacy system
+# (a team assumption). Each handed-over patient comes back at most once.
+RETURNING_SHARE = 0.2
 
 
 def iso(value):
@@ -87,6 +90,7 @@ class DailyService:
                 CREATE INDEX IF NOT EXISTS pending ON outbox(sent_at, event_time);
             """)
             db.executescript(manual_visits.SCHEMA)
+            db.executescript(handover.SCHEMA)
             db.execute("BEGIN IMMEDIATE")
             old = db.execute("SELECT value FROM settings WHERE key='identity'").fetchone()
             if old and json.loads(old[0]) != identity:
@@ -192,10 +196,26 @@ class DailyService:
             free = json.loads(row[0]) if row else {}
             occupied = {r[0] for r in db.execute('SELECT bed_id FROM manual_visits WHERE bed_id IS NOT NULL')}
             events = provincial.journey(visit[0], visit[1], self.config['seed'], free, self.profile, blocked_beds=occupied)
+            events = self._returning(db, events, visit[0])
             self._enqueue(db, events)
             db.execute("INSERT OR REPLACE INTO settings VALUES ('resource_calendar',?)", (json.dumps(free),))
             db.execute("UPDATE arrivals SET state='started' WHERE visit_id=?", (visit[0],))
             return db.execute("SELECT * FROM outbox WHERE event_id=?", (events[0]['event_id'],)).fetchone()
+
+    def _returning(self, db, events, visit_id):
+        """Give a share of new visits to a handed-over legacy patient (same patient_id)."""
+        if random.Random(f"{self.config['seed']}:{visit_id}:returning").random() >= RETURNING_SHARE:
+            return events
+        row = db.execute("SELECT patient_id FROM returning_patients WHERE visit_id IS NULL "
+                         "ORDER BY patient_id LIMIT 1").fetchone()
+        if row is None:
+            return events
+        db.execute("UPDATE returning_patients SET visit_id=? WHERE patient_id=?", (visit_id, row[0]))
+        # The patient is already registered in the legacy system: no new registration.
+        kept = [e for e in events if e['event_type'] != 'PATIENT_REGISTERED']
+        for event in kept:
+            event['payload']['patient_id'] = row[0]
+        return kept
 
     def pending_manual(self, now=None, limit=200):
         with closing(self.connect()) as db:

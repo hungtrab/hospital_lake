@@ -70,6 +70,30 @@ WHERE seen_admission AND event_type <> 'DISCHARGE' AND encounter_id LIKE 'ES{run
 ORDER BY encounter_id"""
 
 
+# T0 handover: the legacy (batch) patients whose number has this remainder form
+# the group that the live hospital takes over. 1 in 2000 is about 2,350 patients
+# and their open bed visits fit the live hospital's free ICU beds (2026-12-11).
+HANDOVER_SHARD = 'CAST(substr(patient_id, 2) AS bigint) % 2000 = 7'
+HANDOVER_VISITS = f"""SELECT 'V', encounter_id, patient_id, encounter_type, department,
+CAST(admission_time AS varchar) FROM iceberg.silver.encounters
+WHERE discharge_time IS NULL AND encounter_type IN ('icu', 'inpatient', 'emergency')
+AND regexp_like(patient_id, '^P[0-9]+$') AND {HANDOVER_SHARD} ORDER BY encounter_id"""
+HANDOVER_PATIENTS = f"""SELECT 'P', patient_id FROM iceberg.silver.patients
+WHERE regexp_like(patient_id, '^P[0-9]+$') AND {HANDOVER_SHARD} ORDER BY patient_id"""
+
+
+def handover():
+    """Hand the legacy open visits and patients of one group to the live simulator."""
+    rows = ''.join(kubectl('exec', 'deploy/trino', '--', 'trino', '--output-format', 'TSV', '--execute',
+                           query, capture=True) for query in (HANDOVER_VISITS, HANDOVER_PATIENTS))
+    lines = [line for line in rows.splitlines() if line.strip()]
+    print(f"handover: {sum(l.startswith('V') for l in lines)} open visits, "
+          f"{sum(l.startswith('P') for l in lines)} patients")
+    if lines:
+        kubectl('exec', '-i', 'deploy/hospital-api', '--', 'python', '-m',
+                'generators.stream_generator.handover', body='\n'.join(lines) + '\n')
+
+
 def close_run(run_id):
     """Discharge, through Kafka, the visits a stopped producer run left open (GKE: API pod)."""
     if not re.fullmatch(r'[A-Za-z0-9]{1,24}', run_id or ''):
@@ -306,7 +330,7 @@ def smoke():
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action',choices=['create','deploy','status','batch','stream',*SPARK_JOBS,'views','smoke','produce',
-                                          'stop-producer','close-run','stop','resume','delete','forward'])
+                                          'stop-producer','close-run','handover','stop','resume','delete','forward'])
     parser.add_argument('--yes',action='store_true',help='confirm delete (GKE: removes the cluster; see docs/gke.md for leftovers)')
     parser.add_argument('--env-file',type=Path,default=ROOT/'.env')
     parser.add_argument('--patients',type=int,default=1000)
@@ -425,6 +449,7 @@ def main():
             'template':{'spec':{'containers':[{'name':'stream-generator','args':['--rate',str(args.rate),'--duration','3600']}]}}}}))
     elif args.action=='stop-producer':kubectl('scale','deployment/stream-generator','--replicas=0')
     elif args.action=='close-run':close_run(args.run_id)
+    elif args.action=='handover':handover()
     elif args.action=='stop':
         if TARGET=='gke':gke.pause(GKE)
         else:run(['docker','stop',CLUSTER+'-control-plane'])
