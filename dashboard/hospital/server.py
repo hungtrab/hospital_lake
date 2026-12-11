@@ -401,8 +401,10 @@ class Application:
                 WHERE event_type IN ('SURGERY_STARTED','SURGERY_COMPLETED')
                 AND event_time >= from_iso8601_timestamp('{since.isoformat()}')
                 GROUP BY encounter_id""")
+            # Same overdue rule as MongoDB, with its default of 240 + 60 minutes.
             items = [dict(encounter_id=r[0], patient_id=r[1], operating_room=None, started=r[2],
-                          planned_minutes=None, ended=r[3], status='completed' if r[3] else 'in_progress')
+                          planned_minutes=None, ended=r[3], status='completed' if r[3] else
+                          'in_progress' if now <= started_at(r[2]) + timedelta(minutes=300) else 'overdue')
                      for r in rows if r[2]]
             items.sort(key=lambda r: (r['status'] != 'in_progress', r['started']))
             return dict(as_of=now.isoformat(), source='trino', items=items)

@@ -418,7 +418,9 @@ first free of 30 operating rooms (a team assumption, `operating_rooms` in
 `provincial.py`); it is skipped when the room queue would end it after the
 discharge. The stream rejects a surgery event without a department or room
 (`MISSING_OPERATING_ROOM`). `/api/surgeries` lists the operations of the last
-12 hours from MongoDB. A desk entry can be undone within 10 minutes; the undo
+12 hours from MongoDB (Trino when MongoDB fails or returns none). An operation
+with no completion one hour after its planned end (240 minutes when unknown) is
+`overdue`; the overview shows it with a warning. A desk entry can be undone within 10 minutes; the undo
 is a compensating event with `correction` in its payload. The event payload carries
 `specialty` and, when applicable, room, nurse and doctor IDs and wait duration.
 The dashboard joins the Silver ledger to the original Bronze payload by event ID.

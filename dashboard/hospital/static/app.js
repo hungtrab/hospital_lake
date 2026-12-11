@@ -80,8 +80,11 @@ clock(); setInterval(clock, 30000);
 refresh(); setInterval(() => { if (!document.hidden) refresh(); }, 20000);
 
 function showSurgeries(data) {
-  const running = data.items.filter(item => item.status === 'in_progress');
-  $('surgery-summary').textContent = t('index.surgerySummary', {now: running.length, done: data.items.length - running.length});
+  // Overdue: no completion one hour past the planned end; shown with a warning.
+  const running = data.items.filter(item => item.status === 'in_progress' || item.status === 'overdue');
+  const late = data.items.filter(item => item.status === 'overdue').length;
+  $('surgery-summary').textContent = t('index.surgerySummary', {now: running.length - late, done: data.items.length - running.length})
+    + (late ? ' · ' + t('index.surgeryOverdue', {n: late}) : '');
   const body = $('surgeries');
   body.replaceChildren();
   if (!running.length) {
@@ -91,7 +94,9 @@ function showSurgeries(data) {
   for (const item of running) {
     const end = item.planned_minutes ? new Date(new Date(item.started).getTime() + item.planned_minutes * 60000).toISOString() : null;
     const row = el('tr');
-    row.append(el('td', item.operating_room || '—'), el('td', item.patient_id), el('td', dateTime(item.started)), el('td', dateTime(end)));
+    const planned = el('td', dateTime(end));
+    if (item.status === 'overdue') planned.append(' ', el('span', t('index.surgeryLate'), 'badge'));
+    row.append(el('td', item.operating_room || '—'), el('td', item.patient_id), el('td', dateTime(item.started)), planned);
     body.append(row);
   }
 }
