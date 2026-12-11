@@ -8,7 +8,7 @@ document and never changes the first one.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import os
 import urllib.parse
@@ -176,7 +176,7 @@ def patient_visits(collection, patient_id: str, limit: int = 5000) -> list[dict]
 
 
 def surgeries(collection, since: datetime, now: datetime) -> list[dict]:
-    """Operations started since ``since`` with their state at ``now`` (in_progress or completed)."""
+    """Operations started since ``since`` with their state at ``now`` (in_progress, overdue or completed)."""
     visits: dict = {}
     for doc in (collection.find({"event_type": {"$in": ["SURGERY_STARTED", "SURGERY_COMPLETED"]},
                                  "event_time": {"$gte": since, "$lte": now}})
@@ -189,5 +189,13 @@ def surgeries(collection, since: datetime, now: datetime) -> list[dict]:
                          planned_minutes=payload.get("planned_minutes"), ended=None)
         else:
             visit["ended"] = _iso(doc.get("event_time"))
-    rows = [dict(v, status="completed" if v.get("ended") else "in_progress") for v in visits.values() if "started" in v]
+    def state(visit):
+        if visit.get("ended"):
+            return "completed"
+        # A lost or rejected completion must not keep a room busy for 12 hours:
+        # one hour past the planned end, the operation is reported as overdue.
+        started = datetime.fromisoformat(visit["started"].replace("Z", "+00:00"))
+        planned = (visit.get("planned_minutes") or 240) + 60
+        return "in_progress" if now <= started + timedelta(minutes=planned) else "overdue"
+    rows = [dict(v, status=state(v)) for v in visits.values() if "started" in v]
     return sorted(rows, key=lambda r: (r["status"] != "in_progress", r["operating_room"] or ""))

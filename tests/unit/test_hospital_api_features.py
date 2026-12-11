@@ -1,5 +1,6 @@
 """Website API: update schedule, patient record query, and the long-stay assistant inputs."""
 import unittest
+import unittest.mock
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -201,3 +202,36 @@ class SurgeryTests(unittest.TestCase):
         self.assertEqual([(i["operating_room"], i["status"]) for i in data["items"]],
                          [("OR-07", "in_progress"), ("OR-02", "completed")])
         self.assertEqual(data["source"], "mongodb")
+
+
+class MongoFallbackTests(unittest.TestCase):
+    def test_a_failed_mongodb_is_skipped_for_a_while_then_retried(self):
+        calls = []
+        app = bare_app(mongo_config={"database": "hospital"}, _mongo=None)
+        def connect(config, timeout_ms):
+            calls.append(1); raise ConnectionError("down")
+        with unittest.mock.patch.object(server.mongo_store, "connect", connect), \
+             unittest.mock.patch.object(server.time, "monotonic", side_effect=[100, 100, 101, 101, 131, 131]):
+            for _ in range(3):
+                try:
+                    server.Application.mongo_events(app)
+                except ConnectionError:
+                    server.Application.mongo_failed(app)
+        self.assertEqual(len(calls), 2)  # first call, skipped call, retry after 30 s
+
+    def test_empty_surgery_answer_is_checked_with_trino_and_overdue_is_not_running(self):
+        from datetime import datetime, timedelta, timezone
+        from spark.common import mongo
+        now = datetime.now(timezone.utc)
+        docs = [dict(_id="O-1", event_type="SURGERY_STARTED", encounter_id="E-O", patient_id="P-O",
+                     event_time=now - timedelta(hours=5), payload=dict(operating_room="OR-01", planned_minutes=60))]
+        class Cursor(list):
+            def sort(self, keys): return self
+        class Collection:
+            def find(self, query): return Cursor(docs)
+        self.assertEqual(mongo.surgeries(Collection(), now - timedelta(hours=12), now)[0]["status"], "overdue")
+        class Empty:
+            def find(self, query): return Cursor()
+        queries = []
+        app = bare_app(mongo_events=lambda: Empty(), sql=lambda s: queries.append(s) or [])
+        self.assertEqual(server.Application.surgeries(app)["source"], "trino")

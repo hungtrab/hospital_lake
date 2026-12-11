@@ -34,6 +34,7 @@ DAY_SQL = "CAST(at_timezone(event_time, 'Asia/Ho_Chi_Minh') AS DATE)"
 
 # Batch generator patient IDs (silver.encounters); every other ID is a live visit.
 BATCH_PATIENT = re.compile(r'P[0-9]{1,12}')
+MONGO_RETRY_SECONDS = 30
 
 
 def started_at(value):
@@ -322,10 +323,19 @@ class Application:
             return self.cached('patients-first' if paged else 'patients',load)
         return load()
 
+    def mongo_failed(self):
+        now = time.monotonic()
+        if now >= getattr(self, '_mongo_down_until', 0):  # a skipped call does not extend the pause
+            self._mongo_down_until = now + MONGO_RETRY_SECONDS
+
     def mongo_events(self):
         """The MongoDB events collection (read-only user), or None when MongoDB is not configured."""
         if not self.mongo_config:
             return None
+        # After a failure, skip MongoDB for MONGO_RETRY_SECONDS instead of waiting
+        # for its timeout on every request; the callers fall back to Trino.
+        if time.monotonic() < getattr(self, '_mongo_down_until', 0):
+            raise ConnectionError('MongoDB failed recently; using the lakehouse')
         if self._mongo is None:
             self._mongo = mongo_store.connect(self.mongo_config, timeout_ms=3000)
         return self._mongo[self.mongo_config['database']][mongo_store.COLLECTION]
@@ -340,6 +350,7 @@ class Application:
             if rows:
                 return rows
         except Exception:  # noqa: BLE001 - MongoDB is a serving copy; Iceberg still answers
+            self.mongo_failed()
             LOG.exception('MongoDB journey lookup failed; reading the lakehouse instead')
         rows=self.sql(f"""WITH events AS (SELECT * FROM iceberg.silver.realtime_events WHERE encounter_id='{encounter}'),
             payload AS (SELECT _event_id, json_extract(try(json_parse(from_utf8(raw_payload))), '$.payload') p
@@ -362,6 +373,7 @@ class Application:
                 if events is not None:
                     return snapshot(self.daily.profile, room_rows(events))
             except Exception:  # noqa: BLE001 - MongoDB is a serving copy; Iceberg still answers
+                self.mongo_failed()
                 LOG.exception('MongoDB room lookup failed; reading the lakehouse instead')
             sql = (ROOT/'sql/trino/live_room_occupancy.sql').read_text()
             return snapshot(self.daily.profile, self.sql(sql))
@@ -376,8 +388,10 @@ class Application:
                 events = self.mongo_events()
                 if events is not None:
                     items = mongo_store.surgeries(events, since, now)
-                    return dict(as_of=now.isoformat(), source='mongodb', items=items)
+                    if items:  # an empty answer may be MongoDB lagging: Trino checks
+                        return dict(as_of=now.isoformat(), source='mongodb', items=items)
             except Exception:  # noqa: BLE001 - MongoDB is a serving copy; Iceberg still answers
+                self.mongo_failed()
                 LOG.exception('MongoDB surgery lookup failed; reading the lakehouse instead')
             # The ledger has no room column: the fallback lists the operations without rooms.
             rows = self.sql(f"""SELECT encounter_id, max(patient_id),
@@ -441,7 +455,10 @@ class Application:
             live = mongo_store.patient_visits(events, patient_id) if events is not None else None
             if live == [] and not batch:
                 live = None  # MongoDB may lag the ledger: let Trino answer a live code
+            # A legacy code with no live visit keeps the MongoDB answer: most legacy
+            # patients never come back, and scanning the ledger costs about 19 s.
         except Exception:  # noqa: BLE001 - MongoDB is a serving copy; Iceberg still answers
+            self.mongo_failed()
             LOG.exception('MongoDB patient lookup failed; reading the lakehouse instead')
         rows = []
         if batch or live is None:
