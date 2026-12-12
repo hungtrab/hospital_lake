@@ -75,11 +75,11 @@ def write_shard(task: dict, target: str) -> dict:
                 seconds=round(time.monotonic() - started, 2))
 
 
-def _upload(out: Path, store, bucket_path: str, shard: int) -> int:
+def _upload(out: Path, store, bucket_path: str, shard: int, names=ENTITIES) -> int:
     from pyarrow import fs as pafs
 
     size = 0
-    for entity in ENTITIES:
+    for entity in names:
         local = out / f"{entity}.parquet"
         size += local.stat().st_size
         pafs.copy_files(str(local), f"{bucket_path}/{entity}/part-{shard:05d}.parquet", destination_filesystem=store)
@@ -98,7 +98,8 @@ def write_history_shard(task: dict, target: str) -> dict:
         rows = write_days(templates, dt.date.fromisoformat(task["first"]), dt.date.fromisoformat(task["last"]),
                           history_end=dt.date.fromisoformat(task["history_end"]), seed=task["seed"],
                           shard=task["shard"], output_dir=Path(tmp), scale=task["scale"])
-        size = _upload(Path(tmp), store, target.split("://", 1)[1].rstrip("/"), task["shard"])
+        size = _upload(Path(tmp), store, target.split("://", 1)[1].rstrip("/"), task["shard"],
+                       (*ENTITIES, "open_visits"))
     return dict(shard=task["shard"], rows=sum(rows.values()), encounters=rows["encounters"], bytes=size,
                 seconds=round(time.monotonic() - started, 2))
 

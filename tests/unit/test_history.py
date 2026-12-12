@@ -106,3 +106,17 @@ def test_day_shards_cover_the_range_once():
         ("2025-01-01", "2025-01-14", 0), ("2025-01-15", "2025-01-28", 1), ("2025-01-29", "2025-01-31", 2)]
     with pytest.raises(ValueError):
         day_shards(dt.date(2025, 2, 1), dt.date(2025, 1, 1), 14)
+
+
+def test_open_visits_are_written_with_their_real_end_for_the_handover(tmp_path):
+    templates = made_up()
+    day = templates.first_day + dt.timedelta(days=100)
+    data = history.generate_days(templates, day, day, history_end=day, seed=5, shard=2)
+    history.write_days(templates, day, day, history_end=day, seed=5, shard=2, output_dir=tmp_path)
+    open_rows = {row["encounter_id"]: row for row in pq.read_table(tmp_path / "open_visits.parquet").to_pylist()}
+    columns = data["encounters"]
+    expected = {e: (p, w, a) for e, p, w, a, left in zip(*(columns[n] for n in (
+        "encounter_id", "patient_id", "department", "admission_time", "discharge_time"))) if left is None}
+    assert expected and {e: (r["patient_id"], r["department"], r["admission_time"]) for e, r in open_rows.items()} == expected
+    end = dt.datetime.combine(day + dt.timedelta(days=1), dt.time(), LOCAL)
+    assert all(row["discharge_time"] > end for row in open_rows.values())
