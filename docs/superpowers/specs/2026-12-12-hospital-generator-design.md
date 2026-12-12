@@ -47,13 +47,15 @@ MLP looks good.
 
 ## The model (`generators/hospital_model.py`)
 
-### Sources, all opened on 2026-12-12
+### One source
 
-| Source | What it has | Used for |
-|---|---|---|
-| SIH/SUS, Brazil's public hospital admissions (DATASUS, "RD" files) | One row per paid admission: admission and discharge date, ICD-10, age, sex, specialty, urgent or planned, ICU days, hospital. São Paulo state: 222,849 rows in the January 2024 file; files exist up to September 2026 | Admissions: volume per day, season, weekday, ward, diagnosis, stay |
-| Yale emergency visits (Hong et al. 2018, PLoS ONE) | 560,486 visits with age, sex, month, weekday, arrival hour band, triage level, vital signs, last known labs, admitted or not (29.7 %) | Emergency visits, hour of arrival, vital signs and labs outside the ICU |
-| PhysioNet Challenge 2012 | ICU stays (4,000 in set A) with labs, vital signs and length of stay. ODC Attribution licence | Labs and vital signs in the ICU, matched on age, sex and stay |
+SIH/SUS, the admissions paid by Brazil's public health system (DATASUS, "RD" files). One row per
+admission: admission and discharge date, ICD-10 code, age, sex, specialty, urgent or planned, ICU days,
+hospital. São Paulo state has 222,849 rows in the January 2024 file, and files exist up to September 2026.
+
+Yale emergency visits and PhysioNet 2012 were also opened and left out (TV4's decision): they would only
+make labs, vital signs and emergency details on the dashboard more lifelike, they come from other
+patients, and the course is about the data platform.
 
 ### How a visit is made
 
@@ -63,11 +65,12 @@ pattern, public holidays and growth of each ward are the measured ones. Nothing 
 the real volume of these hospitals. Wards follow the source: surgical and clinical specialty, ICD-10
 chapter I for cardiology, ICU days for the ICU.
 
-**Emergency visits that go home** are drawn from the Yale records, as many as that hospital's
-admission share gives for the urgent admissions of the day.
+**Emergency visits that go home and outpatient visits** are simulated. Their daily number follows the
+real curve of the urgent and of the planned admissions, with the admission share of 13.6 % that the live
+simulator already uses.
 
-**Labs and vital signs** are copied from one real patient of the same sex and age band (ICU: also the
-same stay band), so the values of one person fit each other.
+**Labs and vital signs** stay simulated from plausible ranges, as now. They feed the dashboard and give
+the stream its volume. They say nothing about the stay.
 
 **Dates without data.** A file holds the admissions *billed* in that month, so the latest months are
 incomplete. Days after the last complete month, and the live part, replay the same weekday 52 weeks
@@ -80,22 +83,19 @@ earlier.
 **Gold bed use** takes a fixed number of beds per ward, set from the peak occupancy of the source, instead
 of beds per 1,000 patients.
 
-### What the sources do not have
+### What the source does not have
 
-- Outpatient visits per day. First step of the work: look for the monthly count of the same hospitals in
-  SIA/SUS, the outpatient twin of SIH. Without it the volume is a marked assumption.
-- The hour of admission in SIH (taken from the Yale hour bands) and the hour of discharge (assumption).
-- A patient number across admissions, so how often a patient returns is an assumption.
-- Labs together with the stay outside the ICU. We do not invent this link.
+Hours of admission and discharge, a patient number across admissions, emergency and outpatient visits,
+labs and vital signs. All of these are simulated and marked as such, in the code and in the report.
 
 ### Privacy
 
 The SIH rows carry a birth date, a postcode and a claim number. The import drops them and keeps age in
 years and the three-character ICD-10 code. Source files and prepared rows are never committed: a script
-downloads and prepares them. Tests use a small made-up sample. The DATASUS terms of use and the Yale
-repository's "other, open" licence are read and cited before anything is published.
+downloads and prepares them. Tests use a small made-up sample. The DATASUS terms
+of use are read and the source is cited before anything is published.
 
-### Where the sources are downloaded
+### Where the source is downloaded
 
 A Kubernetes job downloads them straight into the cluster, prepares the rows and stores only the small
 result in MinIO. Nothing goes through a teammate's computer. The 21 admission files of 2025-01 to 2026-09
@@ -114,7 +114,8 @@ half to test, with simple group averages; target: stay above 3 days (40.3 %).
 | ward, urgent or planned, age, sex | 0.717 |
 | the same and the diagnosis | 0.795 |
 
-The MLP has no diagnosis today. It gets two new inputs: diagnosis group and urgent or planned.
+The MLP has no diagnosis today. It gets two new inputs, diagnosis group and urgent or planned, and loses the
+labs and vital signs: simulated without a link to the stay, they would only add noise.
 
 ## Fast-forward
 
@@ -128,7 +129,7 @@ the wall clock, so Kafka, the windows, the watermark and the "Happening now" pag
 ## New data on GKE
 
 1. History from 2025-01-01 to the evening before the switch: about 0.5 million admissions, plus the
-   emergency and outpatient visits. The total is known once the outpatient source is settled.
+   emergency and outpatient visits. At 13.6 % admitted that is about 3.8 million visits.
 2. The visits still open at that moment go to the live simulator (the existing T0 handover).
 3. The live part starts again from the switch: the present one is distorted by fast-forward and its
    hospital clock already stands at February 2027.
@@ -155,16 +156,15 @@ touched.
 - No empty day between history and live; the step between the two is within the normal daily noise.
 - MLP against the baseline and against the group averages above, on held-out visits split by time.
   Reported as measured.
-- The same model scored on the MIMIC demo patients, reported with the size of the sample.
+- The same model scored on the MIMIC demo patients with the inputs both have, reported with the sample size.
 - Speed tests: the same visit has the same stay at x1 and x200. All present speed tests still pass.
 
 ## Honest limits for the report
 
-The patients are simulated; what is real is the template. Admissions come from Brazil, emergency visits
-and labs from the United States, so one visit joins records of different people matched on age and sex.
-The seasons are those of São Paulo: winter is June to August, and there is no Tết. The demo must not call
-this a Vietnamese hospital. SIH covers only admissions paid by the public system. After a fast-forward
-the hospital clock stays ahead of the wall clock.
+Real: the admissions (date, age, sex, diagnosis, ward, stay), copied from de-identified Brazilian records.
+Simulated: everything else, see above. The seasons are those of São Paulo: winter is June to August, and
+there is no Tết. The demo must not call this a Vietnamese hospital. The source covers only admissions paid
+by the public system. After a fast-forward the hospital clock stays ahead of the wall clock.
 
 ## Open decisions
 
