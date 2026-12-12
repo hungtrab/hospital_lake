@@ -347,6 +347,7 @@ checks probe failure/order behavior, partition input validation and profile isol
 | `generators/hospital_model.py` | One hospital model for the history and the live simulator, built on real admissions | P0/P1 |
 | `generators/real_admissions/` | Downloads and prepares the Brazilian admissions (SIH/SUS) inside the cluster; no source data in Git | P0 |
 | `generators/batch_generator/history.py` | Six source entities for a range of days of that model; used by `run_pipeline.py --real-admissions` | P0 |
+| `spark/batch/check_history.py` | Compares a generated history with the real admissions it copies, before it replaces the tables in use | P0 |
 | `spark/common/icd10.py` | ICD-10 chapters shared by the generators, the long-stay model and the website | P0/P1 |
 | `infra/k8s/gke/iceberg-next.yaml` | Second Iceberg catalog, to build data beside the tables in use | P2 |
 | `docs/hospital-profile.md` | Hospital statistics and simulation assumptions | VPS demo |
