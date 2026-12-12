@@ -1,4 +1,8 @@
-"""Silver keeps a batch part and a stream part (local Iceberg; downloads the Iceberg runtime once)."""
+"""Silver keeps a batch part and a stream part (local Iceberg; downloads the Iceberg runtime once).
+
+Needs its own JVM (the Iceberg runtime cannot be added to a running one), so it runs only when
+RUN_ICEBERG_TESTS=1: ``make test-silver-parts``.
+"""
 
 import importlib.util
 import json
@@ -26,8 +30,8 @@ def statements(name):
     return [part.strip() for part in sql.split(";") if part.strip()]
 
 
-@unittest.skipUnless(importlib.util.find_spec("pyspark") and os.environ.get("RUN_ICEBERG_TESTS", "1") == "1",
-                     "pyspark is not installed")
+@unittest.skipUnless(importlib.util.find_spec("pyspark") and os.environ.get("RUN_ICEBERG_TESTS") == "1",
+                     "set RUN_ICEBERG_TESTS=1 (make test-silver-parts)")
 class SilverPartsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

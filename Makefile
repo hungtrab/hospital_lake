@@ -535,7 +535,11 @@ live-check:
 k8s-recovery:
 	$(PYTHON) -m scripts.k8s_recovery --rate $(K8S_RATE)
 
-.PHONY: stream-clinical test-clinical-stream test-clinical-kafka
+.PHONY: stream-clinical test-clinical-stream test-clinical-kafka test-silver-parts
+
+# Silver batch/stream parts on a local Iceberg catalog; needs its own JVM (Iceberg runtime from Maven).
+test-silver-parts:
+	RUN_ICEBERG_TESTS=1 PYSPARK_PYTHON=$$(command -v $(PYTHON)) PYSPARK_DRIVER_PYTHON=$$(command -v $(PYTHON)) $(PYTHON) -m pytest tests/unit/test_bronze_to_silver_parts.py -q
 
 stream-clinical:
 	$(PYTHON) -m spark.streaming.clinical_metrics --state-dir "$(CLINICAL_STATE_DIR)" $(CLINICAL_ARGS)
