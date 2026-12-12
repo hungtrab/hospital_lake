@@ -97,6 +97,22 @@ kubectl -n hospital-lake get scheduledsparkapplication,sparkapplication
 The driver logs one JSON line per step (`job=nightly_recompute`, `step`,
 `duration_seconds`, rows per entity, handed-over visits, Gold rows, model run).
 
+Measured on 2026-12-12 (first run on GKE, image `spark:662ccb5`, 4 default-pool
+nodes shared with the live stack, 2 executors of 1 GB, cutoff
+2026-12-12T00:00Z, raw stream table of about 256k events):
+
+| Step | Duration | Result |
+|---|---|---|
+| Silver stream part, including the one-time `batch` labelling of the existing ~166M Silver rows | 3,643 s | 53,175 stream encounters (46 quarantined), 50,193 patients, 18,918 labs, 16,436 bed events, 1,231 medications, 54,915 vitals; 44 handed-over visits replaced their batch row |
+| Batch Gold, `--as-of` the cutoff | 609 s | 3,550 department-day rows; daily rows end 2026-12-11, `department_daily_unified` switches to live on 2026-12-12 |
+| Long-stay model | 526 s | model run `988333491bdb`, 1,580 stream visits in the test split |
+| Whole job | 4,828 s (80.5 min) | `COMPLETED`; one executor shuffle fetch failure during the model step was retried by Spark |
+
+The per-entity writes took 39–70 s each, so most of the Silver step is the
+one-time labelling; later nights skip it (table property
+`hospital.source-labelled`). After the run: no encounter id appears in both
+parts, and every Silver row has a `_source`.
+
 ## Measured on 2026-12-05 (evidence in `artifacts/gke/`)
 
 | Run | Result |
