@@ -1,22 +1,25 @@
 """Long-stay risk with a multilayer perceptron (Spark MLlib MultilayerPerceptronClassifier).
 
-Question: will a visit that occupies a bed last more than 72 hours?
-Input:  iceberg.silver.encounters (emergency, inpatient and ICU visits),
-        silver.patients, and the first recorded lab value of each test and
-        the first vital signs of each visit (silver.lab_results, silver.vitals).
+Question: will an admission last more than 72 hours?
+Input:  iceberg.silver.encounters (inpatient and ICU visits) and silver.patients.
 Output: iceberg.gold.los_risk_model, one row per run: held-out metrics of the
         network and of a baseline, and the fitted network as JSON, which the
         website assistant scores with spark/ml/mlp_export.py.
 
-Features are facts recorded at the start of a visit; nothing that depends on
-its length (number of tests, discharge time) is used. A visit still in hospital
-at --as-of is a positive example once it has lasted more than 72 hours and is
-left out otherwise, because its label is not known yet.
+Features are facts known at admission: visit type, department, sex, age, urgent or
+planned, the diagnosis chapter, and how often earlier (training) admissions with the
+same three-character ICD-10 code stayed long. Labs and vital signs are not used: the
+generator simulates them without any link to the stay. Emergency visits that go home
+are left out; they are never long and would only flatter the score.
 
-The batch generator draws each stay from a range that depends only on the
-visit type, so the network cannot learn much beyond the baseline (long-stay
-rate of the training visits of the same type and department); the report states
-the comparison as measured. Synthetic data, not clinical advice.
+A visit still in hospital at --as-of is a positive example once it has lasted more
+than 72 hours and is left out otherwise, because its label is not known yet.
+
+The simulated hospital replays an admission of 52 weeks earlier on days without data
+(generators/hospital_model.py). Train and test are therefore split by day of that
+364-day cycle, so a real admission and its replay are never on both sides.
+
+The stays are copied from real admissions, the patients are simulated. Not clinical advice.
 """
 from __future__ import annotations
 
@@ -38,10 +41,14 @@ JOB = "los_risk_mlp"
 TABLE = "los_risk_model"
 DDL = Path(__file__).resolve().parents[2] / "sql" / "iceberg" / "create_ml_tables.sql"
 LONG_STAY_HOURS = 72.0
-CATEGORICAL = ("encounter_type", "department", "gender")
-LAB_CODES = ("GLU", "HGB", "WBC", "NA", "K", "CREA", "LACT")
-VITALS = ("heart_rate", "spo2", "systolic_bp", "diastolic_bp", "temperature")
-NUMERIC = ("age",) + tuple(f"lab_{code}" for code in LAB_CODES) + VITALS
+ADMISSION_TYPES = ("inpatient", "icu")
+CATEGORICAL = ("encounter_type", "department", "gender", "urgency", "diagnosis_group")
+NUMERIC = ("age", "diagnosis_rate")
+RAW_INPUTS = ("encounter_type", "department", "gender", "age", "diagnosis_code", "urgent")
+# A code's long-stay rate counts as this many average visits more, so a rare code stays near the average.
+DIAGNOSIS_PRIOR_VISITS = 20
+HOSPITAL_UTC_HOURS = 7
+REPLAY_DAYS = 364
 HIDDEN_LAYERS = (16, 8)
 # Metrics on the stream visits of the test split alone (the nightly recompute adds them to Silver).
 STREAM_METRIC_COLUMNS = {"stream_test_rows": "BIGINT", "stream_mlp_auc": "DOUBLE", "stream_mlp_brier": "DOUBLE",
@@ -49,24 +56,34 @@ STREAM_METRIC_COLUMNS = {"stream_test_rows": "BIGINT", "stream_mlp_auc": "DOUBLE
 
 
 def labelled_visits(encounters, patients, *, as_of):
-    """One row per bed visit with a known label (stay longer than 72 hours or not)."""
+    """One row per admission with a known label (stay longer than 72 hours or not)."""
     from pyspark.sql import functions as F
 
-    from spark.common.normalization import BED_ENCOUNTER_TYPES
+    from spark.common.icd10 import diagnosis_group
 
     cutoff = F.to_timestamp(F.lit(as_of.strftime("%Y-%m-%d %H:%M:%S")))
     discharged = F.col("discharge_time").isNotNull() & (F.col("discharge_time") <= cutoff)
     # Stay so far: a discharge after the cutoff is not known yet.
     end = F.when(discharged, F.col("discharge_time")).otherwise(cutoff)
     hours = (F.unix_timestamp(end) - F.unix_timestamp("admission_time")) / 3600.0
+    sim_start, known = F.col("admission_time"), F.lit(True)
+    if "sim_speed" in encounters.columns:
+        # The live simulator can run fast or pause: Silver holds the stay on its own clock.
+        live = F.col("sim_speed").isNotNull()
+        hours = F.when(live & discharged, F.col("length_of_stay_hours")).otherwise(hours)
+        known = discharged | (F.coalesce("sim_speed", F.lit(1)) <= 1)
+        sim_start = F.coalesce("sim_admission_time", "admission_time")
     label = (F.when(discharged, (hours > LONG_STAY_HOURS).cast("double"))
              .when(hours > LONG_STAY_HOURS, F.lit(1.0)))   # still admitted: positive once past 72 h
     people = patients.select("patient_id", F.upper(F.trim("gender")).alias("gender"), "birth_year")
     # Silver part of the visit; tables written before the column existed are batch only.
     source = (F.coalesce(F.col("_source"), F.lit("batch")) if "_source" in encounters.columns
               else F.lit("batch")).alias("_source")
+    code = F.col("diagnosis_code") if "diagnosis_code" in encounters.columns else F.lit(None).cast("string")
+    urgent = F.col("urgent") if "urgent" in encounters.columns else F.lit(None).cast("boolean")
+    local_day = F.to_date(sim_start + F.expr(f"INTERVAL {HOSPITAL_UTC_HOURS} HOURS"))
     return (encounters
-            .where(F.lower(F.trim("encounter_type")).isin(*BED_ENCOUNTER_TYPES)
+            .where(F.lower(F.trim("encounter_type")).isin(*ADMISSION_TYPES) & known
                    & (F.col("admission_time") <= cutoff))
             .join(people, "patient_id", "left")
             .select("encounter_id",
@@ -74,12 +91,16 @@ def labelled_visits(encounters, patients, *, as_of):
                     "department",
                     F.coalesce("gender", F.lit("UNKNOWN")).alias("gender"),
                     (F.year("admission_time") - F.col("birth_year")).cast("double").alias("age"),
+                    code.alias("diagnosis_code"), F.udf(diagnosis_group, "string")(code).alias("diagnosis_group"),
+                    urgent.alias("urgent"),
+                    F.when(urgent, "urgent").when(~urgent, "planned").otherwise("unknown").alias("urgency"),
+                    F.pmod(F.datediff(local_day, F.lit("1970-01-01")), F.lit(REPLAY_DAYS)).alias("cycle_day"),
                     label.alias("label"), source)
             .where(F.col("label").isNotNull()))
 
 
 def sample_and_split(visits, *, seed, test_fraction, max_rows, always_include=None):
-    """Deterministic hash sample of at most about max_rows visits, then a hash train/test split.
+    """Deterministic hash sample of at most about max_rows visits, then a train/test split by day of the cycle.
 
     ``always_include``: a boolean Column; matching visits are kept whatever the sample.
     """
@@ -90,31 +111,33 @@ def sample_and_split(visits, *, seed, test_fraction, max_rows, always_include=No
     hashed = (F.pmod(F.xxhash64("encounter_id", F.lit(seed)), F.lit(1_000_000))
               < F.lit(int(round(keep * 1_000_000))))
     sampled = visits.where(hashed if always_include is None else hashed | F.coalesce(always_include, F.lit(False)))
-    test = F.pmod(F.xxhash64("encounter_id", F.lit(seed + 1)), F.lit(10_000)) < F.lit(int(round(test_fraction * 10_000)))
+    test = F.pmod(F.xxhash64("cycle_day", F.lit(seed + 1)), F.lit(10_000)) < F.lit(int(round(test_fraction * 10_000)))
     return sampled.withColumn("split", F.when(test, F.lit("test")).otherwise(F.lit("train"))), total
 
 
-def with_first_measurements(visits, labs, vitals):
-    """Add the first recorded value of each lab test and the first vital signs of each visit."""
-    from pyspark.sql import Window
+def diagnosis_rates(train):
+    """Long-stay rate of each diagnosis code in the training rows, drawn towards the average for rare codes."""
     from pyspark.sql import functions as F
 
-    ids = visits.select("encounter_id")
-    # The sample is small: broadcast its ids instead of shuffling the lab and vital tables.
-    first_lab = (labs.join(F.broadcast(ids), "encounter_id")
-                 .where(F.col("test_code").isin(*LAB_CODES) & F.col("result_value").isNotNull())
-                 .withColumn("order", F.row_number().over(
-                     Window.partitionBy("encounter_id", "test_code").orderBy("measured_at", "lab_result_id")))
-                 .where(F.col("order") == 1)
-                 .groupBy("encounter_id").pivot("test_code", list(LAB_CODES)).agg(F.first("result_value")))
-    first_lab = first_lab.select("encounter_id", *[F.col(code).cast("double").alias(f"lab_{code}")
-                                                   for code in LAB_CODES])
-    first_vital = (vitals.join(F.broadcast(ids), "encounter_id")
-                   .withColumn("order", F.row_number().over(
-                       Window.partitionBy("encounter_id").orderBy("measured_at", "measurement_id")))
-                   .where(F.col("order") == 1)
-                   .select("encounter_id", *[F.col(name).cast("double").alias(name) for name in VITALS]))
-    return visits.join(first_lab, "encounter_id", "left").join(first_vital, "encounter_id", "left")
+    overall = float(train.agg(F.avg("label")).first()[0])
+    rows = (train.where(F.col("diagnosis_code").isNotNull()).groupBy("diagnosis_code")
+            .agg(F.sum("label").alias("long"), F.count(F.lit(1)).alias("visits")).collect())
+    prior = DIAGNOSIS_PRIOR_VISITS
+    return {"overall": overall, "codes": {row.diagnosis_code: (row.long + prior * overall) / (row.visits + prior)
+                                          for row in rows}}
+
+
+def with_diagnosis_rate(visits, rates):
+    """Add ``diagnosis_rate``; a code the training rows do not have gets the average."""
+    from pyspark.sql import functions as F
+
+    overall = F.lit(rates["overall"])
+    if not rates["codes"]:
+        return visits.withColumn("diagnosis_rate", overall)
+    table = visits.sparkSession.createDataFrame(list(rates["codes"].items()),
+                                                "diagnosis_code string, diagnosis_rate double")
+    return (visits.join(F.broadcast(table), "diagnosis_code", "left")
+            .withColumn("diagnosis_rate", F.coalesce("diagnosis_rate", overall)))
 
 
 def measured_columns(train_rows):
@@ -218,9 +241,8 @@ def check_export(model, scored_test, rows=500):
     from spark.ml import mlp_export
 
     worst_feature = worst_probability = 0.0
-    columns = list(CATEGORICAL) + list(NUMERIC)
-    for row in scored_test.select(*columns, "features", "mlp_probability").limit(rows).collect():
-        record = {name: row[name] for name in columns}
+    for row in scored_test.select(*RAW_INPUTS, "features", "mlp_probability").limit(rows).collect():
+        record = mlp_export.prepare(model, {name: row[name] for name in RAW_INPUTS})
         vector = mlp_export.encode(model["features"], record)
         expected = row["features"].toArray()
         if len(vector) != len(expected):
@@ -291,18 +313,20 @@ def run(spark, args, run_id):
 
     started = time.monotonic()
     silver = {name: spark.table(f"{args.catalog}.silver.{name}")
-              for name in ("encounters", "patients", "lab_results", "vitals")}
+              for name in ("encounters", "patients")}
     # Every stream visit is trained on, so the nightly model really sees the new data.
     visits, labelled_total = sample_and_split(
         labelled_visits(silver["encounters"], silver["patients"], as_of=args.as_of),
         seed=args.seed, test_fraction=args.test_fraction, max_rows=args.max_rows,
         always_include=F.col("_source") == "stream")
-    frame = with_first_measurements(visits, silver["lab_results"], silver["vitals"]).cache()
-    counts = {row["split"]: row["count"] for row in frame.groupBy("split").count().collect()}
+    visits = visits.cache()
+    counts = {row["split"]: row["count"] for row in visits.groupBy("split").count().collect()}
     if counts.get("train", 0) < 50 or counts.get("test", 0) < 10:
         raise RuntimeError(f"too few labelled visits: {counts}; run the batch pipeline first")
-    if frame.where(F.col("split") == "train").select("label").distinct().count() < 2:
+    if visits.where(F.col("split") == "train").select("label").distinct().count() < 2:
         raise RuntimeError("the training visits have a single label; nothing to learn")
+    rates = diagnosis_rates(visits.where(F.col("split") == "train"))
+    frame = with_diagnosis_rate(visits, rates).cache()
 
     features, network, layers, scored = train(frame, seed=args.seed, max_iter=args.max_iter)
     baseline = baseline_rates(frame.where(F.col("split") == "train"))
@@ -321,10 +345,10 @@ def run(spark, args, run_id):
                                                          F.avg("label").alias("rate")).collect()}
 
     model = {"version": 1, "model_run_id": run_id, "long_stay_hours": LONG_STAY_HOURS,
-             "features": export_spec(features),
+             "features": export_spec(features), "diagnosis_rates": rates,
              "network": {"layers": layers, "weights": [float(value) for value in network.weights.toArray()]},
              "baseline": baseline, "metrics": metrics,
-             "note": "Synthetic data. The model learns the simulator's rules, not medicine; not a diagnosis."}
+             "note": "Stays copied from real admissions, simulated patients. Not a diagnosis."}
     parity = check_export(model, scored)
 
     # Only this job's table from the shared ML DDL file.
@@ -343,6 +367,7 @@ def run(spark, args, run_id):
         + ", ".join(f"{name} {kind.lower()}" for name, kind in STREAM_METRIC_COLUMNS.items()))
     row.withColumn("trained_at", F.current_timestamp()).writeTo(f"{args.catalog}.gold.{TABLE}").append()
     frame.unpersist()
+    visits.unpersist()
     scored.unpersist()
     return dict(job=JOB, model_run_id=run_id, labelled_visits=labelled_total, split_rows=counts,
                 layers=layers, metrics=metrics, stream_metrics=stream, test_by_type=test_by_type,

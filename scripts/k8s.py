@@ -169,6 +169,19 @@ def configmap(name, data):
     apply([dict(apiVersion='v1', kind='ConfigMap', metadata=dict(name=name, namespace=NAMESPACE), data=data)])
 
 
+def lakehouse(name):
+    """Settings of a second set of tables (infra/k8s/gke/iceberg-<name>.yaml) beside the first one."""
+    if not name:
+        return {}
+    if not re.fullmatch(r'[a-z][a-z0-9]{0,15}', name):
+        raise SystemExit('LAKEHOUSE must be 1 to 16 lower-case letters or digits')
+    root = f'warehouse/{name}/'
+    # The topic still holds events of the first tables, so a new checkpoint starts at the end of it.
+    return dict(ICEBERG_CATALOG_URI=f'http://iceberg-{name}:8181', ICEBERG_WAREHOUSE=f's3://{root}',
+                REALTIME_CHECKPOINT_LOCATION=f's3a://{root}_checkpoints/realtime',
+                BATCH_LANDING_URI=f's3a://{root}_landing', KAFKA_STARTING_OFFSETS='latest')
+
+
 def configure(settings):
     config = dict(MINIO_ENDPOINT='http://minio:9000', MINIO_REGION='us-east-1',
         ICEBERG_CATALOG_URI='http://iceberg-rest:8181', ICEBERG_WAREHOUSE='s3://warehouse/',
@@ -184,6 +197,7 @@ def configure(settings):
     if TARGET == 'gke':
         # No volume is shared by pods on different machines: use MinIO through S3A.
         config.update(REALTIME_CHECKPOINT_LOCATION=gke.CHECKPOINT_URI, BATCH_LANDING_URI=gke.LANDING_URI)
+        config.update(lakehouse(settings.get('LAKEHOUSE')))
     configmap('hospital-config', config)
     keys=['MINIO_ACCESS_KEY','MINIO_SECRET_KEY','CLICKHOUSE_PASSWORD','CLICKHOUSE_ADMIN_PASSWORD',
           'CLICKHOUSE_GRAFANA_PASSWORD','GRAFANA_ADMIN_USER','GRAFANA_ADMIN_PASSWORD',
@@ -192,7 +206,7 @@ def configure(settings):
         keys += ['HOSPITAL_SERVICE_TOKEN','HOSPITAL_ADMIN_TOKEN']
         apply([dict(apiVersion='v1',kind='Secret',metadata=dict(name='web-auth',namespace=NAMESPACE),type='Opaque',
                     stringData={'htpasswd':gke.htpasswd(settings['HOSPITAL_WEB_USER'],settings['HOSPITAL_WEB_PASSWORD'])})])
-        configmap('hospital-web-config', {key:settings[key] for key in ('SIM_START_DATE','SIM_PROFILE','SIM_DAILY_VISITS')})
+        configmap('hospital-web-config', {key:settings[key] for key in ('SIM_START_DATE','SIM_PROFILE','SIM_DAILY_VISITS','SIM_TEMPLATES') if key in settings})
     apply([dict(apiVersion='v1',kind='Secret',metadata=dict(name='hospital-secrets',namespace=NAMESPACE),
                 type='Opaque',stringData={key:settings[key] for key in keys})])
     configmap('minio-bootstrap', {'bootstrap.sh':(ROOT/'infra/docker/minio/bootstrap.sh').read_text()})

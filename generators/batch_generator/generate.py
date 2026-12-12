@@ -224,6 +224,8 @@ def generate_clean(cfg: GeneratorConfig) -> dict[str, dict[str, list[Any]]]:
                 admission_time=admission,
                 discharge_time=None if still_admitted else discharge,
                 status="admitted" if still_admitted else "discharged",
+                diagnosis_code=None,  # only the history from real admissions has a diagnosis
+                urgent=None,
             )
 
             window_end = cfg.end_date if still_admitted else discharge

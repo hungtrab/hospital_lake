@@ -1,8 +1,10 @@
 """Overview speed: stale-while-reloading cache, today's counts pruned to one partition."""
+from datetime import datetime, timedelta, timezone
 import importlib.util
 from pathlib import Path
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -80,8 +82,30 @@ class TodayCountsTests(unittest.TestCase):
     def test_history_is_bounded_to_fourteen_days(self):
         app, seen = bare_app(), []
         app.sql = lambda text: seen.append(text) or []
+        now = datetime.now(timezone.utc)
+        app.daily = SimpleNamespace(fast_periods=lambda: [(now - timedelta(days=40), now - timedelta(days=39)),
+                                                          (now - timedelta(hours=2), now - timedelta(hours=1))])
         app.history()
+        self.assertEqual(seen[0].count('NOT event_time BETWEEN'), 1)   # only the sped-up period of these 14 days
         self.assertIn("event_time >= TIMESTAMP", seen[0])
+
+    def test_history_takes_the_days_batch_has_computed_from_gold(self):
+        app = bare_app()
+        app.daily = SimpleNamespace(fast_periods=lambda: [])
+        live = [['2026-12-14', 5, 4], ['2026-12-13', 7, 6], ['2026-12-12', 0, 0]]
+        gold = [['2026-12-12', 1900, 1890], ['2026-12-11', 1800, 1810]]
+        app.sql = lambda text: gold if 'department_daily_metrics' in text else live
+        self.assertEqual([tuple(day.values()) for day in app.history()],
+                         [('2026-12-14', 5, 4), ('2026-12-13', 7, 6), ('2026-12-12', 1900, 1890), ('2026-12-11', 1800, 1810)])
+
+    def test_history_shows_the_live_days_before_the_first_batch_run(self):
+        app = bare_app()
+        app.daily = SimpleNamespace(fast_periods=lambda: [])
+        def sql(text):
+            if 'department_daily_metrics' in text: raise RuntimeError('Trino: table does not exist')
+            return [['2026-12-14', 5, 4]]
+        app.sql = sql
+        self.assertEqual(app.history(), [dict(date='2026-12-14', admissions=5, discharges=4)])
 
 
 class GoldHistoryTests(unittest.TestCase):

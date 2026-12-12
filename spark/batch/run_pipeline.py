@@ -1,6 +1,7 @@
 """One SparkApplication executing the existing batch stages on shared input storage."""
 from __future__ import annotations
 import argparse
+import datetime as dt
 import json
 import os
 import re
@@ -14,7 +15,7 @@ from spark.common.iceberg import create_spark_session
 from spark.batch.ingest_bronze import ingest_bronze
 from spark.batch.bronze_to_silver import ENTITY_NAMES, run as silver
 from spark.batch.silver_to_gold import main as gold
-from spark.batch.generate_distributed import generate_distributed
+from spark.batch.generate_distributed import generate_distributed, generate_history
 
 
 def upload_landing(spark, local_dir, landing_uri, batch_id):
@@ -50,6 +51,13 @@ def main():
     parser.add_argument('--first-shard', type=int, default=0,
                         help='distributed generation: start at this shard number so a follow-up batch '
                              'adds new patient IDs (the shard count of the previous batch: its patients / shard size, rounded up)')
+    parser.add_argument('--real-admissions', default='',
+                        help='history from real admissions: the prepared rows (s3a://.../admissions, see '
+                             'generators/real_admissions); replaces --patients, needs --landing-uri and --history-end')
+    parser.add_argument('--history-start', type=dt.date.fromisoformat, default=dt.date(2025, 1, 1))
+    parser.add_argument('--history-end', type=dt.date.fromisoformat, help='last local day of the history')
+    parser.add_argument('--days-per-shard', type=int, default=14)
+    parser.add_argument('--scale', type=int, default=1, help='repeat every day this many times (load tests)')
     parser.add_argument('--start-at', choices=('generate', 'silver'), default='generate',
                         help='silver: skip generation and Bronze; rebuild Silver/Gold from all Bronze batches')
     parser.add_argument('--stop-after', choices=('bronze', 'gold'), default='gold',
@@ -60,6 +68,8 @@ def main():
     args = parser.parse_args()
     if args.shard_patients and not args.landing_uri:
         parser.error('--shard-patients needs --landing-uri (executors write to object storage)')
+    if args.real_admissions and (not args.landing_uri or not args.history_end or args.shard_patients):
+        parser.error('--real-admissions needs --landing-uri and --history-end, and no --shard-patients')
     if not re.fullmatch(r'[A-Za-z0-9_-]+', args.batch_id):
         parser.error('batch-id must contain only letters, digits, underscores or hyphens')
     start = time.monotonic()
@@ -75,7 +85,7 @@ def main():
     if args.stop_after == 'bronze' and set(args.silver_entities) != set(ENTITY_NAMES):
         parser.error('--silver-entities needs Silver to run; drop --stop-after bronze')
     path = args.input_root/args.batch_id
-    if not args.shard_patients and args.start_at == 'generate':
+    if not args.shard_patients and not args.real_admissions and args.start_at == 'generate':
         generate(['--patients', str(args.patients), '--seed', str(args.seed), '--output-dir', str(path)])
     mark = phase('generate_seconds', start)  # single-threaded on the driver, not Spark
     config = SparkConfig.from_env()
@@ -86,11 +96,17 @@ def main():
         bootstrap_bronze(spark, 'bronze', config.warehouse)
         if args.start_at == 'silver':
             bronze = []
-        elif args.shard_patients:
+        elif args.shard_patients or args.real_admissions:
             mark = phase('session_seconds', mark)
-            generated = generate_distributed(spark, patients=args.patients, shard_patients=args.shard_patients,
-                                             seed=args.seed, landing_uri=args.landing_uri, batch_id=args.batch_id,
-                                             first_shard=args.first_shard)
+            if args.real_admissions:
+                generated = generate_history(spark, admissions=args.real_admissions, first=args.history_start,
+                                             last=args.history_end, days_per_shard=args.days_per_shard,
+                                             seed=args.seed, scale=args.scale, landing_uri=args.landing_uri,
+                                             batch_id=args.batch_id)
+            else:
+                generated = generate_distributed(spark, patients=args.patients, shard_patients=args.shard_patients,
+                                                 seed=args.seed, landing_uri=args.landing_uri, batch_id=args.batch_id,
+                                                 first_shard=args.first_shard)
             source = generated['target']
             phases['landing_bytes'] = generated['bytes']
             mark = phase('distributed_generate_seconds', mark)

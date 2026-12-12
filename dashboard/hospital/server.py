@@ -17,14 +17,16 @@ from urllib.parse import parse_qs, urlsplit
 
 from generators.identity import identity
 from generators.stream_generator import manual_visits
-from generators.stream_generator.daily_service import DailyService, LOCAL
+from generators.stream_generator.daily_service import LOCAL, service_from_environment
 from dashboard.hospital import data_issues, demo_api, live_feed
 from dashboard.hospital.room_map import WARD_LABELS, snapshot
 from spark.common.clickhouse import ClickHouse
 from spark.common import mongo as mongo_store
-from spark.common.normalization import BED_ENCOUNTER_TYPES, CANONICAL_DEPARTMENTS
+from spark.common.icd10 import category
+from spark.common.normalization import CANONICAL_DEPARTMENTS
 from spark.common.trino import query
 from spark.ml import mlp_export
+from spark.ml.los_mlp import ADMISSION_TYPES
 
 ROOT = Path(__file__).resolve().parents[2]
 LOG = logging.getLogger(__name__)
@@ -47,11 +49,8 @@ def started_at(value):
     if not value:
         return datetime.min.replace(tzinfo=timezone.utc)
     return datetime.fromisoformat(value.replace('Z', '+00:00'))
-# Bounds of the assistant form: the Silver validation rules where they exist
-# (spark/batch/bronze_to_silver.py), wide physical limits otherwise.
-ASSISTANT_LIMITS = {'age': (0, 110), 'heart_rate': (1, 300), 'spo2': (0, 100), 'systolic_bp': (1, 300),
-                    'diastolic_bp': (1, 200), 'temperature': (25, 45), 'lab_GLU': (0, 2000), 'lab_HGB': (0, 30),
-                    'lab_WBC': (0, 500), 'lab_NA': (0, 250), 'lab_K': (0, 15), 'lab_CREA': (0, 30), 'lab_LACT': (0, 40)}
+AGE_LIMITS = (0, 110)
+URGENCY = {'': None, 'true': True, 'false': False}
 
 
 def trigger_seconds(text):
@@ -81,9 +80,9 @@ def next_daily_run(schedule, now):
 
 
 def assistant_record(params, features):
-    """Validated inputs of the long-stay assistant; missing numbers stay None (the model imputes them)."""
+    """Validated facts of an admission for the long-stay assistant; facts not entered stay None."""
     kind = params.get('encounter_type', '')
-    if kind not in BED_ENCOUNTER_TYPES:
+    if kind not in ADMISSION_TYPES:
         raise ValueError('Loại lượt điều trị không hợp lệ.')
     department = params.get('department', '')
     if department not in CANONICAL_DEPARTMENTS:
@@ -92,20 +91,31 @@ def assistant_record(params, features):
     genders = next((column['labels'] for column in features['categorical'] if column['name'] == 'gender'), [])
     if gender != 'UNKNOWN' and gender not in genders:
         raise ValueError('Giới tính không hợp lệ.')
-    record = dict(encounter_type=kind, department=department, gender=gender)
-    for name, (low, high) in ASSISTANT_LIMITS.items():
-        raw = (params.get(name) or '').strip()
-        if not raw:
-            record[name] = None
-            continue
+    raw, age = (params.get('age') or '').strip(), None
+    if raw:
         try:
-            value = float(raw)
+            age = float(raw)
         except ValueError:
             raise ValueError('Giá trị số không hợp lệ.') from None
-        if not math.isfinite(value) or not low <= value <= high:
+        if not math.isfinite(age) or not AGE_LIMITS[0] <= age <= AGE_LIMITS[1]:
             raise ValueError('Giá trị số nằm ngoài khoảng cho phép.')
-        record[name] = value
-    return record
+    urgent = params.get('urgent') or ''
+    if urgent not in URGENCY:
+        raise ValueError('Hình thức nhập viện không hợp lệ.')
+    diagnosis = (params.get('diagnosis_code') or '').strip()
+    if diagnosis and category(diagnosis) is None:
+        raise ValueError('Mã chẩn đoán không hợp lệ. Ví dụ mã đúng: I21 hoặc I21.4.')
+    return dict(encounter_type=kind, department=department, gender=gender, age=age, urgent=URGENCY[urgent],
+                diagnosis_code=category(diagnosis))
+
+
+def averaged_facts(model, record):
+    """Facts the model replaces by an average: not entered, or a diagnosis the training data does not have."""
+    names = [name for name in ('age', 'urgent', 'diagnosis_code') if record[name] is None]
+    code = record['diagnosis_code']
+    if code and code not in model.get('diagnosis_rates', {}).get('codes', {}):
+        names.append('diagnosis_code')
+    return names
 
 
 ROOM_EVENTS = ['CONSULTATION_STARTED','OUTPATIENT_COMPLETED','ADMISSION','BED_ASSIGNED','BED_RELEASED','TRANSFER','DISCHARGE']
@@ -179,8 +189,7 @@ class Application:
         state.mkdir(parents=True,exist_ok=True)
         self.lockfile = (state/'producer.lock').open('a')
         fcntl.flock(self.lockfile,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        self.daily = DailyService(state/'daily.sqlite',start_date=os.environ.get('SIM_START_DATE','2026-11-21'),
-                                  visits=int(os.environ.get('SIM_DAILY_VISITS','5315')), profile=os.environ.get('SIM_PROFILE','bach-mai-v1'))
+        self.daily = service_from_environment(state)
         self.trino = os.environ.get('TRINO_URL','http://trino:8080')
         self.clickhouse = ClickHouse(retries=1)
         self.mongo_config = mongo_store.settings('reader')
@@ -500,10 +509,19 @@ class Application:
     def history(self):
         def load():
             since=datetime.now(LOCAL).replace(hour=0,minute=0,second=0,microsecond=0)-timedelta(days=13)
-            rows=self.sql(f"""SELECT CAST({DAY_SQL} AS VARCHAR),count_if(event_type='ADMISSION'),count_if(event_type='DISCHARGE')
-                FROM iceberg.silver.realtime_events WHERE event_time >= TIMESTAMP '{utc_stamp(since)} UTC'
+            # The handover's admissions are older, and what the sped-up demo sent is no real day.
+            fast=''.join(f" AND NOT event_time BETWEEN TIMESTAMP '{utc_stamp(a)} UTC' AND TIMESTAMP '{utc_stamp(b)} UTC'"
+                         for a,b in self.daily.fast_periods() if b>=since)
+            rows=self.sql(f"""SELECT CAST({DAY_SQL} AS VARCHAR),count_if(event_type='ADMISSION' AND event_id NOT LIKE 'HO-%'),count_if(event_type='DISCHARGE')
+                FROM iceberg.silver.realtime_events WHERE event_time >= TIMESTAMP '{utc_stamp(since)} UTC'{fast}
                 GROUP BY 1 ORDER BY 1 DESC LIMIT 14""")
-            return [dict(date=r[0],admissions=r[1],discharges=r[2]) for r in rows]
+            days={r[0]:r for r in rows}
+            try:  # Lambda: batch Gold answers the days it has computed, the live ledger the days after
+                days.update({r[0]:r for r in self.sql(f"""SELECT CAST(date AS VARCHAR),sum(admissions),sum(discharges)
+                    FROM iceberg.gold.department_daily_metrics WHERE date >= DATE '{since:%Y-%m-%d}' GROUP BY 1""")})
+            except Exception:  # noqa: BLE001 - no batch run yet: the live days are still right
+                LOG.exception('batch Gold unavailable for the 14-day chart')
+            return [dict(date=d,admissions=days[d][1],discharges=days[d][2]) for d in sorted(days,reverse=True)[:14]]
         return self.cached('history',load,ttl=60,stale=True)
 
     def gold(self):
@@ -641,8 +659,7 @@ class Application:
                         layers=model['network']['layers'],
                         metrics=dict(mlp=dict(auc=row[5], accuracy=row[6], brier=row[7]),
                                      baseline=dict(auc=row[8], accuracy=row[9], brier=row[10])),
-                        genders=next(c['labels'] for c in model['features']['categorical'] if c['name'] == 'gender'),
-                        numeric=[c['name'] for c in model['features']['numeric']])
+                        genders=next(c['labels'] for c in model['features']['categorical'] if c['name'] == 'gender'))
             return model, card
         return self.cached('assistant-model', load, ttl=600)
 
@@ -650,8 +667,8 @@ class Application:
         model, card = self.assistant_model()
         record = assistant_record(params, model['features'])
         result = mlp_export.predict(model, record)
-        imputed = [name for name in card['numeric'] if record.get(name) is None]
-        return dict(probability=result['probability'], baseline=result['baseline'], imputed=imputed,
+        return dict(probability=result['probability'], baseline=result['baseline'],
+                    imputed=averaged_facts(model, record),
                     model_run_id=card['model_run_id'], long_stay_hours=card['long_stay_hours'])
 
     def live_feed(self, params):

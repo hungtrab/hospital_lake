@@ -6,10 +6,12 @@ from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
 import logging
+import os
 from pathlib import Path
 import random
 import sqlite3
 
+from generators.hospital_model import Templates, day_plan
 from generators.stream_generator.daily_schedule import build_schedule
 from generators.stream_generator import provincial, manual_visits, handover
 
@@ -27,6 +29,21 @@ SPEEDS = (1, 200, 500)
 # Days after start_date that receive new arrivals (live profiles); at x200 a
 # simulated day passes in about 7 minutes, at x500 in about 3.
 ARRIVAL_DAYS = 366
+
+
+def state_path(directory, profile):
+    """SQLite file of a profile. The profile on real admissions starts a new one: the earlier live part stays as it was."""
+    return Path(directory) / ('daily-sao-paulo.sqlite' if profile == provincial.SAO_PAULO else 'daily.sqlite')
+
+
+def service_from_environment(directory=None):
+    """The service configured by HOSPITAL_STATE_DIR and SIM_*, shared by the API and the handover."""
+    profile = os.environ.get('SIM_PROFILE', provincial.PROFILE)
+    templates = os.environ.get('SIM_TEMPLATES')
+    return DailyService(state_path(directory or os.environ.get('HOSPITAL_STATE_DIR', '/state'), profile),
+                        start_date=os.environ.get('SIM_START_DATE', '2026-11-21'),
+                        visits=int(os.environ.get('SIM_DAILY_VISITS', '5315')), profile=profile,
+                        templates=(lambda: Templates.load_uri(templates)) if templates else None)
 
 
 def iso(value):
@@ -71,12 +88,17 @@ def _parse(value):
 
 
 def wall_event(event, clock):
-    """The event as sent: its virtual times moved to the wall clock (same shift for payload *_time fields)."""
-    if clock is None:
-        return event
+    """The event as sent: its virtual times moved to the wall clock (same shift for payload *_time fields).
+
+    The payload also carries ``sim_time`` (the simulated time, so a stay can be measured whatever the
+    speed or a pause) and ``sim_speed``.
+    """
+    event = dict(event, payload=dict(event.get('payload') or {}))
+    simulated = dict(sim_time=event['event_time'], sim_speed=1 if clock is None else clock['speed'])
     planned = _parse(event['event_time']).timestamp()
     shift = DailyService._wall(clock, planned) - planned
     if not shift:
+        event['payload'].update(simulated)
         return event
     moved = dict(event, event_time=iso(datetime.fromtimestamp(planned + shift, timezone.utc)))
     payload = dict(event.get('payload') or {})
@@ -86,22 +108,27 @@ def wall_event(event, clock):
                 payload[key] = iso(datetime.fromtimestamp(_parse(value).timestamp() + shift, timezone.utc))
             except ValueError:
                 pass
-    moved['payload'] = payload
+    moved['payload'] = {**payload, **simulated}
     return moved
 
 
 class DailyService:
-    def __init__(self, path, *, start_date="2026-11-21", visits=100, seed=42, profile="legacy", clock=None):
+    def __init__(self, path, *, start_date="2026-11-21", visits=100, seed=42, profile="legacy", clock=None,
+                 templates=None):
+        """``templates``: real admissions for the sao-paulo profile, or a function that loads them."""
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         date.fromisoformat(start_date)
-        versions = {provincial.LAI_CHAU: 2, provincial.DONG_ANH: 3, provincial.PROFILE: 5}
-        max_visits = {provincial.DONG_ANH: 1000, provincial.PROFILE: 10000}.get(profile, 500)
+        versions = {provincial.LAI_CHAU: 2, provincial.DONG_ANH: 3, provincial.PROFILE: 5, provincial.SAO_PAULO: 1}
+        max_visits = {provincial.DONG_ANH: 1000, provincial.PROFILE: 10000, provincial.SAO_PAULO: 10000}.get(profile, 500)
         if type(visits) is not int or not 1 <= visits <= max_visits:
             raise ValueError(f"daily visits must be 1..{max_visits}")
         if profile != 'legacy' and profile not in versions:
             raise ValueError('unknown simulator profile')
+        if profile == provincial.SAO_PAULO and templates is None:
+            raise ValueError('the sao-paulo profile needs its templates (SIM_TEMPLATES)')
         self.profile = profile
+        self._templates = templates
         now = clock or datetime.now(timezone.utc)
         identity = dict(start_date=start_date, visits=visits, seed=seed, version=1)
         if profile != 'legacy':
@@ -118,6 +145,8 @@ class DailyService:
                     event_id TEXT PRIMARY KEY, event_time TEXT NOT NULL, patient_id TEXT NOT NULL,
                     body TEXT NOT NULL, sent_at TEXT, kafka_partition INTEGER, kafka_offset INTEGER);
                 CREATE INDEX IF NOT EXISTS pending ON outbox(sent_at, event_time);
+                CREATE TABLE IF NOT EXISTS fast_periods (started REAL NOT NULL, ended REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS visit_facts (visit_id TEXT PRIMARY KEY, facts TEXT NOT NULL);
             """)
             db.executescript(manual_visits.SCHEMA)
             db.executescript(handover.SCHEMA)
@@ -193,10 +222,29 @@ class DailyService:
 
     def _anchor(self, db, wall, speed=None, enabled=None):
         virtual, current = self._virtual(db, wall)
+        running = self._fast_since(db)
+        if running is not None and wall > running:
+            db.execute("INSERT INTO fast_periods VALUES (?, ?)", (running, wall))
         db.execute("INSERT OR REPLACE INTO settings VALUES ('clock', ?)",
                    (json.dumps(dict(virtual=virtual, wall=wall, speed=speed or current)),))
         if enabled is not None:
             db.execute("UPDATE settings SET value=? WHERE key='enabled'", (json.dumps(enabled),))
+
+    @classmethod
+    def _fast_since(cls, db):
+        """Wall time since which the clock runs above real speed, or None."""
+        clock = cls._clock(db)
+        return clock['wall'] if clock and clock['speed'] > 1 and cls._enabled(db) else None
+
+    def fast_periods(self, now=None):
+        """Wall-clock periods above real speed, as (start, end); daily counts leave them out."""
+        now = now or datetime.now(timezone.utc)
+        with closing(self.connect()) as db:
+            rows = [tuple(row) for row in db.execute("SELECT started, ended FROM fast_periods ORDER BY started")]
+            running = self._fast_since(db)
+        if running is not None:
+            rows.append((running, now.timestamp()))
+        return [tuple(datetime.fromtimestamp(value, timezone.utc) for value in row) for row in rows]
 
     def set_speed(self, speed, now=None):
         if type(speed) is not int or speed not in SPEEDS:
@@ -250,6 +298,19 @@ class DailyService:
             schedule = build_schedule(dict(date=day,timezone="Asia/Ho_Chi_Minh",seed=self.config['seed'],
                                            visits=self.config['visits'],slots=SLOTS))
             visits = (journey(visit,self.config['seed']) for visit in schedule)
+        elif self.profile == provincial.SAO_PAULO:
+            # The number of visits of a day is that of the real data; the 'visits' setting is not used.
+            if callable(self._templates):
+                self._templates = self._templates()
+            visits = [visit for visit in day_plan(self._templates, date.fromisoformat(day), self.config['seed'])
+                      if visit.arrival.timestamp() >= since]
+            prefix = provincial.HOSPITALS[self.profile].prefix
+            db.executemany("INSERT INTO visit_facts VALUES (?, ?)",
+                           [(f"{prefix}-{v.key}", json.dumps(provincial.facts_of(v))) for v in visits])
+            db.executemany("INSERT INTO arrivals VALUES (?, ?, 'scheduled')",
+                           [(f"{prefix}-{v.key}", v.arrival.timestamp()) for v in visits])
+            db.execute("INSERT INTO plans VALUES (?, ?)", (day, retained + len(visits)))
+            return
         else:
             scheduled = list(provincial.schedule(day, self.config['visits'], self.config['seed'], since, self.profile))
             db.executemany("INSERT INTO arrivals VALUES (?, ?, 'scheduled')", scheduled)
@@ -285,7 +346,10 @@ class DailyService:
             row = db.execute("SELECT value FROM settings WHERE key='resource_calendar'").fetchone()
             free = json.loads(row[0]) if row else {}
             occupied = {r[0] for r in db.execute('SELECT bed_id FROM manual_visits WHERE bed_id IS NOT NULL')}
-            events = provincial.journey(visit[0], visit[1], self.config['seed'], free, self.profile, blocked_beds=occupied)
+            facts = db.execute("SELECT facts FROM visit_facts WHERE visit_id=?", (visit[0],)).fetchone()
+            events = provincial.journey(visit[0], visit[1], self.config['seed'], free, self.profile, blocked_beds=occupied,
+                                        facts=json.loads(facts[0]) if facts else None)
+            db.execute("DELETE FROM visit_facts WHERE visit_id=?", (visit[0],))
             events = self._returning(db, events, visit[0])
             self._enqueue(db, events)
             db.execute("INSERT OR REPLACE INTO settings VALUES ('resource_calendar',?)", (json.dumps(free),))
@@ -296,6 +360,8 @@ class DailyService:
         """Give a share of new visits to a handed-over legacy patient (same patient_id)."""
         if random.Random(f"{self.config['seed']}:{visit_id}:returning").random() >= RETURNING_SHARE:
             return events
+        if self.profile == provincial.SAO_PAULO and any(e['event_type'] == 'ADMISSION' for e in events):
+            return events  # an admission keeps the age and sex of the real one
         row = db.execute("SELECT patient_id FROM returning_patients WHERE visit_id IS NULL "
                          "ORDER BY patient_id LIMIT 1").fetchone()
         if row is None:

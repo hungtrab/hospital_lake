@@ -222,7 +222,20 @@ the open ICU visit as handed over in the batch history and as inpatient in the
 live part. Record lookups: 11 to 14 s for legacy codes (Trino), 0.1 s for live
 codes (MongoDB, 4.5 s with Trino before).
 
-Limits: the batch export ends on 2026-09-01 while the handover ran on
+**Second handover, 2026-12-12 (real admissions).** With the history of `docs/data-model.md` every open
+visit moves, and each leaves when the real admission did. The records come from the landing files of the
+batch, not from Silver:
+
+```bash
+kubectl -n hospital-lake exec deploy/hospital-api -- \
+  python -m generators.stream_generator.handover --history s3a://warehouse/next/_landing/history-v1
+```
+
+4,061 open visits were handed over (none without a bed) and 4,468 patients can come back. The stream
+showed all 4,061 patients about 6 minutes after the simulator was enabled. The history ends on 2026-12-12
+and the live arrivals start on 2026-12-13, so the two sides meet.
+
+Limits of the first handover: the batch export ends on 2026-09-01 while the handover ran on
 2026-12-11 into a live hospital that started on 2026-11-21, so the dates of
 the two sides do not meet; the handover covers one group of the legacy
 patients, not all 4.7 million; patients handed over before their legacy visit

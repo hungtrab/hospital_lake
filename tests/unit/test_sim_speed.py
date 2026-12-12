@@ -94,7 +94,25 @@ def test_wall_event_moves_the_event_and_payload_times_together():
     assert moved['event_time'] == '1970-01-01T01:23:30.000Z'
     assert moved['payload']['registration_time'] == moved['event_time']
     assert moved['payload']['bed_id'] == 'B1'
-    assert wall_event(event, None) is event
+    assert moved['payload']['sim_time'] == '1970-01-01T00:20:00.000Z' and moved['payload']['sim_speed'] == 20
+    # At real speed the event keeps its times; only the two simulation fields are added.
+    same = wall_event(event, None)
+    assert same['event_time'] == event['event_time']
+    assert same['payload'] == {**event['payload'], 'sim_time': event['event_time'], 'sim_speed': 1}
+
+
+def test_periods_above_real_speed_are_recorded(tmp_path):
+    svc = service(tmp_path)
+    svc.set_enabled(True, now=T0)
+    assert svc.fast_periods(now=T0 + timedelta(hours=1)) == []
+    minute = timedelta(minutes=1)
+    svc.set_speed(200, now=T0 + minute)
+    assert svc.fast_periods(now=T0 + 3 * minute) == [(T0 + minute, T0 + 3 * minute)]    # still running
+    svc.set_enabled(False, now=T0 + 4 * minute)                                          # paused: nothing is sent
+    svc.set_enabled(True, now=T0 + 10 * minute)
+    svc.set_speed(1, now=T0 + 12 * minute)
+    expected = [(T0 + minute, T0 + 4 * minute), (T0 + 10 * minute, T0 + 12 * minute)]
+    assert svc.fast_periods(now=T0 + timedelta(hours=5)) == expected
 
 
 def test_speed_is_validated(tmp_path):

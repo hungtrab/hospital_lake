@@ -155,20 +155,34 @@ class PatientRecordTests(unittest.TestCase):
 
 class AssistantInputTests(unittest.TestCase):
     FEATURES = {"categorical": [{"name": "gender", "labels": ["F", "M"], "size": 3}], "numeric": []}
+    BASE = {"encounter_type": "inpatient", "department": "SURGERY"}
 
-    def test_valid_inputs_and_missing_numbers(self):
-        record = server.assistant_record({"encounter_type": "icu", "department": "ICU", "gender": "F",
-                                          "age": "70", "spo2": " "}, self.FEATURES)
-        self.assertEqual((record["age"], record["spo2"], record["gender"]), (70.0, None, "F"))
-        self.assertEqual(server.assistant_record({"encounter_type": "emergency", "department": "EMERGENCY"},
-                                                 self.FEATURES)["gender"], "UNKNOWN")
+    def test_facts_known_at_admission(self):
+        record = server.assistant_record({**self.BASE, "gender": "F", "age": "70", "urgent": "true",
+                                          "diagnosis_code": " i21.4 "}, self.FEATURES)
+        self.assertEqual(record, dict(encounter_type="inpatient", department="SURGERY", gender="F", age=70.0,
+                                      urgent=True, diagnosis_code="I21"))
+        self.assertIs(server.assistant_record({**self.BASE, "urgent": "false"}, self.FEATURES)["urgent"], False)
+
+    def test_missing_facts_stay_unknown(self):
+        record = server.assistant_record({**self.BASE, "age": " ", "diagnosis_code": "", "urgent": ""}, self.FEATURES)
+        self.assertEqual((record["gender"], record["age"], record["urgent"], record["diagnosis_code"]),
+                         ("UNKNOWN", None, None, None))
+
+    def test_facts_replaced_by_an_average_are_listed(self):
+        model = {"diagnosis_rates": {"overall": 0.4, "codes": {"I21": 0.8}}}
+        facts = dict(age=70.0, urgent=False, diagnosis_code="I21")
+        self.assertEqual(server.averaged_facts(model, facts), [])
+        self.assertEqual(server.averaged_facts(model, dict(facts, age=None, diagnosis_code=None)), ["age", "diagnosis_code"])
+        self.assertEqual(server.averaged_facts(model, dict(facts, diagnosis_code="Z99")), ["diagnosis_code"])
 
     def test_invalid_inputs_fail(self):
-        base = {"encounter_type": "inpatient", "department": "SURGERY"}
-        for change in ({"encounter_type": "outpatient"}, {"department": "ONCOLOGY"}, {"gender": "X"},
-                       {"age": "abc"}, {"age": "200"}, {"temperature": "nan"}, {"lab_GLU": "inf"}, {"spo2": "101"}):
-            with self.assertRaises(ValueError, msg=change):
-                server.assistant_record({**base, **change}, self.FEATURES)
+        # Emergency visits that go home are not in the training data.
+        for change in ({"encounter_type": "emergency"}, {"encounter_type": "outpatient"}, {"department": "X"},
+                       {"gender": "Z"}, {"age": "abc"}, {"age": "nan"}, {"age": "200"}, {"urgent": "yes"},
+                       {"diagnosis_code": "heart"}, {"diagnosis_code": "I"}, {"diagnosis_code": "<b>"}):
+            with self.subTest(change), self.assertRaises(ValueError):
+                server.assistant_record({**self.BASE, **change}, self.FEATURES)
 
 
 if __name__ == "__main__":

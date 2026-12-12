@@ -106,6 +106,8 @@ def convert(tables: dict[str, pd.DataFrame]) -> tuple[dict[str, pd.DataFrame], d
         "admission_time": adm.admittime,
         "discharge_time": adm.dischtime,
         "status": "discharged",
+        "diagnosis_code": None,  # ICD-9 and ICD-10 are mixed in the demo: not mapped
+        "urgent": None,
     })
 
     # Bed movements: admit/transfer start a stay in a unit, discharge ends it in the last unit.

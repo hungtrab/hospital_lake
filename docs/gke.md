@@ -93,8 +93,45 @@ anonymous request to a control path gets 404/403 instead of 401; none reaches
 the API (`tests/integration/test_web_gateway.py`).
 
 The simulator starts paused; **Bật mô phỏng** on the site (or a POST to
-`/api/simulation`) enables it. It replays the `bach-mai-v1` profile in real
+`/api/simulation`) enables it. It runs the profile `SIM_PROFILE` in real
 time from `SIM_START_DATE`.
+
+## Second set of tables (`LAKEHOUSE=next`)
+
+On 2026-12-12 the cluster moved from the uniform synthetic batch to the history built on real
+admissions (`docs/data-model.md`). The new tables were built beside the old ones, in a second Iceberg
+catalog on the same MinIO bucket (`infra/k8s/gke/iceberg-next.yaml`, warehouse `s3://warehouse/next/`),
+checked, and only then used. The old tables, stream checkpoint, simulator state (`daily.sqlite`) and
+events (MongoDB collection `events_before_real`) were kept.
+
+**Before the next `make gke-up` or other deploy of this cluster**, the private settings file needs:
+
+```text
+LAKEHOUSE=next
+SIM_PROFILE=sao-paulo-v1
+SIM_START_DATE=2026-12-13
+SIM_TEMPLATES=s3a://warehouse/_reference/real_admissions/admissions
+REALTIME_ICU_BEDS=1400
+GOLD_AS_OF=2026-12-12T17:00:00Z
+GOLD_BEDS_PER_1000_PATIENTS=
+GOLD_BED_CAPACITIES=ICU=1400,EMERGENCY=700,CARDIOLOGY=330,INTERNAL_MEDICINE=1850,SURGERY=1450
+```
+
+Without them a deploy points the jobs, Trino and the simulator back at the old data.
+
+Measured on 2026-12-12 (4 to 6 nodes shared with the live stack):
+
+| Step | Duration | Result |
+|---|---|---|
+| Generate 102 shards and load Bronze | 20 min | 42,371,797 rows, 2025-01-01 to 2026-12-12 |
+| Silver (2 executors of 2 GB) | 4,194 s | 4,095,116 visits, 11,139,897 labs, 12,292,730 vitals, 8,190,535 medications, 2,905,686 bed events |
+| Gold | 110 s | 711 days, none missing |
+| `spark/batch/check_history.py` | 3 min | PASS: 553,922 admissions, 555,019 expected before quarantine; months, weekdays and the share of stays over 3 days per ward within 5 % of the source |
+| Long-stay model | 181 s | AUC 0.834, baseline 0.701 (`docs/ml.md`) |
+| Switch to the first live event | about 10 min | 4,061 open visits handed over, all with a bed |
+
+Mean bed use per ward: ICU 85 %, internal medicine 80 %, cardiology 77 %, surgery 70 %, emergency 47 %.
+The capacities are the team's choice to fit the real number of patients in bed.
 
 ## Nightly recompute
 

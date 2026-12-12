@@ -18,6 +18,23 @@ from __future__ import annotations
 
 import math
 
+from spark.common.icd10 import category, diagnosis_group
+
+
+def prepare(model: dict, record: dict) -> dict:
+    """Derive the inputs the network sees from the facts of an admission (see spark/ml/los_mlp.py).
+
+    Models trained before the diagnosis was an input have no ``diagnosis_rates``: nothing is added.
+    """
+    rates = model.get("diagnosis_rates")
+    if rates is None:
+        return record
+    code, urgent = category(record.get("diagnosis_code")), record.get("urgent")
+    return {**record, "gender": record.get("gender") or "UNKNOWN",
+            "diagnosis_group": diagnosis_group(code),
+            "diagnosis_rate": rates["codes"].get(code, rates["overall"]),
+            "urgency": "unknown" if urgent is None else "urgent" if urgent else "planned"}
+
 
 def encode(spec: dict, record: dict) -> list:
     """Feature vector of one visit: categorical blocks, then scaled numeric values."""
@@ -80,5 +97,5 @@ def baseline_rate(baseline: dict, record: dict) -> float:
 
 def predict(model: dict, record: dict) -> dict:
     """Network probability and baseline rate for one visit (a dict of raw inputs)."""
-    return {"probability": probability(model["network"], encode(model["features"], record)),
+    return {"probability": probability(model["network"], encode(model["features"], prepare(model, record))),
             "baseline": baseline_rate(model["baseline"], record)}

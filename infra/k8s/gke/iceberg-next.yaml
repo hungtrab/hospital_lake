@@ -1,0 +1,180 @@
+# Second Iceberg catalog for data built beside the tables in use: same MinIO bucket, files under next/.
+# Jobs reach it with ICEBERG_CATALOG_URI=http://iceberg-next:8181 and ICEBERG_WAREHOUSE=s3://warehouse/next/.
+{
+  "apiVersion": "v1",
+  "kind": "PersistentVolumeClaim",
+  "metadata": {
+    "name": "iceberg-next",
+    "namespace": "hospital-lake",
+    "labels": {
+      "app": "iceberg-next"
+    }
+  },
+  "spec": {
+    "accessModes": [
+      "ReadWriteOnce"
+    ],
+    "resources": {
+      "requests": {
+        "storage": "1Gi"
+      }
+    }
+  }
+}
+---
+{
+  "apiVersion": "v1",
+  "kind": "Service",
+  "metadata": {
+    "name": "iceberg-next",
+    "namespace": "hospital-lake",
+    "labels": {
+      "app": "iceberg-next"
+    }
+  },
+  "spec": {
+    "selector": {
+      "app": "iceberg-next"
+    },
+    "ports": [
+      {
+        "port": 8181,
+        "targetPort": 8181
+      }
+    ]
+  }
+}
+---
+{
+  "apiVersion": "apps/v1",
+  "kind": "StatefulSet",
+  "metadata": {
+    "name": "iceberg-next",
+    "namespace": "hospital-lake",
+    "labels": {
+      "app": "iceberg-next"
+    }
+  },
+  "spec": {
+    "serviceName": "iceberg-next",
+    "replicas": 1,
+    "selector": {
+      "matchLabels": {
+        "app": "iceberg-next"
+      }
+    },
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "iceberg-next"
+        }
+      },
+      "spec": {
+        "securityContext": {
+          "fsGroup": 1000
+        },
+        "containers": [
+          {
+            "env": [
+              {
+                "name": "AWS_ACCESS_KEY_ID",
+                "value": "$(MINIO_ACCESS_KEY)"
+              },
+              {
+                "name": "AWS_SECRET_ACCESS_KEY",
+                "value": "$(MINIO_SECRET_KEY)"
+              },
+              {
+                "name": "AWS_REGION",
+                "value": "us-east-1"
+              },
+              {
+                "name": "CATALOG_WAREHOUSE",
+                "value": "s3://warehouse/next/"
+              },
+              {
+                "name": "CATALOG_URI",
+                "value": "jdbc:sqlite:/var/lib/iceberg/catalog.db?journal_mode=WAL"
+              },
+              {
+                "name": "CATALOG_CLIENTS",
+                "value": "1"
+              },
+              {
+                "name": "CATALOG_IO__IMPL",
+                "value": "org.apache.iceberg.aws.s3.S3FileIO"
+              },
+              {
+                "name": "CATALOG_S3_ENDPOINT",
+                "value": "http://minio:9000"
+              },
+              {
+                "name": "CATALOG_S3_PATH__STYLE__ACCESS",
+                "value": "true"
+              },
+              {
+                "name": "JAVA_TOOL_OPTIONS",
+                "value": "-Xmx384m"
+              }
+            ],
+            "envFrom": [
+              {
+                "configMapRef": {
+                  "name": "hospital-config"
+                }
+              },
+              {
+                "secretRef": {
+                  "name": "hospital-secrets"
+                }
+              }
+            ],
+            "image": "asia-southeast1-docker.pkg.dev/hospital-lake-g22-1205/hospital-lake/iceberg-rest:1.9.0",
+            "imagePullPolicy": "Always",
+            "name": "iceberg-next",
+            "ports": [
+              {
+                "containerPort": 8181,
+                "protocol": "TCP"
+              }
+            ],
+            "readinessProbe": {
+              "failureThreshold": 24,
+              "httpGet": {
+                "path": "/v1/config",
+                "port": 8181,
+                "scheme": "HTTP"
+              },
+              "periodSeconds": 5,
+              "successThreshold": 1,
+              "timeoutSeconds": 1
+            },
+            "resources": {
+              "limits": {
+                "memory": "640Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "128Mi"
+              }
+            },
+            "volumeMounts": [
+              {
+                "mountPath": "/var/lib/iceberg",
+                "name": "iceberg-catalog"
+              }
+            ]
+          }
+        ],
+        "volumes": [
+          {
+            "name": "iceberg-catalog",
+            "persistentVolumeClaim": {
+              "claimName": "iceberg-next"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

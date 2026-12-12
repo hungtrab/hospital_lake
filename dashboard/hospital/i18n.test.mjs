@@ -56,7 +56,7 @@ test('defaults to English, switches to Vietnamese, translates API text', () => {
 
 test('static markup carries no hard-coded Vietnamese', () => {
   for (const file of readdirSync(dir).filter(f => f.endsWith('.html'))) {
-    const text = read(file).replace(/lang="vi">Tiếng Việt</g, '');
+    const text = read(file).replace(/lang="vi">Tiếng Việt</g, '').replaceAll('São Paulo', '');
     assert.doesNotMatch(text, /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i, file);
   }
 });

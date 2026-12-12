@@ -16,7 +16,8 @@ RAW_DDL = ("_kafka_topic STRING, _kafka_partition INT, _kafka_offset BIGINT, _ka
 BRONZE_COLUMNS = {
     "patients": ["patient_id", "gender", "birth_year", "city", "full_name", "national_id", "created_at"],
     "encounters": ["encounter_id", "patient_id", "encounter_type", "department", "admission_time",
-                   "discharge_time", "status"],
+                   "discharge_time", "status", "diagnosis_code", "urgent", "sim_admission_time",
+                   "sim_discharge_time", "sim_speed"],
     "lab_results": ["lab_result_id", "patient_id", "encounter_id", "test_code", "test_name", "result_value",
                     "unit", "reference_low", "reference_high", "is_abnormal", "measured_at"],
     "medications": ["medication_id", "patient_id", "encounter_id", "drug_name", "dose", "dose_unit", "route",
@@ -182,6 +183,24 @@ class StreamSilverInputTests(unittest.TestCase):
         frames = self.frames(outpatient_visit(specialty="Cấp cứu"))
         [encounter] = self.rows(frames.encounters)
         self.assertEqual((encounter["encounter_type"], encounter["department"]), ("outpatient", "EMERGENCY"))
+
+    def test_facts_and_simulated_times_of_a_visit(self):
+        start = datetime(2026, 12, 11, 1, 0, tzinfo=timezone.utc)
+        events = inpatient_visit(start=start, stay_hours=1)
+        simulated = {"V2-03": start, "V2-05": start + timedelta(hours=100), "V2-06": start + timedelta(hours=100)}
+        for body in events:
+            body["payload"].update(diagnosis_code="I21", urgent=True, sim_speed=200,
+                                   sim_time=iso(simulated.get(body["event_id"], start)))
+        home = outpatient_visit("V9", specialty="Cấp cứu")
+        for body in home:
+            body["payload"].update(visit_type="emergency", care_department="EMERGENCY", urgent=True)
+        rows = {r["encounter_id"]: r for r in self.rows(self.frames(events + home).encounters)}
+        fast = rows["E-V2"]
+        self.assertEqual((fast["diagnosis_code"], fast["urgent"], fast["sim_speed"]), ("I21", True, 200))
+        self.assertEqual(fast["sim_discharge_time"] - fast["sim_admission_time"], timedelta(hours=100))
+        self.assertEqual(fast["discharge_time"] - fast["admission_time"], timedelta(hours=1))
+        self.assertEqual((rows["E-V9"]["encounter_type"], rows["E-V9"]["department"]), ("emergency", "EMERGENCY"))
+        self.assertIsNone(rows["E-V9"]["sim_speed"])
 
     def test_inpatient_visit_open_at_cutoff(self):
         frames = self.frames(inpatient_visit(start=datetime(2026, 12, 11, 20, 0, tzinfo=timezone.utc), stay_hours=10))

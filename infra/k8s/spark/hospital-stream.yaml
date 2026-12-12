@@ -31,7 +31,11 @@ spec:
   driver:
     cores: 1
     memory: 1g
-    memoryOverhead: 512m
+    # The driver needs about 1.3 GB and reached 1.5 GB (then killed) on 2026-12-12 under a slow MinIO.
+    memoryOverhead: 1g
+    env:
+    - name: MALLOC_ARENA_MAX  # fewer glibc arenas: less native memory for the same work
+      value: '2'
     serviceAccount: hospital-spark
     labels: &id001
       app: hospital-stream

@@ -128,6 +128,29 @@ class GoldMetricTests(unittest.TestCase):
                           labs["2026-10-01", "Glucose"].abnormal_rate), (2, 1, 0.5))
         self.assertEqual(labs["2026-10-02", "Glucose"].total_tests, 2)   # l4 is 01:00 on 2 Oct in Hanoi
 
+    def test_fast_forward_leaves_the_daily_history_unchanged(self):
+        from pyspark.sql import functions as F
+
+        from spark.batch.silver_to_gold import build_gold
+
+        encounters, labs, beds = self.fixture()
+        capacities = {"ICU": 2, "CARDIOLOGY": 2}
+        before = build_gold(self.spark, encounters, labs, beds, as_of=self.AS_OF, capacities=capacities)
+        plain = (encounters.withColumn("length_of_stay_hours", (F.unix_timestamp("discharge_time")
+                                                                - F.unix_timestamp("admission_time")) / 3600.0)
+                 .withColumn("sim_speed", F.lit(1)))
+        # e2 arrived at real speed; fast-forward then sent its discharge 13 hours early.
+        early = plain.withColumn("discharge_time", F.when(F.col("encounter_id") == "e2", F.expr(
+            "admission_time + INTERVAL 1 HOUR")).otherwise(F.col("discharge_time")))
+        fast = early.where("encounter_id = 'e5'").withColumn("encounter_id", F.lit("fast")).withColumn(
+            "sim_speed", F.lit(200)).unionByName(early)
+        fast_labs = labs.withColumn("encounter_id", F.lit("e1")).unionByName(
+            labs.withColumn("encounter_id", F.lit("fast")).withColumn("lab_result_id", F.concat(F.lit("f"), "lab_result_id")))
+        after = build_gold(self.spark, fast, fast_labs, beds, as_of=self.AS_OF, capacities=capacities)
+        for name in ("department_daily_metrics", "lab_daily_metrics", "hospital_hourly_metrics"):
+            with self.subTest(name):
+                self.assertEqual(sorted(map(str, after[name].collect())), sorted(map(str, before[name].collect())))
+
     def test_days_without_any_record_are_left_out(self):
         from spark.batch.silver_to_gold import build_gold
 

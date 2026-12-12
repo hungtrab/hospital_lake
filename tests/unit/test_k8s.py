@@ -106,3 +106,32 @@ def test_nightly_schedule_for_gke_drops_node_volumes_and_pins_the_image():
 def test_nightly_schedule_for_kind_keeps_the_local_image_and_volume():
     obj = k8s.nightly_schedule(gke_target=False, executors=2, image_ref='hospital-lake/spark:completion')
     assert obj['spec']['template']['volumes'][0]['name'] == 'spark-state'
+
+
+def configured(**chosen):
+    """hospital-config as a GKE deploy writes it, with the example settings underneath."""
+    settings = {**k8s.env_file(k8s.ROOT / '.env.example'), 'HOSPITAL_WEB_USER': 'u', 'HOSPITAL_WEB_PASSWORD': 'p',
+                'HOSPITAL_SERVICE_TOKEN': 's', 'HOSPITAL_ADMIN_TOKEN': 'a', **chosen}
+    maps = {}
+    with patch.object(k8s, 'configmap', lambda name, data: maps.update({name: data})), \
+            patch.object(k8s, 'apply'), patch.object(k8s, 'TARGET', 'gke'), patch.object(k8s.gke, 'htpasswd', return_value='h'):
+        k8s.configure(settings)
+    return maps['hospital-config']
+
+
+def test_a_deploy_uses_the_first_catalog_unless_the_settings_name_another():
+    config = configured()
+    assert config['ICEBERG_CATALOG_URI'] == 'http://iceberg-rest:8181'
+    assert config['REALTIME_CHECKPOINT_LOCATION'] == k8s.gke.CHECKPOINT_URI
+    assert config['KAFKA_STARTING_OFFSETS'] == 'earliest'
+
+
+def test_a_deploy_keeps_the_lakehouse_named_in_the_settings():
+    config = configured(LAKEHOUSE='next')
+    assert config['ICEBERG_CATALOG_URI'] == 'http://iceberg-next:8181'
+    assert config['ICEBERG_WAREHOUSE'] == 's3://warehouse/next/'
+    assert config['REALTIME_CHECKPOINT_LOCATION'] == 's3a://warehouse/next/_checkpoints/realtime'
+    assert config['BATCH_LANDING_URI'] == 's3a://warehouse/next/_landing'
+    assert config['KAFKA_STARTING_OFFSETS'] == 'latest'    # the topic still holds the events of the first one
+    with pytest.raises(SystemExit):
+        configured(LAKEHOUSE='../x')
