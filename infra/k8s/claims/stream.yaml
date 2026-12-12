@@ -40,7 +40,7 @@ spec:
     spark.kubernetes.allocation.batch.size: '2'
   driver:
     cores: 1
-    coreRequest: 250m
+    coreRequest: 500m
     memory: 1g
     memoryOverhead: 1g
     serviceAccount: hospital-spark

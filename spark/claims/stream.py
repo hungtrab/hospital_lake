@@ -16,6 +16,7 @@ import os
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from pathlib import Path
 
 if __package__ in (None, ""):
@@ -34,24 +35,22 @@ COLUMNS = ("event_id", "event_type", "event_day", "outcome", "reasons", "stay_id
            "procedure_code", "icu_days", "cost", "ending", "died")
 
 
-def classify(records, accepted, newest: dt.date | None):
-    """Typed events with outcome and reasons. accepted: event ids already counted; newest: newest day counted."""
-    from pyspark.sql import Window, functions as F
+@lru_cache
+def _expressions():
+    """What `classify` applies to every batch, built once: (parsed, fields, reasons)."""
+    from pyspark.sql import functions as F
     from pyspark.sql.types import StringType, StructField, StructType
 
     text = lambda *names: [StructField(name, StringType()) for name in names]
     envelope = StructType([*text("event_id", "event_type", "event_time", "source", "version"),
                            StructField("payload", StructType(text("stay_id", *rules.SOURCE)))])
     raw = F.col("value").cast("string")
-    frame = records.withColumns({"raw": raw, "_json": F.from_json(raw, "map<string,string>"),
-                                 "_e": F.from_json(raw, envelope)})
-    frame = frame.select("topic", "partition", "offset", F.col("timestamp").alias("sent_at"), "value", "raw", "_json",
-                         *(F.col(f"_e.{n}").alias(n) for n in ("event_id", "event_type", "version", "source")),
-                         F.col("_e.payload").isNotNull().alias("_payload"),
-                         F.to_date(F.try_to_timestamp("_e.event_time")).alias("event_day"),
-                         *(F.col(f"_e.payload.{n}").alias(n) for n in ("stay_id", *rules.SOURCE)))
-    discharge = F.coalesce(F.col("event_type") == "DISCHARGE", F.lit(False))
-    frame = rules.typed(frame, admission_only=~discharge)
+    parsed = {"raw": raw, "_json": F.from_json(raw, "map<string,string>"), "_e": F.from_json(raw, envelope)}
+    fields = ["topic", "partition", "offset", F.col("timestamp").alias("sent_at"), "value", "raw", "_json",
+              *(F.col(f"_e.{n}").alias(n) for n in ("event_id", "event_type", "version", "source")),
+              F.col("_e.payload").isNotNull().alias("_payload"),
+              F.to_date(F.try_to_timestamp("_e.event_time")).alias("event_day"),
+              *(F.col(f"_e.payload.{n}").alias(n) for n in ("stay_id", *rules.SOURCE))]
 
     def blank(name):
         return F.col(name).isNull() | (F.trim(name) == "")
@@ -69,6 +68,16 @@ def classify(records, accepted, newest: dt.date | None):
                .when(F.size("reasons") > 0, F.col("reasons"))
                .when(own_day != F.col("event_day"), F.array(F.lit("EVENT_DAY_MISMATCH")))
                .otherwise(F.array().cast("array<string>")))
+    return parsed, fields, reasons
+
+
+def classify(records, accepted, newest: dt.date | None):
+    """Typed events with outcome and reasons. accepted: event ids already counted; newest: newest day counted."""
+    from pyspark.sql import Window, functions as F
+
+    parsed, fields, reasons = _expressions()
+    frame = rules.typed(records.withColumns(parsed).select(*fields),
+                        admission_only="NOT coalesce(event_type = 'DISCHARGE', false)")
     frame = frame.withColumn("reasons", reasons).withColumn("_good", F.size("reasons") == 0)
     known = accepted.select("event_id").distinct().withColumn("_known", F.lit(True))
     again = F.row_number().over(Window.partitionBy("event_id", "_good").orderBy("partition", "offset")) > 1
@@ -158,6 +167,7 @@ def write_microbatch(records, batch_id, *, client, mongo=None, state=None):
         state["newest"] = earlier.agg(F.max("event_day")).first()[0]
     ids = records.select(F.get_json_object(F.col("value").cast("string"), "$.event_id").alias("event_id")).distinct()
     events = classify(records, earlier.join(F.broadcast(ids), "event_id", "left_semi"), state["newest"]).persist()
+    planned = time.monotonic()
     try:
         rows = [r.asDict() for r in events.select("partition", "offset",
                 F.date_format("sent_at", "yyyy-MM-dd HH:mm:ss.SSS").alias("sent_at"), *COLUMNS).collect()]
@@ -184,9 +194,9 @@ def write_microbatch(records, batch_id, *, client, mongo=None, state=None):
         days = [row["event_day"] for row in rows if row["outcome"] in ("ACCEPTED", "LATE")]
         state["newest"] = max([day for day in (state["newest"], *days) if day], default=None)
         LOG.info("job=claims_stream batch_id=%s received=%d accepted=%d late=%d duplicates=%d invalid=%d newest=%s "
-                 "judge_seconds=%.1f store_seconds=%.1f duration_seconds=%.1f", batch_id, len(rows), counts["ACCEPTED"],
-                 counts["LATE"], counts["DUPLICATE"], counts["REJECTED"], state["newest"], judged - started,
-                 stored - judged, time.monotonic() - started)
+                 "plan_seconds=%.1f judge_seconds=%.1f store_seconds=%.1f duration_seconds=%.1f", batch_id, len(rows),
+                 counts["ACCEPTED"], counts["LATE"], counts["DUPLICATE"], counts["REJECTED"], state["newest"], planned - started,
+                 judged - planned, stored - judged, time.monotonic() - started)
     finally:
         events.unpersist()
         records.unpersist()

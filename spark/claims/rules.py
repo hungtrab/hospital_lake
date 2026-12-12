@@ -6,6 +6,8 @@ and SAIDAPERM (TAB_SIH.zip).
 """
 from __future__ import annotations
 
+from functools import lru_cache
+
 from spark.common.icd10 import CHAPTERS
 
 SECONDARY = tuple(f"DIAGSEC{n}" for n in range(1, 10))
@@ -42,12 +44,10 @@ def _diagnosis_group(code):
     return result
 
 
-def typed(frame, *, admission_only=False):
-    """The frame with typed columns and `reasons`.
-
-    admission_only (a bool or a boolean column) leaves out the checks of what a discharge adds. The columns are
-    added in few steps: Spark analyses the whole plan at each step, and the stream builds it for every batch.
-    """
+@lru_cache
+def _typed_columns(admission_only):
+    """The expressions of `typed`: (columns, columns made from them). They name their inputs, so every batch of the
+    stream can use the same ones; building them means hundreds of calls from Python to the JVM."""
     from pyspark.sql import functions as F
 
     text = {name: F.trim(F.coalesce(F.col(name), F.lit(""))) for name in SOURCE}
@@ -63,7 +63,7 @@ def typed(frame, *, admission_only=False):
 
     unit, number = text["COD_IDADE"], whole("IDADE")
     age = F.when(unit.isin("2", "3"), F.lit(0) * number).when(unit == "4", number).when(unit == "5", number + 100)
-    frame = frame.withColumns({
+    columns = {
         "hospital": text["CNES"],
         "specialty": _lookup(text["ESPEC"], _by_label(SPECIALTIES), "OTHER"),
         "urgent": text["CAR_INT"] != "01",
@@ -82,9 +82,9 @@ def typed(frame, *, admission_only=False):
         "icu_cost": money("VAL_UTI"),
         "ending": _lookup(text["COBRANCA"], ENDINGS, "OTHER"),
         "died": F.when(text["MORTE"] == "1", True).when(text["MORTE"] == "0", False),
-    })
+    }
     stay_days = F.datediff("discharged_on", "admitted_on")
-    later = ~admission_only if not isinstance(admission_only, bool) else F.lit(not admission_only)
+    later = ~F.expr(admission_only) if isinstance(admission_only, str) else F.lit(not admission_only)
     checks = [
         (text["CNES"] == "", "MISSING_HOSPITAL"),
         ((text["CNES"] != "") & ~text["CNES"].rlike(r"^[0-9]{7}$"), "INVALID_HOSPITAL"),
@@ -100,7 +100,17 @@ def typed(frame, *, admission_only=False):
         (later & F.col("died").isNull(), "INVALID_DEATH_FLAG"),
     ]
     reasons = F.filter(F.array(*(F.when(wrong, F.lit(name)) for wrong, name in checks)), lambda name: name.isNotNull())
-    return frame.withColumns({"stay_days": stay_days, "reasons": reasons})
+    return columns, {"stay_days": stay_days, "reasons": reasons}
+
+
+def typed(frame, *, admission_only=False):
+    """The frame with typed columns and `reasons`.
+
+    admission_only (a bool, or a condition in SQL) leaves out the checks of what a discharge adds. The columns are
+    added in two steps: Spark analyses the whole plan at each step, and the stream does it for every batch.
+    """
+    columns, made_from_them = _typed_columns(admission_only)
+    return frame.withColumns(columns).withColumns(made_from_them)
 
 
 def _by_label(codes):
