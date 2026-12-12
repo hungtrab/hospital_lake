@@ -110,6 +110,22 @@ def assistant_record(params, features):
 
 ROOM_EVENTS = ['CONSULTATION_STARTED','OUTPATIENT_COMPLETED','ADMISSION','BED_ASSIGNED','BED_RELEASED','TRANSFER','DISCHARGE']
 ROOM_PRIORITY = {'DISCHARGE':8,'OUTPATIENT_COMPLETED':7,'TRANSFER':6,'BED_ASSIGNED':5,'BED_RELEASED':4,'ADMISSION':3}
+BED_STAY_EVENTS = ['ADMISSION','BED_ASSIGNED','TRANSFER','DISCHARGE']
+LONGEST_CONSULTATION = timedelta(hours=1)
+
+
+def open_visits(events, now):
+    """Encounters that can occupy a place now: a bed stay without a discharge, or a consultation
+    of the last hour that is not completed. Finished visits never leave the database."""
+    stays = [row['_id'] for row in events.aggregate([
+        {'$match': {'event_type': {'$in': BED_STAY_EVENTS}, 'encounter_id': {'$ne': None}, 'event_time': {'$lte': now}}},
+        {'$group': {'_id': '$encounter_id', 'closed': {'$max': {'$eq': ['$event_type', 'DISCHARGE']}}}},
+        {'$match': {'closed': False}},
+    ], allowDiskUse=True, maxTimeMS=20000)]
+    recent = {'$gt': now - LONGEST_CONSULTATION, '$lte': now}
+    started, completed = (set(events.distinct('encounter_id', {'event_type': kind, 'event_time': recent}, maxTimeMS=20000))
+                          for kind in ('CONSULTATION_STARTED', 'OUTPATIENT_COMPLETED'))
+    return sorted((set(stays) | (started - completed)) - {None})
 
 
 def room_rows(events, now=None):
@@ -117,39 +133,39 @@ def room_rows(events, now=None):
 
     Same rules as sql/trino/live_room_occupancy.sql: the last location event of an
     encounter wins (ties broken by event priority), closed encounters are skipped and
-    a consultation only counts while it is still running.
+    a consultation only counts while it is still running. The store keeps every event
+    ever made, so only the events of the open encounters are read.
     """
     now = now or datetime.now(timezone.utc).replace(tzinfo=None)
-    branches = [{'case': {'$eq': ['$event_type', k]}, 'then': v} for k, v in ROOM_PRIORITY.items()]
-    pipeline = [
-        {'$match': {'event_type': {'$in': ROOM_EVENTS}, 'encounter_id': {'$ne': None}, 'event_time': {'$lte': now}}},
-        {'$project': {'encounter_id': 1, 'patient_id': 1, 'event_type': 1, 'event_time': 1, 'department': 1,
-                      'room': '$payload.room_id', 'bed': '$payload.bed_id', 'to_bed': '$payload.to_bed_id',
-                      'specialty': '$payload.specialty', 'doctor': '$payload.doctor_id',
-                      'seconds': '$payload.consultation_seconds',
-                      'prio': {'$switch': {'branches': branches, 'default': 1}}}},
-        {'$sort': {'encounter_id': 1, 'event_time': -1, 'prio': -1, '_id': -1}},
-        {'$group': {'_id': '$encounter_id', 'last': {'$first': '$$ROOT'},
-                    'closed': {'$sum': {'$cond': [{'$in': ['$event_type', ['DISCHARGE', 'OUTPATIENT_COMPLETED']]}, 1, 0]}}}},
-        {'$match': {'closed': 0}},
-    ]
+    last, closed = {}, set()
+    fields = {'encounter_id': 1, 'patient_id': 1, 'event_type': 1, 'event_time': 1, 'department': 1,
+              **{f'payload.{name}': 1 for name in ('room_id', 'bed_id', 'to_bed_id', 'specialty', 'doctor_id',
+                                                   'consultation_seconds')}}
+    for doc in events.find({'encounter_id': {'$in': open_visits(events, now)}, 'event_type': {'$in': ROOM_EVENTS},
+                            'event_time': {'$lte': now}}, fields).max_time_ms(20000):
+        encounter, kind = doc['encounter_id'], doc['event_type']
+        if kind in ('DISCHARGE', 'OUTPATIENT_COMPLETED'):
+            closed.add(encounter)
+        order = (doc['event_time'], ROOM_PRIORITY.get(kind, 1), doc['_id'])
+        if encounter not in last or order > last[encounter][0]:
+            last[encounter] = (order, doc)
     rows = []
-    for item in events.aggregate(pipeline, allowDiskUse=True, maxTimeMS=20000):
-        e = item['last']
-        when = e['event_time'].replace(tzinfo=None) if hasattr(e['event_time'], 'replace') else e['event_time']
-        kind = e['event_type']
+    for encounter, (_, e) in last.items():
+        if encounter in closed:
+            continue
+        when, kind, payload = e['event_time'].replace(tzinfo=None), e['event_type'], e.get('payload') or {}
         if kind == 'CONSULTATION_STARTED':
             try:
-                seconds = int(e.get('seconds'))
+                seconds = int(payload.get('consultation_seconds'))
             except (TypeError, ValueError):
                 continue
-            if not 1 <= seconds <= 3600 or (now - when).total_seconds() >= seconds:
+            if not 1 <= seconds <= LONGEST_CONSULTATION.total_seconds() or (now - when).total_seconds() >= seconds:
                 continue
         elif kind not in ('BED_ASSIGNED', 'TRANSFER', 'ADMISSION'):
             continue
-        bed = e.get('to_bed') if kind == 'TRANSFER' else e.get('bed')
-        rows.append((e['encounter_id'], e.get('patient_id'), kind, when.isoformat() + 'Z', e.get('department'),
-                     e.get('room'), bed, e.get('specialty'), e.get('doctor')))
+        bed = payload.get('to_bed_id') if kind == 'TRANSFER' else payload.get('bed_id')
+        rows.append((encounter, e.get('patient_id'), kind, when.isoformat() + 'Z', e.get('department'),
+                     payload.get('room_id'), bed, payload.get('specialty'), payload.get('doctor_id')))
     rows.sort(key=lambda r: (r[3], r[0]))
     return rows
 
