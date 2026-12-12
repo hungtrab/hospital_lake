@@ -15,12 +15,12 @@ live.listeners.push(data => {
   const at = data.minutes.map(m => clock(utc(m.minute)).slice(0, 5));
   columns($('rate'), {labels: at, full: at.map(a => `Phút ${a}`), values: data.minutes.map(m => m.events), name: 'sự kiện', title: 'Số sự kiện mỗi phút'});
   const key = r => `${r.partition}-${r.offset}`;
-  $('rows').replaceChildren(...data.latest.map(r => el('tr', {class: seen && !seen.has(key(r)) && 'new'},
+  $('rows').replaceChildren(...data.latest.slice(0, 14).map(r => el('tr', {class: seen && !seen.has(key(r)) && 'new'},
     el('td', {}, clock(utc(r.sent_at))),
-    el('td', {}, EVENT[r.event_type] || '–', el('br'), el('small', {}, r.event_day ? `ngày ${day(r.event_day)}` : '')),
-    el('td', {}, r.stay_id ? el('button', {class: 'link', onclick: () => show(r.stay_id)}, r.stay_id) : '–'),
-    el('td', {}, person(r), el('br'), el('small', {}, SPECIALTY[r.specialty] || '')),
-    el('td', {}, r.diagnosis ? `${r.diagnosis} ${r.diagnosis_name}` : '–', el('br'), el('small', {}, GROUP[r.diagnosis_group] || '')),
+    el('td', {class: 'nowrap'}, EVENT[r.event_type] || '–', el('br'), el('small', {}, r.event_day ? day(r.event_day) : '')),
+    el('td', {class: 'nowrap'}, r.stay_id ? el('button', {class: 'link', onclick: () => show(r.stay_id)}, r.stay_id) : '–'),
+    el('td', {class: 'nowrap'}, person(r), el('br'), el('small', {}, r.stay_id ? SPECIALTY[r.specialty] || '' : '')),
+    el('td', {}, r.diagnosis ? `${r.diagnosis} ${r.diagnosis_name}` : '–', el('br'), el('small', {}, r.outcome === 'REJECTED' ? '' : GROUP[r.diagnosis_group] || '')),
     el('td', {}, r.hospital_name || '–'),
     el('td', {}, outcome(r), r.reasons.length ? [el('br'), el('small', {}, reasons(r.reasons))] : r.event_type === 'DISCHARGE' && r.outcome === 'ACCEPTED' ? [el('br'), el('small', {}, `${ENDING[r.ending] || ''}, nằm ${r.stay_days} ngày`)] : ''))));
   seen = new Set(data.latest.map(key));
