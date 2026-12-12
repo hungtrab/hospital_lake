@@ -119,7 +119,11 @@ iceberg.silver.encounters (emergency, inpatient, ICU visits) + silver.patients
   they all have one label). Visits from the live simulator have no gender
   (`UNKNOWN`, except returning legacy patients and the older event_models
   data), only glucose among the labs, and near-constant triage vital signs, so
-  they carry even less signal than the batch visits.
+  they carry even less signal than the batch visits. First GKE run
+  (2026-12-12, model run `988333491bdb`): on the 1,580 stream visits of the
+  test split, MLP AUC 0.478 and Brier 0.248, baseline AUC 0.505, so the model
+  has no signal on live visits yet. On the whole test split (41,668 visits),
+  MLP AUC 0.921 against 0.913 for the baseline.
 
 ```bash
 make ml-mlp                 # Compose, after make batch
