@@ -28,6 +28,7 @@ function frame(box, {labels, low, high, every, format, height = 260}) {
       node('text', {x: left - 8, y: y(mark) + 4, 'text-anchor': 'end'}, format(mark)));
   }
   const slot = (width - left - right) / labels.length, x = i => left + slot * (i + 0.5);
+  every = Math.max(every, Math.ceil(48 / slot));       // labels need 48 px each, also on a phone
   labels.forEach((label, i) => { if (i % every === 0) svg.append(node('text', {x: x(i), y: height - 8, 'text-anchor': 'middle'}, label)); });
   return {svg, x, y, slot, width, height, top, bottom, left, right};
 }
@@ -66,7 +67,7 @@ export function lines(box, {labels, full = labels, series, zero = true, split, f
   if (split > 0) {
     const at = x(split) - plot.slot / 2;
     svg.append(node('line', {x1: at, x2: at, y1: plot.top, y2: plot.height - plot.bottom, class: 'split'}),
-      node('text', {x: at - 7, y: plot.top + 4, 'text-anchor': 'end'}, 'lịch sử (batch)'), node('text', {x: at + 7, y: plot.top + 4}, 'trực tiếp (stream)'));
+      node('text', {x: at - 7, y: plot.top + 4, 'text-anchor': 'end'}, plot.width < 560 ? 'batch' : 'lịch sử (batch)'), node('text', {x: at + 7, y: plot.top + 4}, plot.width < 560 ? 'stream' : 'trực tiếp (stream)'));
   }
   for (const s of series) {
     const points = s.values.map((v, i) => v == null ? null : `${x(i)},${y(v)}`).filter(Boolean);

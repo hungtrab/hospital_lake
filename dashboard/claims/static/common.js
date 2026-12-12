@@ -60,7 +60,7 @@ function drawStrip() {
     if (text) node.textContent = text;
     svg.append(node);
   };
-  for (let m = 10; m >= 0; m -= 2) add('text', {x: width * (1 - m / 10), y: 39, 'text-anchor': m === 10 ? 'start' : m ? 'middle' : 'end'}, m ? `${m} phút trước` : 'bây giờ');
+  for (const m of width < 480 ? [10, 5, 0] : [10, 8, 6, 4, 2, 0]) add('text', {x: width * (1 - m / 10), y: 39, 'text-anchor': m === 10 ? 'start' : m ? 'middle' : 'end'}, m ? `${m} phút trước` : 'bây giờ');
   for (const row of live.data?.recent || []) {
     const x = width * (1 - (now - utc(row.sent_at)) / SPAN);
     if (x < 0) continue;
