@@ -66,6 +66,13 @@ def labelled_visits(encounters, patients, *, as_of):
     # Stay so far: a discharge after the cutoff is not known yet.
     end = F.when(discharged, F.col("discharge_time")).otherwise(cutoff)
     hours = (F.unix_timestamp(end) - F.unix_timestamp("admission_time")) / 3600.0
+    sim_start, known = F.col("admission_time"), F.lit(True)
+    if "sim_speed" in encounters.columns:
+        # The live simulator can run fast or pause: Silver holds the stay on its own clock.
+        live = F.col("sim_speed").isNotNull()
+        hours = F.when(live & discharged, F.col("length_of_stay_hours")).otherwise(hours)
+        known = discharged | (F.coalesce("sim_speed", F.lit(1)) <= 1)
+        sim_start = F.coalesce("sim_admission_time", "admission_time")
     label = (F.when(discharged, (hours > LONG_STAY_HOURS).cast("double"))
              .when(hours > LONG_STAY_HOURS, F.lit(1.0)))   # still admitted: positive once past 72 h
     people = patients.select("patient_id", F.upper(F.trim("gender")).alias("gender"), "birth_year")
@@ -74,9 +81,9 @@ def labelled_visits(encounters, patients, *, as_of):
               else F.lit("batch")).alias("_source")
     code = F.col("diagnosis_code") if "diagnosis_code" in encounters.columns else F.lit(None).cast("string")
     urgent = F.col("urgent") if "urgent" in encounters.columns else F.lit(None).cast("boolean")
-    local_day = F.to_date(F.col("admission_time") + F.expr(f"INTERVAL {HOSPITAL_UTC_HOURS} HOURS"))
+    local_day = F.to_date(sim_start + F.expr(f"INTERVAL {HOSPITAL_UTC_HOURS} HOURS"))
     return (encounters
-            .where(F.lower(F.trim("encounter_type")).isin(*ADMISSION_TYPES)
+            .where(F.lower(F.trim("encounter_type")).isin(*ADMISSION_TYPES) & known
                    & (F.col("admission_time") <= cutoff))
             .join(people, "patient_id", "left")
             .select("encounter_id",

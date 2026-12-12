@@ -21,6 +21,10 @@ Rules that are not plain field copies:
   ``correction = 'admission_entered_in_error'``) drops the visit, its clinical
   rows and a patient seen only in it; an undone transfer drops itself and the
   transfer it reverses;
+- diagnosis, urgency and the kind and department of a visit without admission come from the payload
+  when the simulator copies a real admission (``generators/hospital_model.py``);
+- ``sim_*`` keep the simulated clock: its times give the stay at any demo speed, ``sim_speed`` is the
+  speed at the start of the visit;
 - glucose in mmol/L is converted to mg/dL, the unit Silver accepts;
 - patients already in batch Silver (returning patients, handovers) are not
   emitted: the batch row stays the patient's record.
@@ -129,9 +133,14 @@ def _lineage(batch_id, event_id="event_id"):
 def _encounters(events, corrected, batch_id):
     from pyspark.sql import functions as F
 
+    simulated = (_timestamp(_text("sim_time")).alias("sim_time"), _number("sim_speed", "int").alias("sim_speed"))
+
     def first(kind, *fields):
         return F.min(F.when(F.col("event_type") == kind, F.struct(
-            "event_time", "event_id", "_schema_version", "_ingested_at", *fields)))
+            "event_time", "event_id", "_schema_version", "_ingested_at", *simulated, *fields)))
+
+    def ended(kind):
+        return F.min(F.when(F.col("event_type") == kind, F.struct("event_time", simulated[0])))
 
     visits = (events.where(F.col("encounter_id").isNotNull())
               .join(corrected, "encounter_id", "left_anti")
@@ -140,12 +149,14 @@ def _encounters(events, corrected, batch_id):
                          _text("department").alias("department"), _text("handover_from").alias("handover_from"),
                          _text("legacy_admission_time").alias("legacy")).alias("adm"),
                    first("CONSULTATION_STARTED").alias("consult"),
-                   F.min(F.when(F.col("event_type") == "DISCHARGE", F.col("event_time"))).alias("discharge"),
-                   F.min(F.when(F.col("event_type") == "OUTPATIENT_COMPLETED", F.col("event_time"))).alias("done"),
-                   F.min(_text("specialty")).alias("specialty")))
+                   ended("DISCHARGE").alias("discharge"), ended("OUTPATIENT_COMPLETED").alias("done"),
+                   F.min(_text("specialty")).alias("specialty"),
+                   F.min(_text("diagnosis_code")).alias("diagnosis_code"),
+                   F.min(_text("urgent")).alias("urgent"), F.min(_text("visit_type")).alias("visit_type"),
+                   F.min(_text("care_department")).alias("care_department")))
     admitted = F.col("adm").isNotNull()
     handover = admitted & (F.col("adm.handover_from") == "legacy")
-    common = ("event_time", "event_id", "_schema_version", "_ingested_at")
+    common = ("event_time", "event_id", "_schema_version", "_ingested_at", "sim_time", "sim_speed")
     anchor = F.when(admitted, F.struct(*[F.col(f"adm.{name}").alias(name) for name in common])) \
         .otherwise(F.col("consult"))
     end = F.when(admitted, F.col("discharge")).otherwise(F.col("done"))
@@ -153,14 +164,20 @@ def _encounters(events, corrected, batch_id):
               .withColumn("_end", end)
               .select(
                   "encounter_id", "patient_id",
-                  F.when(admitted, F.lower("adm.encounter_type")).otherwise(F.lit("outpatient"))
+                  F.when(admitted, F.lower("adm.encounter_type"))
+                  .otherwise(F.coalesce(F.lower("visit_type"), F.lit("outpatient")))
                   .alias("encounter_type"),
-                  F.when(admitted, F.col("adm.department")).otherwise(_specialty_department(F.col("specialty")))
+                  F.when(admitted, F.col("adm.department"))
+                  .otherwise(F.coalesce(F.col("care_department"), _specialty_department(F.col("specialty"))))
                   .alias("department"),
                   F.when(handover, _timestamp(F.col("adm.legacy"))).otherwise(F.col("_anchor.event_time"))
                   .alias("admission_time"),
-                  F.col("_end").alias("discharge_time"),
+                  F.col("_end.event_time").alias("discharge_time"),
                   F.when(F.col("_end").isNotNull(), F.lit("discharged")).otherwise(F.lit("admitted")).alias("status"),
+                  "diagnosis_code", F.expr("try_cast(urgent AS BOOLEAN)").alias("urgent"),
+                  F.when(handover, _timestamp(F.col("adm.legacy"))).otherwise(F.col("_anchor.sim_time"))
+                  .alias("sim_admission_time"),
+                  F.col("_end.sim_time").alias("sim_discharge_time"), F.col("_anchor.sim_speed").alias("sim_speed"),
                   F.col("_anchor._ingested_at").alias("_ingested_at"),
                   F.col("_anchor.event_id").alias("_anchor_event"),
                   F.col("_anchor._schema_version").alias("_schema_version"),
@@ -189,6 +206,7 @@ def stream_frames(raw, cutoff: datetime, batch_patient_ids) -> StreamFrames:
     skipped = corrected.unionByName(deferred).distinct()
     encounters = shaped.where(~F.col("_deferred")).select(
         "encounter_id", "patient_id", "encounter_type", "department", "admission_time", "discharge_time", "status",
+        "diagnosis_code", "urgent", "sim_admission_time", "sim_discharge_time", "sim_speed",
         F.lit("stream").alias("_source"), "_ingested_at", F.lit(batch_id).alias("_batch_id"),
         F.col("_anchor_event").alias("_event_id"), F.col("_schema_version").cast("int").alias("_schema_version"),
         "_handover")

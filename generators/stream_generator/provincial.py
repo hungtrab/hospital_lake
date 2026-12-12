@@ -6,11 +6,13 @@ import random
 
 from generators.identity import identity
 from generators.stream_generator import hanoi_mix
+from spark.common.icd10 import diagnosis_group
 
 LOCAL = timezone(timedelta(hours=7))
 PROFILE = "bach-mai-v1"
 DONG_ANH = "dong-anh-v1"
 LAI_CHAU = "lai-chau-v1"
+SAO_PAULO = "sao-paulo-v1"  # visits from generators/hospital_model.py: the real admissions of ten hospitals
 # Arrival shares across disjoint local-time bands. Fractions sum to one.
 BANDS = (
     (0, 7, 0.045),
@@ -93,7 +95,31 @@ HOSPITALS = {
                       28, 72, 263000/1940000, (1, 9, 4.67),
                       # Operating rooms are a team assumption, not a published figure.
                       operating_rooms=30),
+    # Beds: above the highest number of real patients of one day in each ward (docs/hospital-profile.md).
+    SAO_PAULO: Hospital("SP", BACH_MAI_CLINICS,
+                        {"ICU": 1400, "EMERGENCY": 700, "CARDIOLOGY": 330, "SURGERY": 1450, "INTERNAL_MEDICINE": 1850},
+                        28, 72, 263000/1940000, (1, 9, 4.67), operating_rooms=60),
 }
+# ICD-10 chapter -> condition group shown on the website; other chapters are "Khác".
+CONDITION_GROUPS = {"digestive": "Tiêu hóa", "circulatory": "Tim mạch", "endocrine": "Nội tiết",
+                    "musculoskeletal": "Cơ xương khớp", "genitourinary": "Thận – tiết niệu", "respiratory": "Hô hấp",
+                    "nervous": "Thần kinh", "skin": "Da liễu", "injury": "Chấn thương", "infectious": "Truyền nhiễm",
+                    "neoplasms": "Ung bướu"}
+
+
+def facts_of(visit):
+    """The part of a planned visit (generators.hospital_model.Visit) a journey needs, as plain JSON values."""
+    return dict(kind=visit.encounter_type, department=visit.department, age=visit.age, gender=visit.gender,
+                diagnosis_code=visit.diagnosis_code, urgent=visit.urgent,
+                stay_seconds=(visit.end - visit.arrival).total_seconds())
+
+
+def _specialty(facts, group):
+    if group in {name for name, _ in BACH_MAI_CLINICS}:
+        return group
+    if diagnosis_group(facts["diagnosis_code"]) == "blood":
+        return "Huyết học"
+    return "Ngoại" if facts["department"] == "SURGERY" else "Nội tổng hợp"
 
 
 def arrivals(day, mean, seed, profile=PROFILE):
@@ -157,14 +183,22 @@ def plan(day, mean, seed, free, since=0):
         yield journey(visit, arrival, seed, free)
 
 
-def journey(visit, arrival, seed, free, profile=PROFILE, *, blocked_beds=()):
+def journey(visit, arrival, seed, free, profile=PROFILE, *, blocked_beds=(), facts=None):
+    """Events of one visit. ``facts`` (see ``facts_of``) fixes who comes, why, and how long they stay."""
     hospital = HOSPITALS[profile]
     clinics = hospital.clinics
     er_teams, triage_nurses = hospital.emergency_rooms, hospital.triage_nurses
     rng = random.Random(f"{seed}:{visit}:care")
     hour = datetime.fromtimestamp(arrival, LOCAL).hour
     demographics = {}
-    if profile == PROFILE:
+    if facts:
+        urgent = facts["urgent"]
+        group = CONDITION_GROUPS.get(diagnosis_group(facts["diagnosis_code"]), "Khác")
+        demographics = dict(age_years=facts["age"], gender=facts["gender"], condition_group=group,
+                            care_setting="emergency" if urgent else "outpatient", urgent=urgent,
+                            diagnosis_code=facts["diagnosis_code"], visit_type=facts["kind"],
+                            care_department=facts["department"])
+    elif profile == PROFILE:
         at = datetime.fromtimestamp(arrival, LOCAL)
         local_hour = at.hour + at.minute / 60 + at.second / 3600
         chance = next(p for start, end, _, p in hanoi_mix.arrival_bands(at.weekday() >= 5) if start <= local_hour < end)
@@ -174,7 +208,7 @@ def journey(visit, arrival, seed, free, profile=PROFILE, *, blocked_beds=()):
             demographics.update(hanoi_mix.outpatient_diagnosis(demographics, random.Random(f"{seed}:{visit}:icd")))
     else:
         urgent = not (7 <= hour < 12 or 13 <= hour < 17) or rng.random() < 0.045
-    opening = 6 if profile == PROFILE else 7
+    opening = 6 if facts or profile == PROFILE else 7
     seconds = rng.randint(120, 300)
     nurse, triage = reserve(
         free,
@@ -189,7 +223,9 @@ def journey(visit, arrival, seed, free, profile=PROFILE, *, blocked_beds=()):
         rooms = [f"ED-{i}" for i in range(1, er_teams + 1)]
     else:
         specialty = rng.choices([s for s, _ in clinics], [w for _, w in clinics])[0]
-        if demographics:
+        if facts:
+            specialty = _specialty(facts, demographics['condition_group'])
+        elif demographics:
             group = demographics['condition_group']
             if group == 'Khám sức khỏe':
                 specialty = 'Nội tổng hợp'
@@ -254,15 +290,19 @@ def journey(visit, arrival, seed, free, profile=PROFILE, *, blocked_beds=()):
             reference_high=6.1,
         )
     admission_share = hospital.admission_share
-    if demographics:
+    if facts:
+        admission_share = float(facts["kind"] in ("inpatient", "icu"))
+    elif demographics:
         admission_share = hanoi_mix.admission_probability(admission_share, urgent, demographics['condition_group'])
     if rng.random() < admission_share:
-        if demographics:
+        if facts:
+            ward = facts["department"]
+        elif demographics:
             ward = hanoi_mix.inpatient_ward(rng, urgent, demographics['condition_group'], specialty)
         else:
             ward = ('SURGERY' if specialty in ('Ngoại', 'Sản') else
                     rng.choices(['ICU', 'EMERGENCY', 'CARDIOLOGY', 'INTERNAL_MEDICINE'], [3, 6, 16, 75])[0])
-        stay = rng.triangular(*hospital.stay_days) * 86400
+        stay = facts["stay_seconds"] if facts else rng.triangular(*hospital.stay_days) * 86400
         beds = (f"{ward}-B{i:03}" for i in range(1, hospital.beds[ward] + 1))
         bed, admitted = reserve(free, [key for key in beds if key not in blocked_beds], end, stay)
         add("ADMISSION", admitted, department=ward, encounter_type="icu" if ward == "ICU" else "inpatient")

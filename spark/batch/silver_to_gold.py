@@ -106,6 +106,24 @@ def recording_gaps(active_days, until):
             if (following - day).days - 1 > GAP_DAYS]
 
 
+def without_fast_forward(encounters, labs):
+    """Visits as the hospital's own clock saw them: a sped-up demo must not draw a false peak.
+
+    Visits that arrived above real speed are left out, with their labs. A visit that arrived at real
+    speed leaves after its simulated stay, whenever fast-forward sent its discharge.
+    """
+    from pyspark.sql import functions as F
+
+    fast = encounters.where(F.col("sim_speed") > 1).select("encounter_id")
+    if not fast.isEmpty() and "encounter_id" in labs.columns:
+        labs = labs.join(fast, "encounter_id", "left_anti")
+    stay = F.round(F.col("length_of_stay_hours") * 3600).cast("long")
+    left = F.timestamp_seconds(F.unix_timestamp("admission_time") + stay)
+    return (encounters.where(F.coalesce("sim_speed", F.lit(1)) <= 1)
+            .withColumn("discharge_time", F.when(F.col("sim_speed").isNotNull() & stay.isNotNull(), left)
+                        .otherwise(F.col("discharge_time")))), labs
+
+
 def build_gold(spark, encounters, labs, bed_events, *, as_of, capacities, local_timezone=LOCAL_TIMEZONE):
     """Return Gold DataFrames; all hourly states are at the end of each UTC hour.
 
@@ -136,6 +154,8 @@ def build_gold(spark, encounters, labs, bed_events, *, as_of, capacities, local_
         raise ValueError("invalid Silver encounter")
     if (encounters.groupBy("encounter_id").count().where("count > 1").limit(1).count()):
         raise ValueError("duplicate Silver encounter_id")
+    if "sim_speed" in encounters.columns:
+        encounters, labs = without_fast_forward(encounters, labs)
     observed_departments = {row.department for row in encounters.select("department").distinct().collect()}
     if observed_departments - capacities.keys():
         raise ValueError("missing capacity for " + ", ".join(sorted(observed_departments - capacities.keys())))

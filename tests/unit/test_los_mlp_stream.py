@@ -48,6 +48,22 @@ class LosMlpStreamTests(unittest.TestCase):
         old = labelled_visits(self.encounters(with_source=False), self.patients(), as_of=AS_OF).collect()
         self.assertEqual({row._source for row in old}, {"batch"})
 
+    def test_labels_use_the_simulated_stay(self):
+        from spark.ml.los_mlp import labelled_visits
+
+        start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        hour = timedelta(hours=1)
+        rows = [("LONG", start, start + hour, 100.0, 200, start + timedelta(days=90)),     # 100 h in half an hour
+                ("PAUSED", start, start + 200 * hour, 20.0, 1, start),                     # a pause made it look long
+                ("OPEN-FAST", start, None, None, 200, start), ("OPEN", start, None, None, 1, start)]
+        frame = self.spark.createDataFrame(
+            [(key, "P1", "inpatient", "SURGERY", a, d, los, speed, sim, "stream") for key, a, d, los, speed, sim in rows],
+            "encounter_id string, patient_id string, encounter_type string, department string, admission_time timestamp, "
+            "discharge_time timestamp, length_of_stay_hours double, sim_speed int, sim_admission_time timestamp, _source string")
+        labels = {row.encounter_id: row for row in labelled_visits(frame, self.patients(), as_of=AS_OF).collect()}
+        self.assertEqual({key: row.label for key, row in labels.items()}, {"LONG": 1.0, "PAUSED": 0.0, "OPEN": 1.0})
+        self.assertNotEqual(labels["LONG"].cycle_day, labels["OPEN"].cycle_day)             # split by the copied day
+
     def test_stream_visits_always_sampled(self):
         from pyspark.sql import functions as F
 

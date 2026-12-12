@@ -150,7 +150,17 @@ def _encounters_rules(frame):
 def _encounters_output(frame):
     from pyspark.sql import functions as F
 
-    stay_seconds = F.unix_seconds("discharge_time") - F.unix_seconds("admission_time")
+    def optional(name, kind):
+        return F.col(name) if name in frame.columns else F.lit(None).cast(kind)
+
+    sim_start, sim_end = optional("sim_admission_time", "timestamp"), optional("sim_discharge_time", "timestamp")
+    speed = optional("sim_speed", "int")
+    # The stay on the hospital's own clock: the demo can run it fast or pause it. A fast visit closed
+    # by a manual action has no simulated end, so its stay is unknown.
+    simulated = sim_start.isNotNull() & sim_end.isNotNull() & (sim_end >= sim_start)
+    stay_seconds = (F.when(simulated, F.unix_seconds(sim_end) - F.unix_seconds(sim_start))
+                    .when(F.coalesce(speed, F.lit(1)) <= 1,
+                          F.unix_seconds("discharge_time") - F.unix_seconds("admission_time")))
     return [
         F.col("encounter_id"),
         F.col("patient_id"),
@@ -161,9 +171,10 @@ def _encounters_output(frame):
         F.lower(F.trim("status")).alias("status"),
         (stay_seconds / F.lit(3600.0)).alias("length_of_stay_hours"),
         # Sources without a diagnosis (the stream before these fields existed) leave both empty.
-        (F.upper(F.trim("diagnosis_code")) if "diagnosis_code" in frame.columns
-         else F.lit(None).cast("string")).alias("diagnosis_code"),
-        (F.col("urgent") if "urgent" in frame.columns else F.lit(None).cast("boolean")).alias("urgent"),
+        F.upper(F.trim(optional("diagnosis_code", "string"))).alias("diagnosis_code"),
+        optional("urgent", "boolean").alias("urgent"),
+        sim_start.alias("sim_admission_time"),
+        speed.alias("sim_speed"),
     ]
 
 
@@ -504,6 +515,8 @@ def run(spark, entity_names: Sequence[str] = ENTITY_NAMES, catalog: str = "icebe
     for name in (*ENTITY_NAMES, QUARANTINE_TABLE):
         add_missing_columns(spark, f"{catalog}.silver.{name}", {"_source": "STRING"})
         label_old_rows(spark, f"{catalog}.silver.{name}")
+    add_missing_columns(spark, f"{catalog}.silver.encounters", dict(
+        diagnosis_code="STRING", urgent="BOOLEAN", sim_admission_time="TIMESTAMP", sim_speed="INT"))
     processed_at = datetime.now(timezone.utc).replace(microsecond=0)
     frames = handover = None
     if part == "stream":

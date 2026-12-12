@@ -96,8 +96,10 @@ def hand_over(service, visits, patients, now=None):
                 counts["no_bed"] += 1
                 continue
             rng = random.Random(f"handover:{encounter}")
-            stay = rng.triangular(*hospital.stay_days) * 86400
-            discharge = now.timestamp() + stay
+            if visit.get("discharge_time"):     # known from the real admission; overdue ones leave now
+                discharge = max(now, datetime.fromisoformat(visit["discharge_time"])).timestamp()
+            else:
+                discharge = now.timestamp() + rng.triangular(*hospital.stay_days) * 86400
             calendar[bed] = discharge
             patient = visit["patient_id"]
             base = dict(patient_id=patient, encounter_id=encounter, department=ward)
