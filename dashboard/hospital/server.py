@@ -22,9 +22,11 @@ from dashboard.hospital import data_issues, demo_api, live_feed
 from dashboard.hospital.room_map import WARD_LABELS, snapshot
 from spark.common.clickhouse import ClickHouse
 from spark.common import mongo as mongo_store
-from spark.common.normalization import BED_ENCOUNTER_TYPES, CANONICAL_DEPARTMENTS
+from spark.common.icd10 import category
+from spark.common.normalization import CANONICAL_DEPARTMENTS
 from spark.common.trino import query
 from spark.ml import mlp_export
+from spark.ml.los_mlp import ADMISSION_TYPES
 
 ROOT = Path(__file__).resolve().parents[2]
 LOG = logging.getLogger(__name__)
@@ -47,11 +49,8 @@ def started_at(value):
     if not value:
         return datetime.min.replace(tzinfo=timezone.utc)
     return datetime.fromisoformat(value.replace('Z', '+00:00'))
-# Bounds of the assistant form: the Silver validation rules where they exist
-# (spark/batch/bronze_to_silver.py), wide physical limits otherwise.
-ASSISTANT_LIMITS = {'age': (0, 110), 'heart_rate': (1, 300), 'spo2': (0, 100), 'systolic_bp': (1, 300),
-                    'diastolic_bp': (1, 200), 'temperature': (25, 45), 'lab_GLU': (0, 2000), 'lab_HGB': (0, 30),
-                    'lab_WBC': (0, 500), 'lab_NA': (0, 250), 'lab_K': (0, 15), 'lab_CREA': (0, 30), 'lab_LACT': (0, 40)}
+AGE_LIMITS = (0, 110)
+URGENCY = {'': None, 'true': True, 'false': False}
 
 
 def trigger_seconds(text):
@@ -81,9 +80,9 @@ def next_daily_run(schedule, now):
 
 
 def assistant_record(params, features):
-    """Validated inputs of the long-stay assistant; missing numbers stay None (the model imputes them)."""
+    """Validated facts of an admission for the long-stay assistant; facts not entered stay None."""
     kind = params.get('encounter_type', '')
-    if kind not in BED_ENCOUNTER_TYPES:
+    if kind not in ADMISSION_TYPES:
         raise ValueError('Loại lượt điều trị không hợp lệ.')
     department = params.get('department', '')
     if department not in CANONICAL_DEPARTMENTS:
@@ -92,20 +91,31 @@ def assistant_record(params, features):
     genders = next((column['labels'] for column in features['categorical'] if column['name'] == 'gender'), [])
     if gender != 'UNKNOWN' and gender not in genders:
         raise ValueError('Giới tính không hợp lệ.')
-    record = dict(encounter_type=kind, department=department, gender=gender)
-    for name, (low, high) in ASSISTANT_LIMITS.items():
-        raw = (params.get(name) or '').strip()
-        if not raw:
-            record[name] = None
-            continue
+    raw, age = (params.get('age') or '').strip(), None
+    if raw:
         try:
-            value = float(raw)
+            age = float(raw)
         except ValueError:
             raise ValueError('Giá trị số không hợp lệ.') from None
-        if not math.isfinite(value) or not low <= value <= high:
+        if not math.isfinite(age) or not AGE_LIMITS[0] <= age <= AGE_LIMITS[1]:
             raise ValueError('Giá trị số nằm ngoài khoảng cho phép.')
-        record[name] = value
-    return record
+    urgent = params.get('urgent') or ''
+    if urgent not in URGENCY:
+        raise ValueError('Hình thức nhập viện không hợp lệ.')
+    diagnosis = (params.get('diagnosis_code') or '').strip()
+    if diagnosis and category(diagnosis) is None:
+        raise ValueError('Mã chẩn đoán không hợp lệ. Ví dụ mã đúng: I21 hoặc I21.4.')
+    return dict(encounter_type=kind, department=department, gender=gender, age=age, urgent=URGENCY[urgent],
+                diagnosis_code=category(diagnosis))
+
+
+def averaged_facts(model, record):
+    """Facts the model replaces by an average: not entered, or a diagnosis the training data does not have."""
+    names = [name for name in ('age', 'urgent', 'diagnosis_code') if record[name] is None]
+    code = record['diagnosis_code']
+    if code and code not in model.get('diagnosis_rates', {}).get('codes', {}):
+        names.append('diagnosis_code')
+    return names
 
 
 ROOM_EVENTS = ['CONSULTATION_STARTED','OUTPATIENT_COMPLETED','ADMISSION','BED_ASSIGNED','BED_RELEASED','TRANSFER','DISCHARGE']
@@ -641,8 +651,7 @@ class Application:
                         layers=model['network']['layers'],
                         metrics=dict(mlp=dict(auc=row[5], accuracy=row[6], brier=row[7]),
                                      baseline=dict(auc=row[8], accuracy=row[9], brier=row[10])),
-                        genders=next(c['labels'] for c in model['features']['categorical'] if c['name'] == 'gender'),
-                        numeric=[c['name'] for c in model['features']['numeric']])
+                        genders=next(c['labels'] for c in model['features']['categorical'] if c['name'] == 'gender'))
             return model, card
         return self.cached('assistant-model', load, ttl=600)
 
@@ -650,8 +659,8 @@ class Application:
         model, card = self.assistant_model()
         record = assistant_record(params, model['features'])
         result = mlp_export.predict(model, record)
-        imputed = [name for name in card['numeric'] if record.get(name) is None]
-        return dict(probability=result['probability'], baseline=result['baseline'], imputed=imputed,
+        return dict(probability=result['probability'], baseline=result['baseline'],
+                    imputed=averaged_facts(model, record),
                     model_run_id=card['model_run_id'], long_stay_hours=card['long_stay_hours'])
 
     def live_feed(self, params):

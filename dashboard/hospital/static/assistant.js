@@ -1,23 +1,15 @@
 // Long-stay assistant: scores an admission with the MLP exported by spark/ml/los_mlp.py (/api/assistant/*).
 const percent = new Intl.NumberFormat(NUMBER_LOCALE, {style: 'percent', maximumFractionDigits: 0});
 const decimal = new Intl.NumberFormat(NUMBER_LOCALE, {maximumFractionDigits: 3});
-// Visit type → departments it can be admitted to (generators/batch_generator profiles).
-const VISIT_DEPARTMENTS = {emergency: ['EMERGENCY'], icu: ['ICU'], inpatient: ['CARDIOLOGY', 'INTERNAL_MEDICINE', 'SURGERY']};
-const VITALS = [['heart_rate', 1, 300, 1], ['spo2', 0, 100, 0.1], ['systolic_bp', 1, 300, 1], ['diastolic_bp', 1, 200, 1], ['temperature', 25, 45, 0.1]];
-const LABS = [['lab_GLU', 'Glucose', 'mg/dL'], ['lab_HGB', 'Hemoglobin', 'g/dL'], ['lab_WBC', 'White Blood Cell Count', '10^9/L'],
-  ['lab_NA', 'Sodium', 'mmol/L'], ['lab_K', 'Potassium', 'mmol/L'], ['lab_CREA', 'Creatinine', 'mg/dL'], ['lab_LACT', 'Lactate', 'mmol/L']];
-const EXAMPLE = {encounter_type: 'inpatient', department: 'CARDIOLOGY', gender: 'F', age: 67, heart_rate: 96, spo2: 94,
-  systolic_bp: 150, diastolic_bp: 90, temperature: 37.8, lab_GLU: 160, lab_CREA: 1.6};
+// Visit type → departments it can be admitted to (generators/hospital_model.py).
+const VISIT_DEPARTMENTS = {inpatient: ['CARDIOLOGY', 'INTERNAL_MEDICINE', 'SURGERY'], icu: ['ICU']};
+// Suggestions only: any ICD-10 code can be typed.
+const DIAGNOSES = ['I21', 'I50', 'I64', 'J18', 'A41', 'N39', 'K35', 'K80', 'K40', 'S72', 'S82', 'C50'];
+const EXAMPLE = {encounter_type: 'inpatient', department: 'CARDIOLOGY', gender: 'F', age: 67, urgent: 'true', diagnosis_code: 'I21'};
 const number = value => new Intl.NumberFormat(NUMBER_LOCALE).format(value);
 const genderName = code => ('assistant.gender.' + code) in STRINGS.en ? t('assistant.gender.' + code) : code;
 
-function numberField(box, name, label, min, max, step) {
-  const field = el('label'), input = el('input');
-  Object.assign(input, {name, type: 'number', min, max, step});
-  field.append(el('span', label), input); box.append(field);
-}
-for (const [name, min, max, step] of VITALS) numberField($('a-vitals'), name, t('assistant.' + name), min, max, step);
-for (const [name, test, unit] of LABS) numberField($('a-labs'), name, `${term(test)} (${unit})`, 0, 2000, 'any');
+for (const code of DIAGNOSES) $('a-diagnoses').append(new Option(t('assistant.dx.' + code), code));
 for (const type of Object.keys(VISIT_DEPARTMENTS)) $('a-type').add(new Option(t('assistant.type.' + type), type));
 function fillDepartments() {
   const keep = $('a-department').value;

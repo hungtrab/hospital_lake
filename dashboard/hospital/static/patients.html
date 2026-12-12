@@ -61,8 +61,9 @@
 <label><span data-i18n="index.department">Department</span><select name="department" id="a-department" required></select></label>
 <label><span data-i18n="assistant.gender">Gender</span><select name="gender" id="a-gender"><option value="" data-i18n="assistant.notRecorded">Not recorded</option></select></label>
 <label><span data-i18n="assistant.age">Age</span><input name="age" type="number" min="0" max="110" step="1"></label>
-<fieldset class="field-group"><legend data-i18n="assistant.vitals">First vital signs (optional)</legend><div id="a-vitals" class="filter-bar"></div></fieldset>
-<fieldset class="field-group"><legend data-i18n="assistant.labs">First lab results (optional)</legend><div id="a-labs" class="filter-bar"></div></fieldset>
+<label><span data-i18n="assistant.urgent">Admitted as</span><select name="urgent"><option value="" data-i18n="assistant.notRecorded">Not recorded</option><option value="true" data-i18n="assistant.urgent.true">Emergency</option><option value="false" data-i18n="assistant.urgent.false">Planned</option></select></label>
+<label><span data-i18n="assistant.diagnosis">Diagnosis (ICD-10 code)</span><input name="diagnosis_code" list="a-diagnoses" maxlength="8" autocomplete="off" placeholder="I21"></label>
+<datalist id="a-diagnoses"></datalist>
 <button type="submit" data-i18n="assistant.predict">Estimate</button>
 <button type="button" class="secondary" id="a-example" data-i18n="assistant.example">Fill example</button></form>
 </section>

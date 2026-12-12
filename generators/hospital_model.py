@@ -18,6 +18,8 @@ from pathlib import Path
 import random
 from typing import NamedTuple
 
+from spark.common.icd10 import diagnosis_group  # noqa: F401 - part of the model's interface
+
 LOCAL = dt.timezone(dt.timedelta(hours=7))
 # 263,000 admissions of 1,940,000 visits, the published annual figures the live simulator already
 # uses (docs/hospital-profile.md).
@@ -28,13 +30,6 @@ REPLAY = dt.timedelta(days=364)                      # 52 weeks: the same weekda
 # Arrival weights by local hour: (start, end, planned, emergency). Shape of hanoi_mix.TIME_BANDS.
 HOURS = ((0, 5, 0, 9), (5, 7, 19, 6), (7, 10, 54, 15), (10, 12, 18, 11), (12, 13, 0, 5), (13, 17, 7, 22),
          (17, 20, 2, 17), (20, 22, 0, 9), (22, 24, 0, 6))
-# ICD-10 chapters: (first code, last code, name).
-CHAPTERS = (("A00", "B99", "infectious"), ("C00", "D48", "neoplasms"), ("D50", "D89", "blood"),
-            ("E00", "E90", "endocrine"), ("F00", "F99", "mental"), ("G00", "G99", "nervous"),
-            ("H00", "H95", "eye_ear"), ("I00", "I99", "circulatory"), ("J00", "J99", "respiratory"),
-            ("K00", "K93", "digestive"), ("L00", "L99", "skin"), ("M00", "M99", "musculoskeletal"),
-            ("N00", "N99", "genitourinary"), ("O00", "O99", "pregnancy"), ("S00", "T98", "injury"),
-            ("U00", "U99", "infectious"))
 
 
 class Template(NamedTuple):
@@ -60,14 +55,6 @@ class Visit(NamedTuple):
     urgent: bool
     stay_days: int
     real: bool                                       # copies a real admission
-
-
-def diagnosis_group(code: str | None) -> str:
-    """ICD-10 chapter of a code; ``other`` for the remaining chapters, ``unknown`` without a usable code."""
-    head = (code or "").strip().upper()[:3]
-    if len(head) < 3 or not head[0].isalpha() or not head[1:].isalnum():
-        return "unknown"
-    return next((name for first, last, name in CHAPTERS if first <= head <= last), "other")
 
 
 class Templates:
