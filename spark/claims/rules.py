@@ -42,8 +42,12 @@ def _diagnosis_group(code):
     return result
 
 
-def typed(frame, *, admission_only: bool = False):
-    """The frame with typed columns and `reasons`; admission_only ignores what a discharge adds."""
+def typed(frame, *, admission_only=False):
+    """The frame with typed columns and `reasons`.
+
+    admission_only (a bool or a boolean column) leaves out the checks of what a discharge adds. The columns are
+    added in few steps: Spark analyses the whole plan at each step, and the stream builds it for every batch.
+    """
     from pyspark.sql import functions as F
 
     text = {name: F.trim(F.coalesce(F.col(name), F.lit(""))) for name in SOURCE}
@@ -59,27 +63,28 @@ def typed(frame, *, admission_only: bool = False):
 
     unit, number = text["COD_IDADE"], whole("IDADE")
     age = F.when(unit.isin("2", "3"), F.lit(0) * number).when(unit == "4", number).when(unit == "5", number + 100)
-    later = not admission_only
-    frame = (frame
-        .withColumn("hospital", text["CNES"])
-        .withColumn("specialty", _lookup(text["ESPEC"], _by_label(SPECIALTIES), "OTHER"))
-        .withColumn("urgent", text["CAR_INT"] != "01")
-        .withColumn("sex", F.when(text["SEXO"] == "1", "M").when(text["SEXO"] == "3", "F"))
-        .withColumn("age", age)
-        .withColumn("admitted_on", day("DT_INTER"))
-        .withColumn("diagnosis", text["DIAG_PRINC"])
-        .withColumn("diagnosis_group", _diagnosis_group(text["DIAG_PRINC"]))
-        .withColumn("requested_procedure", text["PROC_SOLIC"])
-        .withColumn("discharged_on", day("DT_SAIDA"))
-        .withColumn("other_diagnoses", F.filter(F.array(*(text[name] for name in SECONDARY)),
-                                                lambda code: ~code.isin("", "0000", "0")))
-        .withColumn("procedure_code", text["PROC_REA"])
-        .withColumn("icu_days", whole("UTI_MES_TO"))
-        .withColumn("cost", money("VAL_TOT"))
-        .withColumn("icu_cost", money("VAL_UTI"))
-        .withColumn("ending", _lookup(text["COBRANCA"], ENDINGS, "OTHER"))
-        .withColumn("died", F.when(text["MORTE"] == "1", True).when(text["MORTE"] == "0", False)))
-    frame = frame.withColumn("stay_days", F.datediff("discharged_on", "admitted_on"))
+    frame = frame.withColumns({
+        "hospital": text["CNES"],
+        "specialty": _lookup(text["ESPEC"], _by_label(SPECIALTIES), "OTHER"),
+        "urgent": text["CAR_INT"] != "01",
+        "sex": F.when(text["SEXO"] == "1", "M").when(text["SEXO"] == "3", "F"),
+        "age": age,
+        "admitted_on": day("DT_INTER"),
+        "diagnosis": text["DIAG_PRINC"],
+        "diagnosis_group": _diagnosis_group(text["DIAG_PRINC"]),
+        "requested_procedure": text["PROC_SOLIC"],
+        "discharged_on": day("DT_SAIDA"),
+        "other_diagnoses": F.filter(F.array(*(text[name] for name in SECONDARY)),
+                                    lambda code: ~code.isin("", "0000", "0")),
+        "procedure_code": text["PROC_REA"],
+        "icu_days": whole("UTI_MES_TO"),
+        "cost": money("VAL_TOT"),
+        "icu_cost": money("VAL_UTI"),
+        "ending": _lookup(text["COBRANCA"], ENDINGS, "OTHER"),
+        "died": F.when(text["MORTE"] == "1", True).when(text["MORTE"] == "0", False),
+    })
+    stay_days = F.datediff("discharged_on", "admitted_on")
+    later = ~admission_only if not isinstance(admission_only, bool) else F.lit(not admission_only)
     checks = [
         (text["CNES"] == "", "MISSING_HOSPITAL"),
         ((text["CNES"] != "") & ~text["CNES"].rlike(r"^[0-9]{7}$"), "INVALID_HOSPITAL"),
@@ -89,16 +94,13 @@ def typed(frame, *, admission_only: bool = False):
         (F.col("sex").isNull(), "INVALID_SEX"),
         (F.col("admitted_on").isNull(), "INVALID_ADMISSION_DATE"),
         (text["IDENT"] == "5", "LONG_STAY_CONTINUATION"),
+        (later & F.col("discharged_on").isNull(), "INVALID_DISCHARGE_DATE"),
+        (later & (stay_days < 0), "DISCHARGE_BEFORE_ADMISSION"),
+        (later & (F.col("cost").isNull() | (F.col("cost") < 0)), "INVALID_COST"),
+        (later & F.col("died").isNull(), "INVALID_DEATH_FLAG"),
     ]
-    if later:
-        checks += [
-            (F.col("discharged_on").isNull(), "INVALID_DISCHARGE_DATE"),
-            (F.col("stay_days") < 0, "DISCHARGE_BEFORE_ADMISSION"),
-            (F.col("cost").isNull() | (F.col("cost") < 0), "INVALID_COST"),
-            (F.col("died").isNull(), "INVALID_DEATH_FLAG"),
-        ]
     reasons = F.filter(F.array(*(F.when(wrong, F.lit(name)) for wrong, name in checks)), lambda name: name.isNotNull())
-    return frame.withColumn("reasons", reasons)
+    return frame.withColumns({"stay_days": stay_days, "reasons": reasons})
 
 
 def _by_label(codes):

@@ -42,16 +42,16 @@ def classify(records, accepted, newest: dt.date | None):
     text = lambda *names: [StructField(name, StringType()) for name in names]
     envelope = StructType([*text("event_id", "event_type", "event_time", "source", "version"),
                            StructField("payload", StructType(text("stay_id", *rules.SOURCE)))])
-    frame = (records.withColumn("raw", F.col("value").cast("string"))
-             .withColumn("_json", F.from_json("raw", "map<string,string>"))
-             .withColumn("_e", F.from_json("raw", envelope)))
+    raw = F.col("value").cast("string")
+    frame = records.withColumns({"raw": raw, "_json": F.from_json(raw, "map<string,string>"),
+                                 "_e": F.from_json(raw, envelope)})
     frame = frame.select("topic", "partition", "offset", F.col("timestamp").alias("sent_at"), "value", "raw", "_json",
                          *(F.col(f"_e.{n}").alias(n) for n in ("event_id", "event_type", "version", "source")),
                          F.col("_e.payload").isNotNull().alias("_payload"),
                          F.to_date(F.try_to_timestamp("_e.event_time")).alias("event_day"),
                          *(F.col(f"_e.payload.{n}").alias(n) for n in ("stay_id", *rules.SOURCE)))
     discharge = F.coalesce(F.col("event_type") == "DISCHARGE", F.lit(False))
-    frame = rules.typed(frame.where(~discharge), admission_only=True).unionByName(rules.typed(frame.where(discharge)))
+    frame = rules.typed(frame, admission_only=~discharge)
 
     def blank(name):
         return F.col(name).isNull() | (F.trim(name) == "")
