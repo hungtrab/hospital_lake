@@ -44,6 +44,9 @@ class Incidents:
                     events.append(Event("close", key, item["title"], int(item["cleared"] - item["since"]), item["messages"]))
         return events
 
+    def undelivered(self, key):
+        self.state["open"][key]["sent"] = False
+
     def since(self, key, default):
         return self.state["open"].get(key, {}).get("since", default)
 

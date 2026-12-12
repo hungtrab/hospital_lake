@@ -1,4 +1,4 @@
-# Telegram ops bot (BotHospital): design
+# Telegram ops bot (@Hospital_lake_bot): design
 
 Approved by TV4 on 2026-12-12 (conversation). Owner: TV4.
 
