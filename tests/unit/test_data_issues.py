@@ -22,6 +22,11 @@ class CodesTests(unittest.TestCase):
             produced.update(re.findall(r'\b[A-Z][A-Z_]{5,}\b', path.read_text(encoding='utf-8')))
         self.assertEqual(sorted(set(data_issues.CODES) - produced), [])
 
+    def test_every_listed_code_has_a_label_in_both_languages(self):
+        text = (ROOT / 'dashboard/hospital/static/i18n.js').read_text(encoding='utf-8')
+        for code in data_issues.CODES:
+            self.assertEqual(text.count(f'"issues.code.{code}"'), 2, code)
+
     def test_garbage_and_cascade_codes_are_not_listed(self):
         for code in ('INVALID_JSON', 'INVALID_VITAL', 'INVALID_HEART_RATE', 'UNKNOWN_ENCOUNTER',
                      'UNKNOWN_PATIENT', 'DUPLICATE_KEY', 'MISSING_EVENT_ID'):

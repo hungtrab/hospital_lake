@@ -1,8 +1,9 @@
 # Nightly batch recompute (spark/batch/nightly_recompute.py): rebuild the stream part of
 # Silver from bronze.stream_events_raw up to 00:00 UTC, recompute batch Gold with that
-# cutoff and retrain the long-stay model. 01:17 UTC is 08:17 in Vietnam. The image is
-# replaced by an immutable tag when deployed (docs/gke.md); the running stream job keeps
-# its own image. Same catalog, secrets and volume as hospital-batch.yaml.
+# cutoff and retrain the long-stay model. 01:17 UTC is 08:17 in Vietnam. Install it with
+# make gke-schedule-nightly (scripts/k8s.py schedule-nightly): on GKE the image becomes the
+# registry's spark:completion, or the reference given with --image, and the node-local
+# volume is dropped. Same catalog, secrets and volume as hospital-batch.yaml.
 apiVersion: sparkoperator.k8s.io/v1beta2
 kind: ScheduledSparkApplication
 metadata:
@@ -10,6 +11,7 @@ metadata:
   namespace: hospital-lake
 spec:
   schedule: "17 1 * * *"
+  timeZone: Etc/UTC
   concurrencyPolicy: Forbid
   successfulRunHistoryLimit: 3
   failedRunHistoryLimit: 3

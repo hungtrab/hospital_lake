@@ -116,9 +116,10 @@ iceberg.silver.encounters (emergency, inpatient, ICU visits) + silver.patients
   kept in the sample. The model row also records `stream_test_rows`,
   `stream_mlp_auc`, `stream_mlp_brier` and `stream_baseline_auc` on the stream
   visits of the test split alone (NULL when there are none, or AUC NULL when
-  they all have one label). Stream visits have no gender (`UNKNOWN`), only
-  glucose among the labs, and near-constant triage vital signs, so they carry
-  even less signal than the batch visits.
+  they all have one label). Visits from the live simulator have no gender
+  (`UNKNOWN`, except returning legacy patients and the older event_models
+  data), only glucose among the labs, and near-constant triage vital signs, so
+  they carry even less signal than the batch visits.
 
 ```bash
 make ml-mlp                 # Compose, after make batch

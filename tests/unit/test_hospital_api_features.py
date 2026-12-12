@@ -82,6 +82,12 @@ class PatientRecordTests(unittest.TestCase):
         app = bare_app(sql=lambda sql: self.queries.append(sql) or rows)
         return server.Application.patient_record(app, patient_id)
 
+    def test_batch_history_excludes_the_stream_part_of_silver(self):
+        # The nightly recompute adds live visits to silver.encounters; the record shows them once, as live.
+        sql = (ROOT / "sql/trino/patient_record.sql").read_text()
+        batch = sql[sql.index("batch AS ("):sql.index("live AS (")]
+        self.assertIn("coalesce(_source, 'batch') = 'batch'", batch)
+
     def test_batch_code_reads_the_batch_history_and_the_live_ledger(self):
         data = self.record(" p00000005 ", [["batch", "E1", "icu", "ICU", "2026-01-01T00:00:00Z",
                                             "2026-01-03T00:00:00Z", "discharged", "Synthetic Name", "F", 1990]])

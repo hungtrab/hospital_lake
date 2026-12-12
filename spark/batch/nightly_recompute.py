@@ -64,7 +64,7 @@ def run_silver(spark, *, cutoff, catalog="iceberg"):
 
 
 def run_gold(spark, args):
-    return silver_to_gold.run(spark, silver_to_gold.parse_args(["--catalog", args.catalog, "--as-of", args.as_of]))
+    return silver_to_gold.run(spark, args)
 
 
 def run_ml(spark, args, run_id):
@@ -75,9 +75,11 @@ def main(argv=None) -> int:
     args = parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     as_of = args.cutoff.isoformat().replace("+00:00", "Z")
+    # Every step's settings are checked before Spark starts (a missing GOLD_* variable exits here).
+    gold_args = silver_to_gold.parse_args(["--catalog", args.catalog, "--as-of", as_of])
     LOG.info(json.dumps(dict(job=JOB, step="start", cutoff=as_of, skip_ml=args.skip_ml)))
     steps = [("silver_stream_part", lambda spark: run_silver(spark, cutoff=args.cutoff, catalog=args.catalog)),
-             ("gold", lambda spark: run_gold(spark, argparse.Namespace(catalog=args.catalog, as_of=as_of)))]
+             ("gold", lambda spark: run_gold(spark, gold_args))]
     if not args.skip_ml:
         ml_args = los_mlp.parse_args(["--catalog", args.catalog, "--as-of", as_of])
         steps.append(("model", lambda spark: run_ml(spark, ml_args, uuid.uuid4().hex[:12])))

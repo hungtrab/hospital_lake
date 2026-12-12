@@ -294,6 +294,22 @@ class StreamSilverInputTests(unittest.TestCase):
         self.assertEqual(frames.report["unparseable_events"], 1)
         self.assertEqual(len(self.rows(frames.encounters)), 1)
 
+    def test_stray_event_naming_another_patient_keeps_the_visit_clinical_rows(self):
+        visit = outpatient_visit()
+        stray = event("V1-05", "VITAL_MEASUREMENT", datetime(2026, 12, 11, 2, 30, tzinfo=timezone.utc),
+                      patient_id="P-OTHER", encounter_id="E-V1", heart_rate=90)
+        frames = self.frames(visit + [stray])
+        self.assertEqual([r["encounter_id"] for r in self.rows(frames.encounters)], ["E-V1"])
+        # Both vitals reach Silver, where the mismatching one is quarantined (ENCOUNTER_PATIENT_MISMATCH).
+        self.assertEqual(sorted(r["measurement_id"] for r in self.rows(frames.vitals)), ["V1-02", "V1-05"])
+        self.assertEqual(frames.report["deferred_encounters"], 0)
+
+    def test_empty_raw_table_gives_empty_frames(self):
+        frames = self.frames([])
+        for name in BRONZE_COLUMNS:
+            self.assertEqual(self.rows(getattr(frames, name)), [], name)
+        self.assertEqual((frames.report["raw_rows"], frames.report["handover_encounters"]), (0, 0))
+
     def test_rebuild_is_pure(self):
         rng = random.Random(7)
         events = outpatient_visit(lab=8.5) + inpatient_visit() + handover_visit() + manual_admission(undone=True)

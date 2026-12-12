@@ -182,7 +182,10 @@ def stream_frames(raw, cutoff: datetime, batch_patient_ids) -> StreamFrames:
     corrected = (events.where((kind == "DISCHARGE") & (F.col("correction") == ADMISSION_ERROR))
                  .select("encounter_id").distinct())
     shaped = _encounters(events, corrected, batch_id).cache()
-    deferred = shaped.where("_deferred").select("encounter_id").distinct()
+    # A visit waits only if no event group of its id has a start; a stray event naming another
+    # patient must not hold back the visit's clinical rows (Silver flags the mismatch instead).
+    deferred = (shaped.groupBy("encounter_id").agg(F.max((~F.col("_deferred")).cast("int")).alias("_started"))
+                .where(F.col("_started") == 0).select("encounter_id"))
     skipped = corrected.unionByName(deferred).distinct()
     encounters = shaped.where(~F.col("_deferred")).select(
         "encounter_id", "patient_id", "encounter_type", "department", "admission_time", "discharge_time", "status",

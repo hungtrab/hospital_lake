@@ -370,6 +370,30 @@ def label_old_rows(spark, table: str) -> bool:
     return True
 
 
+def replace_handed_over(spark, table: str, handover: Sequence[str]) -> int:
+    """Delete the batch rows of handed-over visits whose stream row is now valid in ``table``.
+
+    Runs after the stream overwrite, in its own commit (an overwrite by filter cannot drop
+    single rows from a data file): a failure in between leaves a visit twice until the next
+    run, never missing. A handover whose stream row was quarantined keeps its batch row.
+    """
+    from pyspark.sql import functions as F
+
+    if not handover:
+        return 0
+    ids = spark.createDataFrame([(value,) for value in handover], "encounter_id STRING")
+    valid = spark.table(table).where(part_filter("stream")).join(F.broadcast(ids), "encounter_id", "left_semi")
+    doomed = sorted(row.encounter_id for row in spark.table(table).where(part_filter("batch"))
+                    .join(F.broadcast(valid.select("encounter_id")), "encounter_id", "left_semi")
+                    .select("encounter_id").distinct().collect())
+    for start in range(0, len(doomed), 1000):
+        literals = ", ".join("'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+                             for value in doomed[start:start + 1000])
+        spark.sql(f"DELETE FROM {table} WHERE (_source IS NULL OR _source = 'batch') "
+                  f"AND encounter_id IN ({literals})")
+    return len(doomed)
+
+
 def stream_entity(entity: SilverEntity, batch_keys=None) -> SilverEntity:
     """The entity's rules for the stream part.
 
@@ -518,20 +542,14 @@ def run(spark, entity_names: Sequence[str] = ENTITY_NAMES, catalog: str = "icebe
                 taken = spark.table(target).where(part_filter("stream")).select("encounter_id")
                 bronze = bronze.join(taken, "encounter_id", "left_anti")
             result = transform_entity(entity, bronze, silver, processed_at, part)
-        if part == "stream" and entity.name == "encounters" and handover:
-            # The stream row replaces the batch row of a handed-over visit. This is its own
-            # commit: an overwrite by filter cannot drop single rows from a data file.
-            for start in range(0, len(handover), 1000):
-                ids = ", ".join("'" + value.replace("'", "''") + "'" for value in handover[start:start + 1000])
-                spark.sql(f"DELETE FROM {target} WHERE (_source IS NULL OR _source = 'batch') "
-                          f"AND encounter_id IN ({ids})")
         # Clustered (non-fanout) writes keep one Parquet writer open at a time.
         result.valid.writeTo(target).option("fanout-enabled", "false").overwrite(mine)
         (result.quarantine.writeTo(f"{catalog}.silver.{QUARANTINE_TABLE}")
          .option("fanout-enabled", "false").overwrite(mine & (F.col("entity") == F.lit(entity.name))))
+        if part == "stream" and entity.name == "encounters":
+            replaced = replace_handed_over(spark, target, handover)
+            result.report.update(handover_encounters=len(handover), handover_batch_rows_deleted=replaced)
         silver[entity.name] = spark.table(target)
-        if frames is not None and entity.name == "encounters":
-            result.report["handover_encounters"] = len(handover)
         LOGGER.info(json.dumps(result.report, sort_keys=True))
         reports.append(result.report)
     if frames is not None:

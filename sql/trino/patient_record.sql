@@ -5,6 +5,8 @@
 -- hold it. A legacy (batch) code reads both: legacy patients are handed over to
 -- the live hospital at T0 and can come back (generators/stream_generator/handover.py).
 -- A legacy visit that is open in the export and continues live is 'handed_over'.
+-- The stream part of silver.encounters (_source = 'stream', the nightly recompute)
+-- holds the live visits again; they are read once, from the live ledger.
 WITH live_events AS (
     SELECT encounter_id, event_id, event_type, event_time, department
     FROM iceberg.silver.realtime_events
@@ -20,7 +22,7 @@ batch AS (
            CASE WHEN discharge_time IS NOT NULL THEN 'discharged'
                 WHEN encounter_id IN (SELECT encounter_id FROM live_events) THEN 'handed_over'
                 ELSE 'open' END AS status
-    FROM iceberg.silver.encounters WHERE {batch} AND patient_id = '{patient_id}'
+    FROM iceberg.silver.encounters WHERE {batch} AND patient_id = '{patient_id}' AND coalesce(_source, 'batch') = 'batch'
 ),
 live AS (
     SELECT 'live' AS source, encounter_id,

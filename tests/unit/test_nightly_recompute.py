@@ -1,4 +1,5 @@
 """Nightly recompute driver (spark/batch/nightly_recompute.py) and its schedule."""
+import os
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -9,6 +10,7 @@ import yaml
 from spark.batch import nightly_recompute
 
 ROOT = Path(__file__).resolve().parents[2]
+GOLD_ENV = {"GOLD_BEDS_PER_1000_PATIENTS": "ICU=7.1,EMERGENCY=1.0,CARDIOLOGY=4.8,INTERNAL_MEDICINE=4.6,SURGERY=4.6"}
 
 
 class Session:
@@ -32,7 +34,8 @@ class DriverTests(unittest.TestCase):
                 return result
             return call
 
-        with mock.patch.object(nightly_recompute, "create_session", return_value=session), \
+        with mock.patch.dict(os.environ, GOLD_ENV), \
+                mock.patch.object(nightly_recompute, "create_session", return_value=session), \
                 mock.patch.object(nightly_recompute, "run_silver", step("silver", silver or [])), \
                 mock.patch.object(nightly_recompute, "run_gold", step("gold", gold or {})), \
                 mock.patch.object(nightly_recompute, "run_ml", step("ml", ml or {})):
@@ -66,6 +69,16 @@ class DriverTests(unittest.TestCase):
         self.assertEqual([name for name, _ in calls], ["silver", "gold"])
         self.assertEqual(session.stops, 1)
 
+    def test_gold_settings_are_checked_before_any_spark_work(self):
+        session = Session()
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(nightly_recompute, "create_session", return_value=session) as create, \
+                mock.patch.object(nightly_recompute, "run_silver") as silver:
+            with self.assertRaises(SystemExit):
+                nightly_recompute.main(["--cutoff", "2026-12-12T00:00:00Z"])
+        create.assert_not_called()
+        silver.assert_not_called()
+
     def test_skip_ml(self):
         _, calls, _ = self.run_driver(["--cutoff", "2026-12-12T00:00:00Z", "--skip-ml"])
         self.assertEqual([name for name, _ in calls], ["silver", "gold"])
@@ -82,7 +95,8 @@ class ManifestTests(unittest.TestCase):
         manifest = yaml.safe_load((ROOT / "infra/k8s/spark/nightly-recompute.yaml").read_text())
         spec = manifest["spec"]
         self.assertEqual(manifest["kind"], "ScheduledSparkApplication")
-        self.assertEqual((spec["schedule"], spec["concurrencyPolicy"]), ("17 1 * * *", "Forbid"))
+        self.assertEqual((spec["schedule"], spec["concurrencyPolicy"], spec["timeZone"]),
+                         ("17 1 * * *", "Forbid", "Etc/UTC"))
         template = spec["template"]
         self.assertTrue(template["mainApplicationFile"].endswith("spark/batch/nightly_recompute.py"))
         self.assertEqual(template["executor"]["instances"], 2)

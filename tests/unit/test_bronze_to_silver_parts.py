@@ -152,6 +152,18 @@ class SilverPartsTests(unittest.TestCase):
         self.run_part("batch")
         self.assertEqual(self.silver("encounters", *columns), expected)
 
+    def test_quarantined_handover_keeps_the_batch_row(self):
+        self.run_part("batch")
+        self.write_stream(handover_visit(legacy="not a time"))
+        self.run_part("stream")
+        self.assertEqual(self.silver("encounters", "encounter_id", "_source"),
+                         [("E000000001", "batch"), ("E000000002", "batch")])
+        self.assertIn("E000000001", [key for entity, key, _, source in self.quarantine()
+                                     if entity == "encounters" and source == "stream"])
+        self.run_part("batch")
+        self.assertEqual(self.silver("encounters", "encounter_id", "_source"),
+                         [("E000000001", "batch"), ("E000000002", "batch")])
+
     def test_colliding_non_handover_is_quarantined(self):
         self.run_part("batch")
         at = datetime(2026, 12, 11, 5, 0, tzinfo=timezone.utc)
