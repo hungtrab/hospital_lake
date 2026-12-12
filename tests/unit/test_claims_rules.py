@@ -3,21 +3,12 @@ import datetime as dt
 
 import pytest
 
+from tests.unit.claims_session import spark  # noqa: F401  (fixture)
 from spark.claims import rules
 
 STAY = dict(CNES="2077485", ESPEC="03", IDENT="1", CAR_INT="02", SEXO="3", COD_IDADE="4", IDADE="65",
             DT_INTER="20260310", DT_SAIDA="20260317", DIAG_PRINC="J189", DIAGSEC1="I10", DIAGSEC2="", PROC_SOLIC="0303140151",
             PROC_REA="0303140151", UTI_MES_TO="2", VAL_TOT="1234.50", VAL_UTI="500.00", COBRANCA="12", MORTE="0")
-
-
-@pytest.fixture(scope="module")
-def spark():
-    from pyspark.sql import SparkSession
-    session = (SparkSession.builder.master("local[1]").appName("claims-rules")
-               .config("spark.sql.ansi.enabled", "true").config("spark.sql.session.timeZone", "UTC")
-               .config("spark.ui.enabled", "false").config("spark.sql.shuffle.partitions", "1").getOrCreate())
-    yield session
-    session.stop()
 
 
 def typed(spark, **change):
