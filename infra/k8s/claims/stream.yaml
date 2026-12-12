@@ -66,7 +66,7 @@ spec:
     podSecurityContext:
       fsGroup: 185
   executor:
-    cores: 1
+    cores: 2                           # tidying the tables must not take the slots of the batches
     coreRequest: 500m
     memory: 1g
     memoryOverhead: 768m
