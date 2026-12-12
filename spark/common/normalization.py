@@ -40,6 +40,24 @@ DEPARTMENT_ALIASES = {
 }
 
 
+# Outpatient visits of the stream (generators/stream_generator/provincial.py,
+# hanoi_mix.py) name a Vietnamese specialty instead of a ward. The nightly
+# recompute files them under the ward that treats that specialty, following
+# hanoi_mix.inpatient_ward where it decides (trauma and surgery: SURGERY,
+# cardiology: CARDIOLOGY). An unlisted specialty stays as written so Silver
+# quarantines it as UNKNOWN_DEPARTMENT.
+SPECIALTY_DEPARTMENTS = {
+    "Cấp cứu": "EMERGENCY", "Phản vệ": "EMERGENCY",
+    "Tim mạch": "CARDIOLOGY", "Nội tim mạch": "CARDIOLOGY",
+    "Ngoại": "SURGERY", "Sản": "SURGERY", "Chấn thương": "SURGERY", "Mắt": "SURGERY",
+    "Răng hàm mặt": "SURGERY", "Tai mũi họng": "SURGERY",
+    **{name: "INTERNAL_MEDICINE" for name in (
+        "Nội", "Nội tổng hợp", "Nhi", "Mạn tính", "Tiêu hóa", "Nội tiết", "Nội tiết – đái tháo đường",
+        "Cơ xương khớp", "Thận – tiết niệu", "Hô hấp", "Thần kinh", "Da liễu", "Khám sức khỏe",
+        "Truyền nhiễm", "Ung bướu", "Huyết học", "Tiêm khớp", "Y học cổ truyền", "Khác")},
+}
+
+
 def canonical_department(column):
     """Spark Column: canonical department name, or null for unknown spellings.
 

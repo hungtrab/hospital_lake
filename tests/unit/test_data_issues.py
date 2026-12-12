@@ -22,6 +22,11 @@ class CodesTests(unittest.TestCase):
             produced.update(re.findall(r'\b[A-Z][A-Z_]{5,}\b', path.read_text(encoding='utf-8')))
         self.assertEqual(sorted(set(data_issues.CODES) - produced), [])
 
+    def test_every_listed_code_has_a_label_in_both_languages(self):
+        text = (ROOT / 'dashboard/hospital/static/i18n.js').read_text(encoding='utf-8')
+        for code in data_issues.CODES:
+            self.assertEqual(text.count(f'"issues.code.{code}"'), 2, code)
+
     def test_garbage_and_cascade_codes_are_not_listed(self):
         for code in ('INVALID_JSON', 'INVALID_VITAL', 'INVALID_HEART_RATE', 'UNKNOWN_ENCOUNTER',
                      'UNKNOWN_PATIENT', 'DUPLICATE_KEY', 'MISSING_EVENT_ID'):
@@ -36,10 +41,16 @@ class CodesTests(unittest.TestCase):
         self.assertIn("'$.event_type'", data_issues.STREAM_QUARANTINE)
         self.assertIn("'$.department'", data_issues.BATCH_QUARANTINE)
 
+    def test_silver_quarantine_rows_keep_their_part(self):
+        # The nightly recompute writes stream rows into silver.quarantine; they are labelled stream.
+        self.assertIn("coalesce(_source, 'batch')", data_issues.BATCH_QUARANTINE)
+        self.assertRegex(data_issues.BATCH_QUARANTINE, r"GROUP BY 2, 4, 5|GROUP BY 2, 3, 4, 5")
+        self.assertIn('KEY_EXISTS_IN_BATCH', data_issues.LOGIC)
+
     def test_logic_problems_are_one_group_per_code(self):
         # 27,936 batch encounters ending before they start must be one line, not 27,936.
         self.assertIn('ELSE NULL END', data_issues.BATCH_QUARANTINE)
-        self.assertIn('GROUP BY 2, 3, 5', data_issues.BATCH_QUARANTINE)
+        self.assertIn('GROUP BY 2, 3, 4, 5', data_issues.BATCH_QUARANTINE)
         self.assertIn('GROUP BY 2\n', data_issues.STREAM_REJECTED)
         self.assertIn('min(encounter_id)', data_issues.STREAM_REJECTED)
 

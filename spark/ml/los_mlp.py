@@ -30,6 +30,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from spark.common.schema_evolution import add_missing_columns
+
 
 LOG = logging.getLogger(__name__)
 JOB = "los_risk_mlp"
@@ -41,6 +43,9 @@ LAB_CODES = ("GLU", "HGB", "WBC", "NA", "K", "CREA", "LACT")
 VITALS = ("heart_rate", "spo2", "systolic_bp", "diastolic_bp", "temperature")
 NUMERIC = ("age",) + tuple(f"lab_{code}" for code in LAB_CODES) + VITALS
 HIDDEN_LAYERS = (16, 8)
+# Metrics on the stream visits of the test split alone (the nightly recompute adds them to Silver).
+STREAM_METRIC_COLUMNS = {"stream_test_rows": "BIGINT", "stream_mlp_auc": "DOUBLE", "stream_mlp_brier": "DOUBLE",
+                         "stream_baseline_auc": "DOUBLE"}
 
 
 def labelled_visits(encounters, patients, *, as_of):
@@ -57,6 +62,9 @@ def labelled_visits(encounters, patients, *, as_of):
     label = (F.when(discharged, (hours > LONG_STAY_HOURS).cast("double"))
              .when(hours > LONG_STAY_HOURS, F.lit(1.0)))   # still admitted: positive once past 72 h
     people = patients.select("patient_id", F.upper(F.trim("gender")).alias("gender"), "birth_year")
+    # Silver part of the visit; tables written before the column existed are batch only.
+    source = (F.coalesce(F.col("_source"), F.lit("batch")) if "_source" in encounters.columns
+              else F.lit("batch")).alias("_source")
     return (encounters
             .where(F.lower(F.trim("encounter_type")).isin(*BED_ENCOUNTER_TYPES)
                    & (F.col("admission_time") <= cutoff))
@@ -66,18 +74,22 @@ def labelled_visits(encounters, patients, *, as_of):
                     "department",
                     F.coalesce("gender", F.lit("UNKNOWN")).alias("gender"),
                     (F.year("admission_time") - F.col("birth_year")).cast("double").alias("age"),
-                    label.alias("label"))
+                    label.alias("label"), source)
             .where(F.col("label").isNotNull()))
 
 
-def sample_and_split(visits, *, seed, test_fraction, max_rows):
-    """Deterministic hash sample of at most about max_rows visits, then a hash train/test split."""
+def sample_and_split(visits, *, seed, test_fraction, max_rows, always_include=None):
+    """Deterministic hash sample of at most about max_rows visits, then a hash train/test split.
+
+    ``always_include``: a boolean Column; matching visits are kept whatever the sample.
+    """
     from pyspark.sql import functions as F
 
     total = visits.count()
     keep = min(1.0, max_rows / total) if total else 1.0
-    sampled = visits.where(F.pmod(F.xxhash64("encounter_id", F.lit(seed)), F.lit(1_000_000))
-                           < F.lit(int(round(keep * 1_000_000))))
+    hashed = (F.pmod(F.xxhash64("encounter_id", F.lit(seed)), F.lit(1_000_000))
+              < F.lit(int(round(keep * 1_000_000))))
+    sampled = visits.where(hashed if always_include is None else hashed | F.coalesce(always_include, F.lit(False)))
     test = F.pmod(F.xxhash64("encounter_id", F.lit(seed + 1)), F.lit(10_000)) < F.lit(int(round(test_fraction * 10_000)))
     return sampled.withColumn("split", F.when(test, F.lit("test")).otherwise(F.lit("train"))), total
 
@@ -155,6 +167,25 @@ def baseline_rates(train):
                train.groupBy("encounter_type").agg(F.avg("label").alias("rate")).collect()}
     overall = float(train.agg(F.avg("label")).first()[0])
     return {"by_type_department": by_pair, "by_type": by_type, "overall": overall}
+
+
+def stream_metrics(scored):
+    """AUC and Brier on the stream visits of the test split; None where they are undefined."""
+    from pyspark.ml.evaluation import BinaryClassificationEvaluator
+    from pyspark.sql import functions as F
+
+    test = scored.where((F.col("split") == "test") & (F.col("_source") == "stream"))
+    row = test.agg(F.count(F.lit(1)).alias("rows"), F.countDistinct("label").alias("labels"),
+                   F.avg((F.col("mlp_probability") - F.col("label")) ** 2).alias("brier")).first()
+    both = row.labels == 2
+
+    def auc(score):
+        return float(BinaryClassificationEvaluator(rawPredictionCol=score, labelCol="label",
+                                                   metricName="areaUnderROC").evaluate(test)) if both else None
+
+    return dict(stream_test_rows=int(row.rows), stream_mlp_auc=auc("mlp_probability"),
+                stream_mlp_brier=float(row.brier) if row.rows else None,
+                stream_baseline_auc=auc("baseline_probability"))
 
 
 def classification_metrics(frame, score):
@@ -261,9 +292,11 @@ def run(spark, args, run_id):
     started = time.monotonic()
     silver = {name: spark.table(f"{args.catalog}.silver.{name}")
               for name in ("encounters", "patients", "lab_results", "vitals")}
+    # Every stream visit is trained on, so the nightly model really sees the new data.
     visits, labelled_total = sample_and_split(
         labelled_visits(silver["encounters"], silver["patients"], as_of=args.as_of),
-        seed=args.seed, test_fraction=args.test_fraction, max_rows=args.max_rows)
+        seed=args.seed, test_fraction=args.test_fraction, max_rows=args.max_rows,
+        always_include=F.col("_source") == "stream")
     frame = with_first_measurements(visits, silver["lab_results"], silver["vitals"]).cache()
     counts = {row["split"]: row["count"] for row in frame.groupBy("split").count().collect()}
     if counts.get("train", 0) < 50 or counts.get("test", 0) < 10:
@@ -282,6 +315,7 @@ def run(spark, args, run_id):
         F.lit(baseline["overall"]))).cache()
     metrics = {"mlp": classification_metrics(scored, "mlp_probability"),
                "baseline": classification_metrics(scored, "baseline_probability")}
+    stream = stream_metrics(scored)
     test_by_type = {row.encounter_type: {"visits": row.visits, "long_stay_rate": float(row.rate)} for row in
                     scored.groupBy("encounter_type").agg(F.count(F.lit(1)).alias("visits"),
                                                          F.avg("label").alias("rate")).collect()}
@@ -297,19 +331,22 @@ def run(spark, args, run_id):
     ddl = next(part.strip() for part in DDL.read_text(encoding="utf-8").split(";")
                if f"iceberg.gold.{TABLE} (" in part)
     spark.sql(ddl.replace("iceberg.gold.", f"{args.catalog}.gold."))
+    add_missing_columns(spark, f"{args.catalog}.gold.{TABLE}", STREAM_METRIC_COLUMNS)
     row = spark.createDataFrame([(
         run_id, LONG_STAY_HOURS, counts["train"], counts["test"], baseline["overall"],
         metrics["mlp"]["auc"], metrics["mlp"]["accuracy"], metrics["mlp"]["brier"],
         metrics["baseline"]["auc"], metrics["baseline"]["accuracy"], metrics["baseline"]["brier"],
-        json.dumps(layers), json.dumps(model, separators=(",", ":")))],
+        json.dumps(layers), json.dumps(model, separators=(",", ":")), *stream.values())],
         "model_run_id string, long_stay_hours double, train_rows long, test_rows long, positive_rate double, "
         "mlp_auc double, mlp_accuracy double, mlp_brier double, baseline_auc double, baseline_accuracy double, "
-        "baseline_brier double, layers string, model_json string")
+        "baseline_brier double, layers string, model_json string, "
+        + ", ".join(f"{name} {kind.lower()}" for name, kind in STREAM_METRIC_COLUMNS.items()))
     row.withColumn("trained_at", F.current_timestamp()).writeTo(f"{args.catalog}.gold.{TABLE}").append()
     frame.unpersist()
     scored.unpersist()
     return dict(job=JOB, model_run_id=run_id, labelled_visits=labelled_total, split_rows=counts,
-                layers=layers, metrics=metrics, test_by_type=test_by_type, export_check=parity,
+                layers=layers, metrics=metrics, stream_metrics=stream, test_by_type=test_by_type,
+                export_check=parity,
                 as_of=args.as_of.isoformat() + "Z", seed=args.seed, max_rows=args.max_rows,
                 duration_seconds=round(time.monotonic() - started, 2))
 

@@ -269,12 +269,8 @@ def apply_comments(spark, catalog):
             LOG.warning("job=silver_to_gold comment skipped: %s", str(exc).splitlines()[0])
     LOG.info("job=silver_to_gold comments_applied=%d", applied)
 
-def main(argv=None):
-    from pyspark.sql import functions as F
-
-    from spark.common.config import SparkConfig
-    from spark.common.iceberg import create_spark_session
-
+def parse_args(argv=None):
+    """Command-line options (defaults from the GOLD_* environment), validated; no Spark needed."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", default="iceberg")
     parser.add_argument("--as-of", default=os.environ.get("GOLD_AS_OF"), required=False)
@@ -290,49 +286,68 @@ def main(argv=None):
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", args.catalog):
         parser.error("--catalog must be a simple SQL identifier")
     try:
-        fixed = parse_capacities(args.bed_capacities) if args.bed_capacities else None
-        ratios = None if fixed else parse_beds_per_1000(args.beds_per_1000_patients)
+        args.fixed = parse_capacities(args.bed_capacities) if args.bed_capacities else None
+        args.ratios = None if args.fixed else parse_beds_per_1000(args.beds_per_1000_patients)
     except ValueError as exc:
         parser.error(str(exc))
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    return args
+
+
+def run(spark, args):
+    """Rebuild every Gold table from Silver in an existing session; returns the row counts."""
+    from pyspark.sql import functions as F
+
     started = time.monotonic()
+    spark.conf.set("spark.sql.session.timeZone", "UTC")
+    silver = {name: spark.table(f"{args.catalog}.silver.{name}")
+              for name in ("encounters", "lab_results", "bed_events")}
+    inputs = {name: frame.count() for name, frame in silver.items()}
+    if args.fixed:
+        capacities = args.fixed
+    else:
+        patients = spark.table(f"{args.catalog}.silver.patients").count()
+        capacities = scaled_capacities(args.ratios, patients)
+        LOG.info("job=silver_to_gold patients=%d beds_per_1000=%s", patients, args.ratios)
+    LOG.info("job=silver_to_gold bed_capacities=%s timezone=%s", capacities, args.timezone)
+    gold = build_gold(spark, silver["encounters"], silver["lab_results"],
+                      silver["bed_events"], as_of=args.as_of, capacities=capacities,
+                      local_timezone=args.timezone)
+    ddl = DDL.read_text(encoding="utf-8").replace("iceberg.gold.", f"{args.catalog}.gold.")
+    spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {args.catalog}.gold")
+    for statement in ddl.split(";"):
+        if statement.strip():
+            spark.sql(statement.strip())
+    # Tables created before a column was added get it here (additive, readers select by name).
+    for name in TABLES:
+        existing = set(spark.table(f"{args.catalog}.gold.{name}").columns)
+        for field in gold[name].schema.fields:
+            if field.name not in existing:
+                spark.sql(f"ALTER TABLE {args.catalog}.gold.{name} ADD COLUMN {field.name} "
+                          f"{field.dataType.simpleString()}")
+    outputs = {}
+    for name in TABLES:
+        outputs[name] = gold[name].count()
+        gold[name].writeTo(f"{args.catalog}.gold.{name}").overwrite(F.lit(True))
+        LOG.info("job=silver_to_gold table=%s output_rows=%d as_of=%s", name, outputs[name], args.as_of)
+    apply_comments(spark, args.catalog)
+    duration = time.monotonic() - started
+    LOG.info("job=silver_to_gold input_rows=%s invalid_rows=0 duplicate_rows=0 duration_seconds=%.2f",
+             inputs, duration)
+    return dict(job="silver_to_gold", as_of=args.as_of, input_rows=inputs, output_rows=outputs,
+                duration_seconds=round(duration, 2))
+
+
+def main(argv=None):
+    from spark.common.config import SparkConfig
+    from spark.common.iceberg import create_spark_session
+
+    args = parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     # Same env-driven session as the Bronze/Silver jobs; spark-submit --conf values
     # (scripts/run_gold.py) are kept and match SparkConfig.from_env().
     spark = create_spark_session("hospital-lake-gold", SparkConfig.from_env())
     try:
-        spark.conf.set("spark.sql.session.timeZone", "UTC")
-        silver = {name: spark.table(f"{args.catalog}.silver.{name}")
-                  for name in ("encounters", "lab_results", "bed_events")}
-        inputs = {name: frame.count() for name, frame in silver.items()}
-        if fixed:
-            capacities = fixed
-        else:
-            patients = spark.table(f"{args.catalog}.silver.patients").count()
-            capacities = scaled_capacities(ratios, patients)
-            LOG.info("job=silver_to_gold patients=%d beds_per_1000=%s", patients, ratios)
-        LOG.info("job=silver_to_gold bed_capacities=%s timezone=%s", capacities, args.timezone)
-        gold = build_gold(spark, silver["encounters"], silver["lab_results"],
-                          silver["bed_events"], as_of=args.as_of, capacities=capacities,
-                          local_timezone=args.timezone)
-        ddl = DDL.read_text(encoding="utf-8").replace("iceberg.gold.", f"{args.catalog}.gold.")
-        spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {args.catalog}.gold")
-        for statement in ddl.split(";"):
-            if statement.strip():
-                spark.sql(statement.strip())
-        # Tables created before a column was added get it here (additive, readers select by name).
-        for name in TABLES:
-            existing = set(spark.table(f"{args.catalog}.gold.{name}").columns)
-            for field in gold[name].schema.fields:
-                if field.name not in existing:
-                    spark.sql(f"ALTER TABLE {args.catalog}.gold.{name} ADD COLUMN {field.name} "
-                              f"{field.dataType.simpleString()}")
-        for name in TABLES:
-            rows = gold[name].count()
-            gold[name].writeTo(f"{args.catalog}.gold.{name}").overwrite(F.lit(True))
-            LOG.info("job=silver_to_gold table=%s output_rows=%d as_of=%s", name, rows, args.as_of)
-        apply_comments(spark, args.catalog)
-        LOG.info("job=silver_to_gold input_rows=%s invalid_rows=0 duplicate_rows=0 duration_seconds=%.2f",
-                 inputs, time.monotonic() - started)
+        run(spark, args)
     finally:
         spark.stop()
 

@@ -15,6 +15,7 @@ can actually be demonstrated. All data is synthetic.
 | Spark (Spark Operator) | driver/executors share a node-local volume | no shared volume: streaming checkpoints at `s3a://warehouse/_checkpoints/realtime`, batch landing at `s3a://warehouse/_landing` (MinIO through Hadoop S3A) |
 | Website | Cloudflare Worker on the VPS | nginx gateway (2 replicas) + `hospital-api`, Google HTTPS load balancer, Google-managed certificate |
 | Hourly Gold job | `live-batch` loop container | Kubernetes CronJob `live-daily-gold` |
+| Nightly recompute | — | `ScheduledSparkApplication` `nightly-recompute`, 01:17 UTC (`make gke-schedule-nightly`; one run now: `make gke-nightly`) |
 | Images | `kind load` | pushed to Artifact Registry; project images use `imagePullPolicy: Always` |
 
 `scripts/gke.py` holds everything GKE-specific (cluster lifecycle, image push,
@@ -75,6 +76,26 @@ the API (`tests/integration/test_web_gateway.py`).
 The simulator starts paused; **Bật mô phỏng** on the site (or a POST to
 `/api/simulation`) enables it. It replays the `bach-mai-v1` profile in real
 time from `SIM_START_DATE`.
+
+## Nightly recompute
+
+`spark/batch/nightly_recompute.py` rebuilds the stream part of Silver
+(`_source = 'stream'`) from `bronze.stream_events_raw` up to 00:00 UTC, then
+batch Gold with that cutoff, then the long-stay model, in one Spark session.
+
+The first run after this change also labels every existing Silver row
+`_source = 'batch'` (one copy-on-write UPDATE per table; all Silver is
+rewritten once, and the old files stay until snapshot expiry). Run it once by
+hand and watch it before installing the schedule:
+
+```bash
+make gke-nightly             # one run now (cutoff 00:00 UTC today), then the Trino views
+make gke-schedule-nightly    # ScheduledSparkApplication nightly-recompute, 01:17 UTC daily
+kubectl -n hospital-lake get scheduledsparkapplication,sparkapplication
+```
+
+The driver logs one JSON line per step (`job=nightly_recompute`, `step`,
+`duration_seconds`, rows per entity, handed-over visits, Gold rows, model run).
 
 ## Measured on 2026-12-05 (evidence in `artifacts/gke/`)
 

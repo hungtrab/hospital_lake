@@ -122,6 +122,15 @@ test('texts make no claim the pipeline does not do', () => {
   }
 });
 
+test('both scripts say the batch layer rebuilds the stream part every day', () => {
+  // spark/batch/nightly_recompute.py: ScheduledSparkApplication nightly-recompute, 01:17 UTC = 08:17 in Vietnam.
+  const daily = {en: /Every day at 08:17/, vi: /Mỗi ngày lúc 08:17/};
+  for (const [lang, text] of Object.entries(FLOW_TEXT)) {
+    assert.match(text.batch[0].what, daily[lang]);
+    assert.match(text.speed[7].what, daily[lang]);
+  }
+});
+
 test('speed step 4 has three branches, C is bad', () => {
   const step = FLOW_SCRIPT.speed[3];
   assert.ok(step.A && step.B && step.C);

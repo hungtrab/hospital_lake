@@ -31,7 +31,7 @@ k8s-up: k8s-tools k8s-image
 # GKE_ENV holds the project id, web host and generated secrets; keep it private.
 GKE_ENV ?= results/gke/gke.env
 GKE_K8S = HOSPITAL_K8S_TARGET=gke $(PYTHON) -m scripts.k8s --env-file $(GKE_ENV)
-.PHONY: gke-up gke-status gke-batch gke-stream gke-mongo-backfill gke-compact gke-gold gke-ml gke-smoke gke-produce gke-pause gke-resume gke-delete
+.PHONY: gke-up gke-status gke-batch gke-stream gke-mongo-backfill gke-compact gke-gold gke-ml gke-schedule-nightly gke-nightly gke-smoke gke-produce gke-pause gke-resume gke-delete
 # The deploy pushes local images, so build all five first (never push stale ones).
 .PHONY: gke-images
 gke-images: k8s-image
@@ -64,6 +64,11 @@ gke-gold:
 # Long-stay MLP and its baseline on a hash sample of Silver (spark/ml/los_mlp.py).
 gke-ml:
 	$(GKE_K8S) ml --executors $(K8S_EXECUTORS)
+# Nightly recompute (spark/batch/nightly_recompute.py): install the 01:17 UTC schedule, or run it once now.
+gke-schedule-nightly:
+	$(GKE_K8S) schedule-nightly --executors $(K8S_EXECUTORS)
+gke-nightly:
+	$(GKE_K8S) nightly --executors $(K8S_EXECUTORS)
 gke-smoke:
 	$(GKE_K8S) smoke
 gke-produce:
@@ -530,7 +535,11 @@ live-check:
 k8s-recovery:
 	$(PYTHON) -m scripts.k8s_recovery --rate $(K8S_RATE)
 
-.PHONY: stream-clinical test-clinical-stream test-clinical-kafka
+.PHONY: stream-clinical test-clinical-stream test-clinical-kafka test-silver-parts
+
+# Silver batch/stream parts on a local Iceberg catalog; needs its own JVM (Iceberg runtime from Maven).
+test-silver-parts:
+	RUN_ICEBERG_TESTS=1 PYSPARK_PYTHON=$$(command -v $(PYTHON)) PYSPARK_DRIVER_PYTHON=$$(command -v $(PYTHON)) $(PYTHON) -m pytest tests/unit/test_bronze_to_silver_parts.py -q
 
 stream-clinical:
 	$(PYTHON) -m spark.streaming.clinical_metrics --state-dir "$(CLINICAL_STATE_DIR)" $(CLINICAL_ARGS)
