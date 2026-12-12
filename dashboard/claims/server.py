@@ -24,7 +24,8 @@ from spark.common.clickhouse import ClickHouse
 from spark.common.trino import query
 
 LOG = logging.getLogger(__name__)
-EVENTS = "hospital.stay_events FINAL"
+# The alias keeps a column apart from a result of the same name: ClickHouse prefers the result in WHERE.
+EVENTS = "hospital.stay_events AS e FINAL"
 COUNTED = "outcome IN ('ACCEPTED', 'LATE')"
 
 
@@ -165,19 +166,19 @@ class Application:
             minutes = self.clickhouse.rows(
                 "SELECT toString(toStartOfMinute(sent_at)) AS minute, count() AS events, "
                 "countIf(outcome != 'ACCEPTED') AS faults "
-                f"FROM {EVENTS} WHERE sent_at > now64() - INTERVAL 30 MINUTE GROUP BY minute")
+                f"FROM {EVENTS} WHERE e.sent_at > now64() - INTERVAL 30 MINUTE GROUP BY minute")
             latest = self.clickhouse.rows(
                 "SELECT kafka_partition AS partition, kafka_offset AS offset, event_type, toString(event_day) AS event_day, "
                 "outcome, reasons, stay_id, hospital, specialty, "
                 "urgent, sex, age, diagnosis, diagnosis_group, stay_days, ending, died, toString(sent_at) AS sent_at, "
-                f"toString(processed_at) AS processed_at FROM {EVENTS} ORDER BY sent_at DESC LIMIT 40")
+                f"toString(processed_at) AS processed_at FROM {EVENTS} ORDER BY e.sent_at DESC LIMIT 40")
             recent = self.clickhouse.rows(f"SELECT toString(sent_at) AS sent_at, outcome FROM {EVENTS} "
-                                          "WHERE sent_at > now64() - INTERVAL 10 MINUTE ORDER BY sent_at DESC LIMIT 400")
+                                          "WHERE e.sent_at > now64() - INTERVAL 10 MINUTE ORDER BY e.sent_at DESC LIMIT 400")
             totals = {r["outcome"]: int(r["events"]) for r in self.clickhouse.rows(
                 f"SELECT outcome, count() AS events FROM {EVENTS} GROUP BY outcome")}
             delay = self.clickhouse.rows(
                 "SELECT quantile(0.5)(dateDiff('millisecond', sent_at, processed_at)) / 1000 AS seconds "
-                f"FROM {EVENTS} WHERE sent_at > now64() - INTERVAL 10 MINUTE")
+                f"FROM {EVENTS} WHERE e.sent_at > now64() - INTERVAL 10 MINUTE")
             for row in latest:
                 row["diagnosis_name"] = self.name("diagnosis", row["diagnosis"]) if row["diagnosis"] else ""
                 row["hospital_name"] = self.name("hospital", row["hospital"]) if row["hospital"] else ""
@@ -230,8 +231,8 @@ class Application:
             result = views.compare_faults(faults, decided, time.time())
             natural: dict[str, int] = {}
             for row in decided:
-                if (row["kafka_partition"], row["kafka_offset"]) not in known and row["outcome"] != "ACCEPTED":
-                    for reason in row["reasons"] or [row["outcome"]]:
+                if (row["kafka_partition"], row["kafka_offset"]) not in known and row["outcome"] == "REJECTED":
+                    for reason in row["reasons"]:
                         natural[reason] = natural.get(reason, 0) + 1
             order = {kind: i for i, kind in enumerate(FAULTS)}
             return dict(result, faults=result["faults"][:60], kinds=sorted(result["kinds"], key=lambda k: order[k["kind"]]),
@@ -252,7 +253,7 @@ class Application:
         rows = self.clickhouse.rows(
             "SELECT event_id, event_type, toString(event_day) AS event_day, outcome, reasons, hospital, specialty, urgent, sex, "
             "age, diagnosis, stay_days, procedure_code, icu_days, cost, ending, died, toString(sent_at) AS sent_at "
-            f"FROM {EVENTS} WHERE stay_id = '{stay_id}' ORDER BY sent_at LIMIT 20")
+            f"FROM {EVENTS} WHERE stay_id = '{stay_id}' ORDER BY e.sent_at LIMIT 20")
         for row in rows:
             row.update({f"{field}_name": self.name(kind, row[column]) if row[column] else "" for field, kind, column in
                         (("diagnosis", "diagnosis", "diagnosis"), ("hospital", "hospital", "hospital"),
