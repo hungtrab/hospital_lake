@@ -515,7 +515,13 @@ class Application:
             rows=self.sql(f"""SELECT CAST({DAY_SQL} AS VARCHAR),count_if(event_type='ADMISSION' AND event_id NOT LIKE 'HO-%'),count_if(event_type='DISCHARGE')
                 FROM iceberg.silver.realtime_events WHERE event_time >= TIMESTAMP '{utc_stamp(since)} UTC'{fast}
                 GROUP BY 1 ORDER BY 1 DESC LIMIT 14""")
-            return [dict(date=r[0],admissions=r[1],discharges=r[2]) for r in rows]
+            days={r[0]:r for r in rows}
+            try:  # Lambda: batch Gold answers the days it has computed, the live ledger the days after
+                days.update({r[0]:r for r in self.sql(f"""SELECT CAST(date AS VARCHAR),sum(admissions),sum(discharges)
+                    FROM iceberg.gold.department_daily_metrics WHERE date >= DATE '{since:%Y-%m-%d}' GROUP BY 1""")})
+            except Exception:  # noqa: BLE001 - no batch run yet: the live days are still right
+                LOG.exception('batch Gold unavailable for the 14-day chart')
+            return [dict(date=d,admissions=days[d][1],discharges=days[d][2]) for d in sorted(days,reverse=True)[:14]]
         return self.cached('history',load,ttl=60,stale=True)
 
     def gold(self):
