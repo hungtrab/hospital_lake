@@ -56,6 +56,12 @@ def test_stay_ids_of_real_and_broken_stays_are_accepted():
     assert views.stay_id("RDSP2604-12-fault3") == "RDSP2604-12-fault3"
 
 
+def test_a_stay_of_the_batch_leads_back_to_its_published_row():
+    assert views.source_row("RDSP2603-100267") == ("RDSP2603.dbc", 100267)
+    with pytest.raises(ValueError):
+        views.source_row("RDSP2603-1' OR '1'='1")
+
+
 def test_the_gateway_lets_exactly_the_api_paths_through():
     import re
     from pathlib import Path

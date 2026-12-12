@@ -568,7 +568,7 @@ k8s-recovery:
 
 # Silver batch/stream parts and live compaction on a local Iceberg catalog; each file needs its own JVM.
 test-silver-parts:
-	for test in tests/unit/test_bronze_to_silver_parts.py tests/unit/test_compact_live.py; do \
+	for test in tests/unit/test_bronze_to_silver_parts.py tests/unit/test_compact_live.py tests/unit/test_claims_stream_tables.py; do \
 	  RUN_ICEBERG_TESTS=1 PYSPARK_PYTHON=$$(command -v $(PYTHON)) PYSPARK_DRIVER_PYTHON=$$(command -v $(PYTHON)) $(PYTHON) -m pytest $$test -q || exit 1; \
 	done
 

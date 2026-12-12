@@ -9,6 +9,19 @@ PATIENCE = 120                     # seconds a fault may take from Kafka to Clic
 _STAY = re.compile(r"RD[A-Z]{2}[0-9]{4}-[0-9]{1,9}(-fault[0-9]{1,9})?")
 
 
+# The columns that show best what cleaning does to a stay.
+TRACE_SOURCE = ("ESPEC", "SEXO", "COD_IDADE", "IDADE", "DT_INTER", "DT_SAIDA", "DIAG_PRINC", "MORTE")
+TRACE_NAMES = ("stay_id", "specialty", "sex", "age", "admitted_on", "discharged_on", "stay_days", "diagnosis", "died")
+TRACE_SILVER = ("stay_id, specialty, sex, age, CAST(admitted_on AS varchar), CAST(discharged_on AS varchar), stay_days, "
+                "diagnosis, died")
+
+
+def source_row(stay: str) -> tuple[str, int]:
+    """The published file and row a stay of the batch came from."""
+    file, row = stay_id(stay).split("-")
+    return file + ".dbc", int(row)
+
+
 def stay_id(text: str) -> str:
     text = (text or "").strip()
     if not _STAY.fullmatch(text):
