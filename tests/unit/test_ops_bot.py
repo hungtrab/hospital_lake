@@ -359,3 +359,18 @@ def test_install_needs_both_settings(tmp_path):
     with pytest.raises(ValueError, match="TELEGRAM_ALLOWED_USER_IDS") as error:
         k8s.ops_bot(secret)
     assert "abc" not in str(error.value)
+
+
+def test_alert_that_reached_nobody_is_sent_again():
+    bot, telegram, _ = make_bot()
+    down = bot_module.TelegramError("sendMessage: HTTP 400 chat not found")
+
+    def unreachable(method, **body):
+        raise down
+    bot.telegram = unreachable
+    bot.tick(NOW)
+    bot.tick(NOW+200)
+    bot.telegram = telegram
+    bot.tick(NOW+230)
+    bot.tick(NOW+260)
+    assert [m for m, _ in telegram.calls] == ["sendMessage"] and "Trino" in telegram.texts()[0]

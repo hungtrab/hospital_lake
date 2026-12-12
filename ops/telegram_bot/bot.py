@@ -1,4 +1,4 @@
-"""BotHospital: tells the operators on Telegram what is broken and restarts it on request.
+"""Telegram ops bot (@Hospital_lake_bot): tells the operators on Telegram what is broken and restarts it on request.
 
     TELEGRAM_BOT_TOKEN, TELEGRAM_ALLOWED_USER_IDS (comma separated)   Secret ops-bot-telegram
     python -m ops.telegram_bot.bot
@@ -113,6 +113,8 @@ class Bot:
             sent = self.send(user, text, buttons(problem))
             if sent:
                 event.messages[str(user)] = sent["message_id"]
+        if not event.messages:  # nobody was told: the next check tries again
+            self.incidents.undelivered(event.key)
 
     def recovered(self, event, now):
         for user in sorted(self.allowed):
