@@ -133,6 +133,21 @@ make gke-ml                 # GKE, on the existing Silver tables
 make gke-schedule-nightly   # GKE: install the daily stream Silver -> Gold -> model run
 ```
 
+## Measured on GKE with real admissions (2026-12-12)
+
+552,499 labelled admissions, of which 156,780 for training and 43,519 for testing (43.7 % long stays in
+training); 181 s with 2 executors, model run `d6a881dc0f16`, layers 38, 16, 8, 2.
+
+| Test admissions (43,519) | ROC AUC | Accuracy at 0.5 | Brier score |
+|---|---|---|---|
+| MLP | 0.834 | 0.750 | 0.164 |
+| Rate of the same visit type and department | 0.701 | 0.671 | 0.209 |
+
+The MLP is better than the baseline on all three. It is a little below the group averages with the full
+three-character code in the table above (0.847), which were computed on a different test split. No live
+visit was in the test split yet. For a 70-year-old woman in internal medicine it gives 69 % for an urgent
+pneumonia (J18.9) and 2 % for a planned hernia repair (K40.9); the baseline gives 48 % for both.
+
 ## Earlier runs on uniform synthetic data
 
 Until 2026-12-12 the history came from the uniform generator and the inputs were labs and vital

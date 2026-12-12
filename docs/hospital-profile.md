@@ -1,3 +1,9 @@
+> **Từ 12/12/2026 hệ thống trên GKE dùng hồ sơ `sao-paulo-v1`**: ca nhập viện sao lại ca thật đã ẩn danh của
+> mười bệnh viện công ở bang São Paulo, Brazil (DATASUS, SIH/SUS, 1/2025–6/2026). Ngày, tuổi, giới tính, chẩn
+> đoán, khoa, cấp cứu hay theo lịch và số ngày nằm là thật; tên, giờ đến, xét nghiệm, sinh hiệu, phòng, giường là mô
+> phỏng. Đây không phải số liệu của bệnh viện Việt Nam. Xem `docs/data-model.md`. Phần dưới mô tả hồ sơ
+> `bach-mai-v1` dùng trước đó (vẫn chạy được, là mặc định khi không có dữ liệu São Paulo).
+
 # Bạch Mai · 78 Giải Phóng, Hà Nội
 
 HospitalLake mô phỏng dòng người bệnh theo quy mô Bệnh viện Bạch Mai. Báo cáo năm 2025 của bệnh viện công bố gần 1,94 triệu lượt khám, hơn 263.000 lượt điều trị nội trú và thời gian điều trị trung bình 4,89 ngày. Mô hình dùng trung bình 5.315 lượt/ngày, xác suất nhập viện gần đúng 263.000/1.940.000 ≈ 13,6% và thời gian nằm viện theo phân phối tam giác từ 1 đến 9 ngày, trung bình 4,89 ngày. Số liệu tổng hợp năm dùng để hiệu chỉnh các lượt giả lập. [Báo cáo hoạt động năm 2025](https://bachmai.gov.vn/bai-viet/bach-mai-2026-vuon-minh-trong-ky-nguyen-moi-kien-tao-tuong-lai-y-hoc-viet-nam?id=d62b0ce8-04a8-4783-a9bb-71bb19586aa1) · [Địa chỉ cơ sở Hà Nội](https://bachmai.gov.vn/bai-viet/10-su-kien-tieu-bieu-cua-benh-vien-bach-mai-nam-2024-9782?id=dfe49219-9bcc-b809-531a-81c11805bad2).
