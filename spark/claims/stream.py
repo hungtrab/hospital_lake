@@ -23,7 +23,6 @@ if __package__ in (None, ""):
 from spark.claims import rules
 
 LOG = logging.getLogger(__name__)
-ROOT = Path(__file__).resolve().parents[2]
 EVENT_TYPES = ("ADMISSION", "DISCHARGE")
 LATE_DAYS = 2                      # partitions can lag a day behind each other; two days is late
 BRONZE, SILVER, QUARANTINE = ("iceberg.bronze.stay_events_raw", "iceberg.silver.stay_events",
@@ -200,7 +199,7 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     checkpoint = os.environ["CLAIMS_CHECKPOINT_LOCATION"]
     client, mongo = ClickHouse(), mongo_store.settings("writer")
-    client.execute((ROOT / "sql/clickhouse/create_stay_events.sql").read_text(encoding="utf-8").strip().rstrip(";"))
+    client.rows("SELECT event_id FROM hospital.stay_events LIMIT 1")     # created by the administrator, not by the stream
     if mongo:
         connection = mongo_store.connect(mongo)
         try:

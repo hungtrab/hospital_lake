@@ -211,7 +211,8 @@ def configure(settings):
                 type='Opaque',stringData={key:settings[key] for key in keys})])
     configmap('minio-bootstrap', {'bootstrap.sh':(ROOT/'infra/docker/minio/bootstrap.sh').read_text()})
     configmap('clickhouse-bootstrap', {'bootstrap.sh':(ROOT/'infra/docker/clickhouse/bootstrap.sh').read_text(),
-                                      'schema.sql':(ROOT/'sql/clickhouse/live_schema.sql').read_text()})
+                                      'schema.sql':'\n'.join((ROOT/'sql/clickhouse'/name).read_text()
+                                                               for name in ('live_schema.sql','create_stay_events.sql'))})
     configmap('clickhouse-metrics', {'prometheus.xml':(ROOT/'infra/k8s/clickhouse/prometheus.xml').read_text(),
                                     'system-logs.xml':(ROOT/'infra/docker/clickhouse/system-logs.xml').read_text()})
     configmap('mongodb-init', {'create-users.js':(ROOT/'infra/docker/mongodb/create-users.js').read_text()})
