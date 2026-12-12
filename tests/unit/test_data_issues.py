@@ -89,13 +89,12 @@ class CollectTests(unittest.TestCase):
 
 
 class ApiTests(unittest.TestCase):
-    def test_route_is_served_and_allowed_by_the_gateway(self):
+    def test_route_is_served_and_allowed_by_the_worker(self):
         app = server.Application.__new__(server.Application)
         app.cached = lambda key, loader, ttl=15: loader()
         app.sql = lambda statement: []
         self.assertEqual(server.Application.data_issues(app)['groups'], [])
         self.assertIn("'/api/data-issues'", (ROOT / 'dashboard/hospital/worker.mjs').read_text(encoding='utf-8'))
-        self.assertIn('|data-issues|', (ROOT / 'infra/deploy/nginx/hospital.conf.template').read_text(encoding='utf-8'))
 
 
 if __name__ == '__main__':

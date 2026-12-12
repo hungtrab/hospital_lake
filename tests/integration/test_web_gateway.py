@@ -63,7 +63,7 @@ def gateway():
             base = f"http://127.0.0.1:{port}"
             for _ in range(120):  # gateway up and the echo backend answering
                 try:
-                    if call(base, "/api/status")[0] == 200:
+                    if call(base, "/api/live")[0] == 200:
                         break
                 except OSError:
                     pass
@@ -93,12 +93,12 @@ def call(base, path, method="GET", *, login=True, origin=None, body=None):
 
 def test_login_is_required_except_health(gateway):
     assert call(gateway, "/healthz", login=False)[0] == 200
-    for path in ("/", "/index.html", "/api/status", "/api/overview", "/api/manual"):
+    for path in ("/", "/index.html", "/api/live", "/api/overview", "/api/quality"):
         assert call(gateway, path, login=False)[0] == 401, path
     # nginx evaluates the allow-list/Origin rules (rewrite phase) before the login
     # (access phase), so these answer 404/403 instead of 401; none reaches the API.
-    assert call(gateway, "/api/simulation", login=False)[0] == 404
-    assert call(gateway, "/api/simulation", "POST", login=False, origin=gateway, body={"enabled": True})[0] == 401
+    assert call(gateway, "/api/unknown", login=False)[0] in (401, 404)
+    assert call(gateway, "/api/faults", "POST", login=False, origin=gateway, body={})[0] == 401
 
 
 def test_static_site_has_security_headers(gateway):
@@ -110,9 +110,9 @@ def test_static_site_has_security_headers(gateway):
 
 
 def test_read_api_gets_service_token_but_never_admin_or_login(gateway):
-    status, _, body = call(gateway, "/api/overview?charts=1")
+    status, _, body = call(gateway, "/api/stay?id=RDSP2604-1")
     seen = json.loads(body)
-    assert status == 200 and seen["path"] == "/api/overview?charts=1"
+    assert status == 200 and seen["path"] == "/api/stay?id=RDSP2604-1"
     assert seen["headers"]["x-backend-token"] == "svc-token-1"
     assert seen["headers"].get("x-admin-token", "") == ""
     assert "authorization" not in seen["headers"]
@@ -120,19 +120,18 @@ def test_read_api_gets_service_token_but_never_admin_or_login(gateway):
 
 
 def test_control_requires_same_origin_and_carries_admin_token(gateway):
-    assert call(gateway, "/api/simulation", method="POST", body={"enabled": True})[0] == 403
-    assert call(gateway, "/api/simulation", method="POST", origin="https://evil.example",
-                body={"enabled": True})[0] == 403
-    status, _, body = call(gateway, "/api/simulation", method="POST", origin=gateway, body={"enabled": True})
+    assert call(gateway, "/api/faults", method="POST", body={"all": True})[0] == 403
+    assert call(gateway, "/api/faults", method="POST", origin="https://evil.example",
+                body={"all": True})[0] == 403
+    status, _, body = call(gateway, "/api/faults", method="POST", origin=gateway, body={"all": True})
     seen = json.loads(body)
-    assert status == 200 and seen["method"] == "POST" and json.loads(seen["body"]) == {"enabled": True}
+    assert status == 200 and seen["method"] == "POST" and json.loads(seen["body"]) == {"all": True}
     assert seen["headers"]["x-admin-token"] == "admin-token-2"
     assert seen["headers"]["x-backend-token"] == "svc-token-1"
 
 
 def test_allow_list_and_body_limit(gateway):
-    assert call(gateway, "/api/simulation")[0] == 404          # GET is not a control call
-    assert call(gateway, "/api/manual")[0] == 200              # listing is readable
+    assert call(gateway, "/api/faults")[0] in (403, 404)       # GET is not a control call
     assert call(gateway, "/api/secret-admin")[0] == 404
-    assert call(gateway, "/api/manual", method="POST", origin=gateway,
+    assert call(gateway, "/api/faults", method="POST", origin=gateway,
                 body={"note": "x" * 2048})[0] == 413

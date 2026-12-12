@@ -167,9 +167,12 @@ class Application:
                 "countIf(outcome != 'ACCEPTED') AS faults "
                 f"FROM {EVENTS} WHERE sent_at > now64() - INTERVAL 30 MINUTE GROUP BY minute")
             latest = self.clickhouse.rows(
-                "SELECT event_id, event_type, toString(event_day) AS event_day, outcome, reasons, stay_id, hospital, specialty, "
+                "SELECT kafka_partition AS partition, kafka_offset AS offset, event_type, toString(event_day) AS event_day, "
+                "outcome, reasons, stay_id, hospital, specialty, "
                 "urgent, sex, age, diagnosis, diagnosis_group, stay_days, ending, died, toString(sent_at) AS sent_at, "
                 f"toString(processed_at) AS processed_at FROM {EVENTS} ORDER BY sent_at DESC LIMIT 40")
+            recent = self.clickhouse.rows(f"SELECT toString(sent_at) AS sent_at, outcome FROM {EVENTS} "
+                                          "WHERE sent_at > now64() - INTERVAL 10 MINUTE ORDER BY sent_at DESC LIMIT 400")
             totals = {r["outcome"]: int(r["events"]) for r in self.clickhouse.rows(
                 f"SELECT outcome, count() AS events FROM {EVENTS} GROUP BY outcome")}
             delay = self.clickhouse.rows(
@@ -179,7 +182,7 @@ class Application:
                 row["diagnosis_name"] = self.name("diagnosis", row["diagnosis"]) if row["diagnosis"] else ""
                 row["hospital_name"] = self.name("hospital", row["hospital"]) if row["hospital"] else ""
             seconds = delay[0]["seconds"] if delay else None
-            return dict(status=self.status(), minutes=views.per_minute(minutes, now), latest=latest, totals=totals,
+            return dict(status=self.status(), now=now.isoformat(timespec="milliseconds"), recent=recent, minutes=views.per_minute(minutes, now), latest=latest, totals=totals,
                         delay_seconds=round(float(seconds), 1) if seconds and float(seconds) > 0 else None)
         return self.cached("live", load, 3)
 
@@ -197,7 +200,7 @@ class Application:
             return rows
 
         def load():
-            top = f"ORDER BY {len(('key',)) + 1} DESC LIMIT 12"
+            top = "ORDER BY 2 DESC LIMIT 12"
             return dict(
                 months=group("stays_monthly", ["CAST(month AS varchar) AS month"], "ORDER BY 1"),
                 specialties=group("stays_monthly", ["specialty"], "ORDER BY 2 DESC"),

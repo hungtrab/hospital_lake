@@ -1,0 +1,81 @@
+@import url(fonts.css);
+:root{--ink:#14252d;--muted:#586a73;--line:#dbe3e4;--wash:#eef3f4;--paper:#fff;--in:#257de0;--out:#f47230;--bad:#c62f33;--good:#0b7a3e;--warn:#8a5d00;--focus:#257de0}
+*{box-sizing:border-box}
+html{font-size:17px}
+body{margin:0;background:var(--paper);color:var(--ink);font:400 1rem/1.5 'Be Vietnam Pro',system-ui,sans-serif;font-variant-numeric:tabular-nums}
+a{color:inherit}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px;border-radius:4px}
+.wrap{max-width:1280px;margin:0 auto;padding:0 28px}
+.top{display:flex;align-items:center;gap:36px;padding:18px 0 14px;flex-wrap:wrap}
+.top strong{font-size:1.15rem;font-weight:700}
+nav{display:flex;gap:6px;flex-wrap:wrap}
+nav a{text-decoration:none;padding:7px 13px;border-radius:7px;color:var(--muted);font-weight:600;font-size:.95rem}
+nav a:hover{background:var(--wash);color:var(--ink)}
+nav a[aria-current]{background:var(--ink);color:#fff}
+/* the strip: every event of the last ten minutes, on every page */
+.strip{background:var(--ink);color:#fff}
+.strip .wrap{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:22px;align-items:center;min-height:62px}
+.strip svg{display:block;width:100%;height:40px;overflow:visible}
+.strip .mark{stroke:#9fd0ff;stroke-width:3;stroke-linecap:round}
+.strip .mark.bad{stroke:#ff8b7f;stroke-width:4}
+.strip text{fill:#a9bcc5;font-size:11px}
+.strip .say{font-size:.92rem;line-height:1.35}
+.strip .say b{display:block;font-size:1.02rem}
+.strip .key{font-size:.82rem;color:#c4d3da;line-height:1.5;white-space:nowrap}
+.strip .key i{display:inline-block;width:4px;height:13px;border-radius:2px;background:#9fd0ff;margin-right:7px;vertical-align:-2px}
+.strip .key i.bad{background:#ff8b7f}
+main{padding:34px 0 64px}
+h1{font-size:2rem;line-height:1.22;font-weight:700;margin:0 0 8px;max-width:26em;text-wrap:balance}
+h2{font-size:1.2rem;font-weight:700;margin:0 0 4px}
+p{margin:0 0 12px;max-width:68ch}
+.note,small{color:var(--muted);font-size:.9rem}
+section{margin-top:44px}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:48px}
+.wide{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:48px}
+.figures{display:flex;gap:56px;flex-wrap:wrap;margin:26px 0 0;padding:0}
+.figures div{min-width:130px}
+.figures dt{color:var(--muted);font-size:.95rem}
+.figures dd{margin:0;font-size:2.1rem;font-weight:700;line-height:1.2}
+table{border-collapse:collapse;width:100%;font-size:.93rem}
+th{font-weight:600;color:var(--muted);text-align:left;padding:8px 12px 8px 0;border-bottom:2px solid var(--ink);vertical-align:bottom}
+td{padding:9px 12px 9px 0;border-bottom:1px solid var(--line);vertical-align:top}
+.n{text-align:right}
+.scroll{overflow-x:auto}
+tr.new td{animation:arrive 2.4s ease-out}
+@keyframes arrive{from{background:#d9ebff}to{background:transparent}}
+.tag{display:inline-block;border-radius:5px;padding:1px 8px;font-weight:600;font-size:.85rem;white-space:nowrap;background:var(--wash)}
+.tag.good{background:#def2e5;color:var(--good)}.tag.bad{background:#fbe2e1;color:var(--bad)}.tag.warn{background:#fbeecb;color:var(--warn)}
+button{font:600 1rem 'Be Vietnam Pro',system-ui,sans-serif;border:0;border-radius:8px;padding:11px 20px;background:var(--ink);color:#fff;cursor:pointer}
+button:hover{background:#29424d}button:disabled{opacity:.55;cursor:default}
+button.link{background:none;color:var(--ink);padding:0;border-radius:0;text-decoration:underline;text-underline-offset:3px;font-weight:600;text-align:left;font-size:inherit}
+.act{display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin:18px 0}
+.pick{display:flex;gap:4px;flex-wrap:wrap;margin:14px 0 18px}
+.pick button{background:var(--wash);color:var(--ink);padding:7px 14px;font-size:.93rem}
+.pick button[aria-pressed=true]{background:var(--ink);color:#fff}
+.chart{position:relative;margin-top:12px}
+.chart svg{display:block;width:100%;height:auto;overflow:visible}
+.chart text{fill:var(--muted);font-size:12px}
+.chart .grid{stroke:var(--line)}.chart .base{stroke:#9fb0b7}
+.chart .split{stroke:var(--muted);stroke-width:1.5;stroke-dasharray:6 4}
+.legend{display:flex;gap:20px;font-size:.9rem;margin-top:8px;flex-wrap:wrap}
+.legend i{display:inline-block;width:16px;height:3px;border-radius:2px;margin-right:7px;vertical-align:4px}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:#fff;border-radius:7px;padding:8px 12px;font-size:.85rem;line-height:1.45;white-space:nowrap;z-index:5}
+.tip b{font-size:1rem}
+.bars{display:grid;grid-template-columns:minmax(120px,max-content) minmax(0,1fr);gap:9px 16px;align-items:center;margin-top:14px;font-size:.93rem}
+.bars .name{max-width:23em}
+.bars .bar{display:flex;align-items:center;gap:9px}
+.bars .bar i{height:18px;border-radius:0 4px 4px 0;background:var(--in);min-width:2px}
+.bars .bar i.off{background:#b9c7cd}
+details{margin-top:10px;font-size:.9rem}summary{cursor:pointer;color:var(--muted)}
+dialog{border:0;border-radius:14px;padding:26px 30px;max-width:860px;width:calc(100% - 40px);max-height:86vh;color:var(--ink);box-shadow:0 20px 70px rgba(20,37,45,.35)}
+dialog::backdrop{background:rgba(20,37,45,.5)}
+dialog header{display:flex;justify-content:space-between;gap:20px;align-items:start;margin-bottom:10px}
+pre{background:var(--wash);border-radius:8px;padding:14px;overflow:auto;font-size:.8rem;max-height:260px}
+.form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 22px;margin:20px 0}
+label{font-weight:600;font-size:.93rem}
+input,select{display:block;width:100%;margin-top:5px;font:400 1rem 'Be Vietnam Pro',system-ui,sans-serif;padding:10px 12px;border:1.5px solid #a9b9c0;border-radius:8px;background:#fff;color:var(--ink)}
+.alert{background:#fbeecb;color:#5d3f00;border-radius:8px;padding:12px 16px;margin:0 0 20px}
+footer{border-top:1px solid var(--line);padding:20px 0 34px;color:var(--muted);font-size:.87rem}
+footer p{max-width:100ch;margin:0 0 4px}
+@media (max-width:860px){html{font-size:16px}.two,.wide{grid-template-columns:minmax(0,1fr);gap:40px}.strip .wrap{grid-template-columns:minmax(0,1fr);gap:8px;padding-top:10px;padding-bottom:10px}.strip .key{white-space:normal}h1{font-size:1.5rem}.figures{gap:26px}.wrap{padding:0 18px}.form{grid-template-columns:minmax(0,1fr)}.bars{grid-template-columns:minmax(90px,38%) minmax(0,1fr)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}

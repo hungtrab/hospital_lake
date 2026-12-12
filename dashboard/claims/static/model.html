@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dự đoán – HospitalLake</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="model.js"></script>
+</head>
+<body>
+<main>
+<h1>Ca này có nằm viện quá 3 ngày không?</h1>
+<p>Mạng nơ-ron (MLP) chỉ dùng những gì biết lúc nhập viện. Số ngày ICU, viện phí và kết quả điều trị không được đưa vào. Đây là bài tập về dữ liệu, không phải tư vấn y khoa.</p>
+<div class="wide"><form id="form"><div class="form">
+<label>Tuổi<input name="age" type="number" min="0" max="120" value="68" required></label>
+<label>Giới tính<select name="sex"><option value="F">Nữ</option><option value="M">Nam</option></select></label>
+<label>Chuyên khoa<select name="specialty" id="specialty"></select></label>
+<label>Kiểu nhập viện<select name="urgent"><option value="true">Cấp cứu</option><option value="false">Theo lịch</option></select></label>
+<label>Mã bệnh ICD-10<input name="diagnosis" value="J18.9" required></label>
+<label>Mã thủ thuật được yêu cầu (có thể bỏ trống)<input name="procedure"></label>
+</div><button>Tính xác suất</button></form>
+<div id="answer" aria-live="polite"></div></div>
+<section class="two"><div><h2>Mô hình có hơn cách đoán đơn giản không?</h2><div id="metrics"></div></div>
+<div><h2>Khi mô hình nói 70% thì có đúng 70% không?</h2><p class="note">Nhóm ca theo xác suất dự đoán, so với tỷ lệ thật của nhóm đó.</p><div id="calibration"></div></div></section>
+</main>
+</body>
+</html>

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dữ liệu lỗi – HospitalLake</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="quality.js"></script>
+</head>
+<body>
+<main>
+<h1 id="headline">Đang đối chiếu ca lỗi</h1>
+<p>Bộ gửi cố ý làm hỏng một số sự kiện và ghi sổ lại. Bảng dưới so sổ đó với những gì hệ thống bắt được, nên ca nào lọt sẽ hiện ra ngay.</p>
+<div class="act"><button id="send">Gửi một loạt ca lỗi</button><span id="sent" role="status"></span></div>
+<section><h2>Đã gửi và đã bắt</h2><div class="scroll"><table><thead><tr><th>Loại lỗi cố ý tạo</th><th>Hệ thống phải làm gì</th><th class="n">Đã gửi</th><th class="n">Đã bắt</th><th class="n">Đang chờ</th><th class="n">Lọt</th></tr></thead><tbody id="kinds"></tbody></table></div></section>
+<section><h2>Các ca lỗi gần nhất</h2><div class="scroll"><table><thead><tr><th>Gửi lúc</th><th>Lỗi đã tạo</th><th>Mã ca</th><th>Hệ thống kết luận</th><th>Lý do ghi lại</th><th>Đối chiếu</th></tr></thead><tbody id="faults"></tbody></table></div></section>
+<section class="two"><div><h2>Lỗi có sẵn trong nguồn</h2><p class="note" id="source-note"></p><div id="source"></div></div>
+<div><h2>Lỗi của nguồn gặp trong phần trực tiếp</h2><p class="note">Không do nhóm tạo ra.</p><div id="natural"></div></div></section>
+</main>
+</body>
+</html>

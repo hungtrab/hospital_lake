@@ -54,3 +54,23 @@ def test_a_bad_stay_id_is_refused(value):
 def test_stay_ids_of_real_and_broken_stays_are_accepted():
     assert views.stay_id(" RDSP2604-123456 ") == "RDSP2604-123456"
     assert views.stay_id("RDSP2604-12-fault3") == "RDSP2604-12-fault3"
+
+
+def test_the_gateway_lets_exactly_the_api_paths_through():
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    server = (root / "dashboard/claims/server.py").read_text(encoding="utf-8")
+    nginx = (root / "infra/deploy/nginx/hospital.conf.template").read_text(encoding="utf-8")
+    served = set(re.findall(r'"/api/([a-z]+)": ', server))
+    assert served == set(re.search(r"\^/api/\(([a-z|]+)\)\$", nginx)[1].split("|"))
+    assert "location = /api/faults" in nginx
+
+
+def test_the_site_uses_only_paths_that_exist():
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2] / "dashboard/claims"
+    used = {path for file in (root / "static").glob("*.js") for path in re.findall(r"/api/([a-z]+)", file.read_text(encoding="utf-8"))}
+    server = (root / "server.py").read_text(encoding="utf-8")
+    assert used and all(f'"/api/{path}"' in server for path in used)
