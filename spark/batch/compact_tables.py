@@ -3,13 +3,14 @@
 ``compact`` checks rows and checksum before and after, so it needs a quiet table
 (writers stopped). ``compact_live`` is for the tables the stream only appends to;
 it runs while the stream keeps committing and checks each rewrite commit against
-its parent snapshot instead (the nightly recompute calls it).
+its parent snapshot instead (the nightly recompute calls it; ``--live`` runs it alone).
 """
 from __future__ import annotations
 import argparse
 import json
 import re
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from spark.common.iceberg import create_spark_session
 
@@ -18,6 +19,26 @@ from spark.common.iceberg import create_spark_session
 # in place by the stream and is left to `compact` with writers stopped.
 STREAM_APPEND_TABLES = ('iceberg.bronze.stream_events_raw', 'iceberg.bronze.stream_events_quarantine',
                         'iceberg.silver.realtime_events', 'iceberg.silver.realtime_rejected')
+
+
+@contextmanager
+def _row_reader(spark):
+    """Read Parquet row by row inside the block, then restore the session's setting.
+
+    Iceberg's vectorized reader rejects some valid Parquet encodings, such as the
+    DELTA_LENGTH_BYTE_ARRAY strings Trino's OPTIMIZE writes. Rewriting those files with
+    Spark makes them readable by the default reader again.
+    """
+    setting = 'spark.sql.iceberg.vectorization.enabled'
+    previous = spark.conf.get(setting, None)
+    spark.conf.set(setting, 'false')
+    try:
+        yield
+    finally:
+        if previous is None:
+            spark.conf.unset(setting)
+        else:
+            spark.conf.set(setting, previous)
 
 
 def _check_table(table):
@@ -72,10 +93,11 @@ def compact_live(spark, table, target_mb=128):
     start = time.monotonic()
     before = _files(spark, table)
     since = current_snapshot_id(spark, table)
-    result = spark.sql(f"""CALL iceberg.system.rewrite_data_files(
-      table => '{table[len('iceberg.'):]}',
-      options => map('target-file-size-bytes','{target_mb*1024*1024}','min-input-files','2'))""").collect()
-    verified = verify_rewrites(spark, table, since)
+    with _row_reader(spark):
+        result = spark.sql(f"""CALL iceberg.system.rewrite_data_files(
+          table => '{table[len('iceberg.'):]}',
+          options => map('target-file-size-bytes','{target_mb*1024*1024}','min-input-files','2'))""").collect()
+        verified = verify_rewrites(spark, table, since)
     return dict(job='iceberg_compaction', table=table, before=before, after=_files(spark, table),
                 rewrite=[row.asDict() for row in result], verified_rewrites=verified,
                 duration_seconds=round(time.monotonic() - start, 4))
@@ -113,17 +135,29 @@ def compact(spark, table, target_mb=128):
                 rewrite=[row.asDict() for row in result],duration_seconds=round(duration,4))
 
 
-def main():
+def parse_args(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--table',action='append',help='repeat for several tables (default: iceberg.bronze.stream_events_raw)')
+    parser.add_argument('--table',action='append',dest='tables',
+                        help='repeat for several tables (default: iceberg.bronze.stream_events_raw; '
+                             'with --live: every append-only stream table)')
+    parser.add_argument('--live',action='store_true',
+                        help='the stream may keep running; only for its append-only tables')
     parser.add_argument('--target-mb',type=int,default=128)
     parser.add_argument('--report',type=Path)
-    args=parser.parse_args()
+    args=parser.parse_args(argv)
+    if args.live and set(args.tables or ()) - set(STREAM_APPEND_TABLES):
+        parser.error('--live only compacts '+', '.join(STREAM_APPEND_TABLES))
+    args.tables=args.tables or (list(STREAM_APPEND_TABLES) if args.live else ['iceberg.bronze.stream_events_raw'])
+    return args
+
+
+def main():
+    args=parse_args()
     spark=create_spark_session('IcebergCompaction')
     try:
         reports=[]
-        for table in args.table or ['iceberg.bronze.stream_events_raw']:
-            report=compact(spark,table,args.target_mb)
+        for table in args.tables:
+            report=(compact_live if args.live else compact)(spark,table,args.target_mb)
             reports.append(report)
             print(json.dumps(report),flush=True)
         if args.report:

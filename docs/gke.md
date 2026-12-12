@@ -89,7 +89,11 @@ file per micro-batch) in the tables the stream only appends to:
 each rewrite commit is checked against its parent snapshot (same rows and
 checksum). `silver.realtime_encounters` is updated in place by the stream, so it
 still needs `make gke-compact` with the stream stopped. `--skip-compact` skips
-this step.
+this step; `make gke-compact-live` runs it alone.
+
+Do not run Trino's `ALTER TABLE ... EXECUTE optimize` on these tables: it writes
+Parquet encodings (`DELTA_LENGTH_BYTE_ARRAY`) that Iceberg's vectorized Spark
+reader rejects. The compaction step reads row by row, so it can rewrite such files.
 
 The first run after this change also labels every existing Silver row
 `_source = 'batch'` (one copy-on-write UPDATE per table; all Silver is
