@@ -97,7 +97,7 @@ let trace = null;
 function showOrigins() {
   $('origin-note').textContent = mode === 'batch' ? 'Cùng một ca thật, đọc từ ba bảng của luồng batch.' : 'Cùng một sự kiện thật vừa tới, đọc từ các bảng của luồng stream.';
   $('origins').replaceChildren(...origins(mode, trace).map(o => el('div', {class: 'box', style: `--c:${COLORS[o.layer]}`}, el('h3', {}, o.t),
-    el('p', {}, el('b', {}, 'Lấy từ: '), o.from), el('p', {}, el('b', {}, 'Spark làm: '), o.what), el('pre', {}, o.out), el('small', {}, 'Bảng: ', el('b', {}, o.writes)))));
+    el('p', {}, el('b', {}, 'Lấy từ: '), o.from), el('p', {}, el('b', {}, 'Cách làm: '), o.what), el('pre', {}, o.out), el('small', {}, 'Bảng: ', el('b', {}, o.writes)))));
 }
 async function loadTrace() {
   if (!document.hidden) try { trace = await get('/api/trace'); showOrigins(); } catch { /* the last example stays; the next request tries again */ }
