@@ -27,7 +27,8 @@ from spark.claims import rules
 LOG = logging.getLogger(__name__)
 EVENT_TYPES = ("ADMISSION", "DISCHARGE")
 LATE_DAYS = 2                      # partitions can lag a day behind each other; two days is late
-TIDY_EVERY = 150                   # micro-batches between two joins of small files
+TIDY_EVERY = 150                   # micro-batches between two tidyings; the first comes 20 after a start
+KEPT_SNAPSHOTS = 10
 BRONZE, SILVER, QUARANTINE = ("iceberg.bronze.stay_events_raw", "iceberg.silver.stay_events",
                               "iceberg.silver.stay_events_rejected")
 COLUMNS = ("event_id", "event_type", "event_day", "outcome", "reasons", "stay_id", "hospital", "specialty", "urgent",
@@ -121,15 +122,18 @@ def _append(rows, table, ranges, retried):
         f"({reach}) AND t._kafka_partition = s._kafka_partition AND t._kafka_offset = s._kafka_offset)")
 
 
-def _tidy(spark, newest):
-    """Join the small files the micro-batches of the last days left behind. Runs between batches of the only
-    writer, so it cannot conflict with a commit."""
+def _tidy(spark, newest, now=None):
+    """Join the small files of the last days and forget table versions older than an hour: every batch adds both, and
+    planning slows down with them. Runs between batches of the only writer, so it cannot conflict with a commit."""
     started = time.monotonic()
+    before = f"{(now or dt.datetime.now(dt.timezone.utc)) - dt.timedelta(hours=1):%Y-%m-%d %H:%M:%S}"
     places = {BRONZE: None, SILVER: f"event_day >= DATE '{newest - dt.timedelta(days=4)}'", QUARANTINE: None}
     for table, where in places.items():
         condition = f", where => \"{where}\"" if where else ""
         done = spark.sql(f"CALL iceberg.system.rewrite_data_files(table => '{table}'{condition}, "
                          "options => map('min-input-files', '20'))").first()
+        spark.sql(f"CALL iceberg.system.expire_snapshots(table => '{table}', older_than => TIMESTAMP '{before}', "
+                  f"retain_last => {KEPT_SNAPSHOTS})")
         LOG.info("job=claims_stream tidy=%s files_before=%d files_after=%d", table, done[0], done[1])
     LOG.info("job=claims_stream tidy_seconds=%.1f", time.monotonic() - started)
 
@@ -201,7 +205,7 @@ def write_microbatch(records, batch_id, *, client, mongo=None, state=None):
         events.unpersist()
         records.unpersist()
     state["batches"] = state.get("batches", 0) + 1
-    if state["batches"] % TIDY_EVERY == 0 and state["newest"]:
+    if state["batches"] % TIDY_EVERY == 20 and state["newest"]:
         try:
             _tidy(spark, state["newest"])
         except Exception:                                # the data is complete; only its layout waits for the next time

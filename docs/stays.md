@@ -64,7 +64,8 @@ synthetic hospital, and the cluster has no memory for both.
 
 A batch of two events costs as much as one of hundreds: the time goes into planning and commits, not data. Building the
 check expressions once instead of per batch brought it from 25 s to 10 s. Turning off whole-stage code generation made no
-difference and was not kept. Every 150 batches the stream joins its small files.
+difference and was not kept. Every 150 batches (about 25 minutes) the
+stream joins its small files and drops table versions older than an hour, so that planning does not slow down over days.
 
 ## Long-stay model
 
