@@ -16,12 +16,12 @@ ROW = dict(CNES="2078015", ESPEC="03", IDENT="1", CEP="01234567", NASC="19600102
            UTI_MES_TO="0", DIAS_PERM="7")
 
 
-def dbf(rows):
-    size = 1 + sum(width for _, width in FIELDS)
-    head = struct.pack("<4sIHH20x", b"\x03\x19\x01\x01", len(rows), 32 + 32 * len(FIELDS) + 1, size)
-    for name, width in FIELDS:
+def dbf(rows, fields=FIELDS):
+    size = 1 + sum(width for _, width in fields)
+    head = struct.pack("<4sIHH20x", b"\x03\x19\x01\x01", len(rows), 32 + 32 * len(fields) + 1, size)
+    for name, width in fields:
         head += name.encode().ljust(11, b"\0") + b"C" + bytes(4) + bytes([width]) + bytes(15)
-    return head + b"\r", b"".join(b" " + "".join(row[n].ljust(w) for n, w in FIELDS).encode() for row in rows)
+    return head + b"\r", b"".join(b" " + "".join(row[n].ljust(w) for n, w in fields).encode() for row in rows)
 
 
 def pack(data):
@@ -34,8 +34,8 @@ def pack(data):
     return bytes(sum(bit << i for i, bit in enumerate(bits[k:k + 8])) for k in range(0, len(bits), 8))
 
 
-def dbc_file(rows):
-    header, records = dbf(rows)
+def dbc_file(rows, fields=FIELDS):
+    header, records = dbf(rows, fields)
     return header + b"\0\0\0\0" + pack(records)
 
 
