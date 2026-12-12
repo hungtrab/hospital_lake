@@ -537,9 +537,11 @@ k8s-recovery:
 
 .PHONY: stream-clinical test-clinical-stream test-clinical-kafka test-silver-parts
 
-# Silver batch/stream parts on a local Iceberg catalog; needs its own JVM (Iceberg runtime from Maven).
+# Silver batch/stream parts and live compaction on a local Iceberg catalog; each file needs its own JVM.
 test-silver-parts:
-	RUN_ICEBERG_TESTS=1 PYSPARK_PYTHON=$$(command -v $(PYTHON)) PYSPARK_DRIVER_PYTHON=$$(command -v $(PYTHON)) $(PYTHON) -m pytest tests/unit/test_bronze_to_silver_parts.py -q
+	for test in tests/unit/test_bronze_to_silver_parts.py tests/unit/test_compact_live.py; do \
+	  RUN_ICEBERG_TESTS=1 PYSPARK_PYTHON=$$(command -v $(PYTHON)) PYSPARK_DRIVER_PYTHON=$$(command -v $(PYTHON)) $(PYTHON) -m pytest $$test -q || exit 1; \
+	done
 
 stream-clinical:
 	$(PYTHON) -m spark.streaming.clinical_metrics --state-dir "$(CLINICAL_STATE_DIR)" $(CLINICAL_ARGS)

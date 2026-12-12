@@ -1,0 +1,80 @@
+"""Compaction of append-only stream tables while writers keep appending (local Iceberg).
+
+Needs its own JVM with the Iceberg runtime, so it runs only with RUN_ICEBERG_TESTS=1:
+``make test-silver-parts``.
+"""
+import importlib.util
+import os
+import shutil
+import tempfile
+import unittest
+
+
+@unittest.skipUnless(importlib.util.find_spec("pyspark") and os.environ.get("RUN_ICEBERG_TESTS") == "1",
+                     "set RUN_ICEBERG_TESTS=1 (make test-silver-parts)")
+class CompactLiveTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from pyspark.sql import SparkSession
+
+        cls.warehouse = tempfile.mkdtemp(prefix="hospital-compact-live-")
+        cls.spark = (SparkSession.builder.master("local[2]").appName("compact-live-test")
+                     .config("spark.ui.enabled", "false").config("spark.sql.shuffle.partitions", "2")
+                     .config("spark.sql.session.timeZone", "UTC")
+                     .config("spark.jars.packages", "org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.9.0")
+                     .config("spark.sql.extensions",
+                             "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions")
+                     .config("spark.sql.catalog.iceberg", "org.apache.iceberg.spark.SparkCatalog")
+                     .config("spark.sql.catalog.iceberg.type", "hadoop")
+                     .config("spark.sql.catalog.iceberg.warehouse", cls.warehouse).getOrCreate())
+        cls.spark.sparkContext.setLogLevel("ERROR")
+        cls.spark.sql("CREATE NAMESPACE IF NOT EXISTS iceberg.silver")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.spark.stop()
+        shutil.rmtree(cls.warehouse, ignore_errors=True)
+
+    def append(self, table, start, count):
+        from pyspark.sql import functions as F
+        (self.spark.range(start, start + count).coalesce(1).withColumn("event_id", F.concat(F.lit("ev-"), F.col("id")))
+         .writeTo(table).append())
+
+    def make_small_files(self, table, files=6):
+        self.spark.sql(f"DROP TABLE IF EXISTS {table}")
+        self.spark.sql(f"CREATE TABLE {table} (id BIGINT, event_id STRING) USING iceberg")
+        for index in range(files):  # one commit per micro-batch, like the stream
+            self.append(table, index * 10, 10)
+
+    def test_small_files_are_merged_and_each_rewrite_keeps_its_rows(self):
+        from spark.batch.compact_tables import compact_live
+
+        table = "iceberg.silver.realtime_events_fixture"
+        self.make_small_files(table)
+        report = compact_live(self.spark, table, target_mb=8)
+        self.assertEqual(report["before"]["files"], 6)
+        self.assertEqual(report["after"]["files"], 1)
+        self.assertEqual(report["verified_rewrites"], 1)
+        self.assertEqual(self.spark.table(table).count(), 60)
+
+    def test_appends_after_the_start_do_not_fail_the_check(self):
+        from spark.batch.compact_tables import current_snapshot_id, verify_rewrites
+
+        table = "iceberg.silver.realtime_rejected_fixture"
+        self.make_small_files(table)
+        start = current_snapshot_id(self.spark, table)
+        self.spark.sql(f"CALL iceberg.system.rewrite_data_files(table => '{table[len('iceberg.'):]}', "
+                       "options => map('min-input-files','2'))").collect()
+        self.append(table, 1000, 5)  # the stream commits again after the rewrite
+        self.assertEqual(verify_rewrites(self.spark, table, start), 1)
+        self.assertEqual(self.spark.table(table).count(), 65)
+
+    def test_missing_table_is_skipped(self):
+        from spark.batch.compact_tables import compact_live
+
+        report = compact_live(self.spark, "iceberg.silver.not_created_yet")
+        self.assertEqual(report["skipped"], "table does not exist")
+
+
+if __name__ == "__main__":
+    unittest.main()

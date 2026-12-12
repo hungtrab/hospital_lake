@@ -23,12 +23,12 @@ class Session:
 
 
 class DriverTests(unittest.TestCase):
-    def run_driver(self, argv=(), silver=None, gold=None, ml=None):
+    def run_driver(self, argv=(), silver=None, gold=None, ml=None, compact=None):
         calls, session = [], Session()
 
         def step(name, result):
             def call(*args, **kwargs):
-                calls.append((name, kwargs.get("cutoff") or getattr(args[1], "as_of", None)))
+                calls.append((name, kwargs.get("cutoff") or (getattr(args[1], "as_of", None) if len(args) > 1 else None)))
                 if isinstance(result, Exception):
                     raise result
                 return result
@@ -38,7 +38,8 @@ class DriverTests(unittest.TestCase):
                 mock.patch.object(nightly_recompute, "create_session", return_value=session), \
                 mock.patch.object(nightly_recompute, "run_silver", step("silver", silver or [])), \
                 mock.patch.object(nightly_recompute, "run_gold", step("gold", gold or {})), \
-                mock.patch.object(nightly_recompute, "run_ml", step("ml", ml or {})):
+                mock.patch.object(nightly_recompute, "run_ml", step("ml", ml or {})), \
+                mock.patch.object(nightly_recompute, "run_compact", step("compact", compact or [])):
             code = nightly_recompute.main(list(argv))
         return code, calls, session
 
@@ -51,7 +52,7 @@ class DriverTests(unittest.TestCase):
     def test_steps_run_in_order_with_one_cutoff_and_stop_once(self):
         code, calls, session = self.run_driver(["--cutoff", "2026-12-12T00:00:00Z"])
         self.assertEqual(code, 0)
-        self.assertEqual([name for name, _ in calls], ["silver", "gold", "ml"])
+        self.assertEqual([name for name, _ in calls], ["silver", "gold", "ml", "compact"])
         cutoff = datetime(2026, 12, 12, tzinfo=timezone.utc)
         self.assertEqual(calls[0][1], cutoff)
         self.assertEqual(calls[1][1], "2026-12-12T00:00:00Z")
@@ -61,7 +62,7 @@ class DriverTests(unittest.TestCase):
     def test_empty_stream_night_still_recomputes_gold_and_model(self):
         empty = [dict(entity=name, output_rows=0, quarantine_rows=0) for name in ("patients", "encounters")]
         code, calls, _ = self.run_driver(["--cutoff", "2026-12-12T00:00:00Z"], silver=empty)
-        self.assertEqual((code, [name for name, _ in calls]), (0, ["silver", "gold", "ml"]))
+        self.assertEqual((code, [name for name, _ in calls]), (0, ["silver", "gold", "ml", "compact"]))
 
     def test_failure_exits_nonzero_and_skips_later_steps(self):
         code, calls, session = self.run_driver(["--cutoff", "2026-12-12T00:00:00Z"], gold=RuntimeError("boom"))
@@ -81,7 +82,25 @@ class DriverTests(unittest.TestCase):
 
     def test_skip_ml(self):
         _, calls, _ = self.run_driver(["--cutoff", "2026-12-12T00:00:00Z", "--skip-ml"])
-        self.assertEqual([name for name, _ in calls], ["silver", "gold"])
+        self.assertEqual([name for name, _ in calls], ["silver", "gold", "compact"])
+
+    def test_skip_compact(self):
+        _, calls, _ = self.run_driver(["--cutoff", "2026-12-12T00:00:00Z", "--skip-compact"])
+        self.assertEqual([name for name, _ in calls], ["silver", "gold", "ml"])
+
+    def test_failed_compaction_fails_the_run_after_the_recompute(self):
+        code, calls, session = self.run_driver(["--cutoff", "2026-12-12T00:00:00Z"],
+                                               compact=RuntimeError("rewrite changed rows"))
+        self.assertEqual((code, [name for name, _ in calls]), (1, ["silver", "gold", "ml", "compact"]))
+        self.assertEqual(session.stops, 1)
+
+    def test_compaction_covers_the_append_only_stream_tables(self):
+        from spark.batch import compact_tables
+        self.assertEqual(set(compact_tables.STREAM_APPEND_TABLES),
+                         {"iceberg.bronze.stream_events_raw", "iceberg.bronze.stream_events_quarantine",
+                          "iceberg.silver.realtime_events", "iceberg.silver.realtime_rejected"})
+        # Updated in place by the stream (MERGE ... UPDATE): rewriting it concurrently could conflict.
+        self.assertNotIn("iceberg.silver.realtime_encounters", compact_tables.STREAM_APPEND_TABLES)
 
     def test_cutoff_needs_a_utc_offset_or_is_utc(self):
         self.assertEqual(nightly_recompute.parse_args(["--cutoff", "2026-12-12T00:00:00"]).cutoff,
