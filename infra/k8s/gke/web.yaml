@@ -1,4 +1,4 @@
-# Public website on GKE: the same simulator/API as the VPS (dashboard/hospital/server.py)
+# Public website on GKE: dashboard of the published stays (dashboard/claims/server.py)
 # behind the nginx gateway (infra/deploy/web.Dockerfile), published by a Google
 # HTTP(S) load balancer with a Google-managed certificate.
 # WEB_HOST and WEB_IP_NAME are filled in by scripts/k8s.py from the env file.
@@ -22,7 +22,7 @@ metadata:
 spec:
   replicas: 1
   strategy:
-    type: Recreate  # one writer of the SQLite schedule/outbox
+    type: Recreate  # one sender with its SQLite position and fault ledger
   selector:
     matchLabels:
       app: hospital-api
@@ -37,6 +37,7 @@ spec:
       - name: hospital-api
         image: hospital-lake/api:live
         imagePullPolicy: Always
+        command: [python, -m, dashboard.claims.server]
         ports:
         - containerPort: 8088
         env:
@@ -62,32 +63,26 @@ spec:
           value: hospital_reader
         - name: MONGO_PASSWORD
           valueFrom: {secretKeyRef: {name: hospital-secrets, key: MONGO_READER_PASSWORD}}
-        - name: KAFKA_TOPICS
-          value: hospital.events
+        - name: CLAIMS_TOPIC
+          value: hospital.stays
+        # Replay of the published stays (generators/stay_replay): the first two weeks at once, then a
+        # fixed number of events every minute.
+        - name: REPLAY_URI
+          value: s3a://warehouse/claims/_replay/events
+        - name: REPLAY_WARM_UNTIL
+          value: '2026-04-15'
+        - name: REPLAY_PER_MINUTE
+          value: '8'
+        - name: MODEL_URI
+          value: s3a://warehouse/claims/_model/long_stay.json
         - name: HOSPITAL_STATE_DIR
           value: /state
-        - name: SIM_START_DATE
-          valueFrom: {configMapKeyRef: {name: hospital-web-config, key: SIM_START_DATE}}
-        - name: SIM_PROFILE
-          valueFrom: {configMapKeyRef: {name: hospital-web-config, key: SIM_PROFILE}}
-        - name: SIM_DAILY_VISITS
-          valueFrom: {configMapKeyRef: {name: hospital-web-config, key: SIM_DAILY_VISITS}}
-        # Real admissions of the sao-paulo-v1 profile (generators/real_admissions), read from MinIO.
-        - name: SIM_TEMPLATES
-          valueFrom: {configMapKeyRef: {name: hospital-web-config, key: SIM_TEMPLATES, optional: true}}
         - name: MINIO_ENDPOINT
           valueFrom: {configMapKeyRef: {name: hospital-config, key: MINIO_ENDPOINT}}
         - name: MINIO_ACCESS_KEY
           valueFrom: {secretKeyRef: {name: hospital-secrets, key: MINIO_ACCESS_KEY}}
         - name: MINIO_SECRET_KEY
           valueFrom: {secretKeyRef: {name: hospital-secrets, key: MINIO_SECRET_KEY}}
-        # The update schedule panel: micro-batch trigger and the live-daily-gold CronJob below.
-        - name: STREAM_TRIGGER
-          valueFrom: {configMapKeyRef: {name: hospital-config, key: STREAM_TRIGGER, optional: true}}
-        - name: LIVE_GOLD_SCHEDULE
-          value: '7 * * * *'
-        - name: NIGHTLY_SCHEDULE
-          value: '17 1 * * *'
         resources:
           requests:
             cpu: 50m
@@ -239,7 +234,7 @@ spec:
       port:
         number: 8080
 ---
-# Hourly historical recomputation (replaces scripts/live_batch_loop.py on the VPS).
+# Hourly recomputation of the old simulator's Gold; suspended since the site shows the published stays.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -247,6 +242,7 @@ metadata:
   namespace: hospital-lake
 spec:
   schedule: '7 * * * *'
+  suspend: true
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 2
   failedJobsHistoryLimit: 3

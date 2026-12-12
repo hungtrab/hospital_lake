@@ -83,6 +83,10 @@ Trial projects have 12 vCPUs in total and 250 GB of SSD quota, hence
 
 ## Website
 
+> Since 2026-12-12 the website shows the published stays (`docs/stays.md`): API `dashboard/claims/server.py`, pages
+> `dashboard/claims/static`. The gateway rules below still hold; the simulator controls are gone and `POST /api/faults`
+> is the only writing call. `hospital-stream`, `nightly-recompute`, `live-daily-gold` and the ops bot are stopped.
+
 `https://<GKE_WEB_HOST>/` asks for the `HOSPITAL_WEB_USER` login and serves the
 same pages as the VPS. The gateway (`infra/deploy/nginx/`) applies the rules of
 `dashboard/hospital/worker.mjs`: an allow-list of API paths, backend tokens

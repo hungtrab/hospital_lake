@@ -1,5 +1,7 @@
 # Realtime pipeline
 
+> This page describes the stream of the synthetic hospital. The stream behind the website is in `docs/stays.md`.
+
 The local implementation now connects Kafka → Spark Structured Streaming →
 Iceberg/ClickHouse → Grafana. All data is synthetic. Historical analytics remain
 in Iceberg/Trino; ClickHouse receives only aggregate snapshots.

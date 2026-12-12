@@ -43,7 +43,8 @@ class ClickHouse:
         return [json.loads(line) for line in self.execute(sql + " FORMAT JSONEachRow").splitlines()]
 
     def insert(self, table, rows):
-        allowed = {"hospital_snapshots", "department_snapshots", "lab_snapshots", "published_snapshots"}
+        allowed = {"hospital_snapshots", "department_snapshots", "lab_snapshots", "published_snapshots",
+                   "stay_events"}
         if table not in allowed:
             raise ValueError("unknown serving table")
         def encode(value):

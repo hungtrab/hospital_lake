@@ -4,8 +4,9 @@ spark:
     name: hospital-spark
 controller:
   resources:
-    requests: {cpu: 100m, memory: 128Mi}
-    limits: {memory: 256Mi}
+    # Every submission starts a JVM (spark-submit) in this container; two at once were OOM-killed at 256Mi.
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 768Mi}
 webhook:
   resources:
     requests: {cpu: 100m, memory: 128Mi}

@@ -97,8 +97,8 @@ def unpack(data: bytes) -> bytes:
             held -= 9
 
 
-def records(data: bytes, columns: Sequence[str]) -> Iterator[tuple[str, ...]]:
-    """The named columns of every row, as stripped text."""
+def _layout(data: bytes) -> tuple[int, int, int, dict[str, tuple[int, int]]]:
+    """(rows, header size, row width, span of every column) of a DBF header."""
     count, header, width = struct.unpack("<IHH", data[4:12])
     fields, offset, position = {}, 1, 32
     while data[position] != 0x0D:
@@ -107,13 +107,29 @@ def records(data: bytes, columns: Sequence[str]) -> Iterator[tuple[str, ...]]:
         fields[name] = (offset, offset + size)
         offset += size
         position += 32
+    return count, header, width, fields
+
+
+def _rows(rows: bytes, count: int, width: int, fields, columns: Sequence[str]) -> Iterator[tuple[str, ...]]:
     missing = set(columns) - set(fields)
     if missing:
         raise ValueError(f"columns not in the file: {sorted(missing)}")
-    rows = unpack(data[header + 4:])           # four checksum bytes follow the header
     if len(rows) < count * width:
         raise ValueError(f"expected {count} rows, the data ends after {len(rows) // width}")
     spans = [fields[name] for name in columns]
     for start in range(0, count * width, width):
         if rows[start] != 0x2A:                # "*" marks a deleted row
             yield tuple(rows[start + a:start + b].decode("latin-1").strip() for a, b in spans)
+
+
+def records(data: bytes, columns: Sequence[str]) -> Iterator[tuple[str, ...]]:
+    """The named columns of every row of a .dbc file, as stripped text."""
+    count, header, width, fields = _layout(data)
+    # four checksum bytes follow the header
+    yield from _rows(unpack(data[header + 4:]), count, width, fields, columns)
+
+
+def table(data: bytes, columns: Sequence[str]) -> Iterator[tuple[str, ...]]:
+    """The same for a plain .dbf file."""
+    count, header, width, fields = _layout(data)
+    yield from _rows(data[header:], count, width, fields, columns)

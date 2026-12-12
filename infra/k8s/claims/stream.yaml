@@ -1,0 +1,95 @@
+# Topic and stream of the replayed stays (spark/claims/stream.py).
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaTopic
+metadata:
+  name: hospital.stays
+  namespace: hospital-lake
+  labels:
+    strimzi.io/cluster: hospital
+spec:
+  partitions: 3
+  replicas: 1
+  config:
+    retention.ms: 604800000
+---
+apiVersion: sparkoperator.k8s.io/v1beta2
+kind: SparkApplication
+metadata:
+  name: claims-stream
+  namespace: hospital-lake
+spec:
+  type: Python
+  pythonVersion: '3'
+  mode: cluster
+  image: hospital-lake/spark:claims
+  imagePullPolicy: Always
+  mainApplicationFile: local:///opt/hospital-lake/spark/claims/stream.py
+  sparkVersion: 3.5.5
+  restartPolicy:
+    type: OnFailure
+    onFailureRetries: 20
+    onFailureRetryInterval: 10
+    onSubmissionFailureRetries: 5
+    onSubmissionFailureRetryInterval: 10
+  sparkConf:
+    spark.driver.extraJavaOptions: -XX:ActiveProcessorCount=2
+    spark.executor.extraJavaOptions: -XX:ActiveProcessorCount=2
+    spark.driver.extraClassPath: /opt/ivy/jars/*
+    spark.executor.extraClassPath: /opt/ivy/jars/*
+    spark.sql.shuffle.partitions: '4'
+    spark.kubernetes.allocation.batch.size: '2'
+  driver:
+    cores: 1
+    coreRequest: 500m
+    memory: 1g
+    memoryOverhead: 1g
+    serviceAccount: hospital-spark
+    labels:
+      app: claims-stream
+    env:
+    - name: MALLOC_ARENA_MAX
+      value: '2'
+    - name: CLAIMS_TOPIC
+      value: hospital.stays
+    - name: CLAIMS_CHECKPOINT_LOCATION
+      value: s3a://warehouse/claims/_checkpoints/stream
+    - name: STREAM_TRIGGER
+      value: 5 seconds
+    envFrom:
+    - configMapRef:
+        name: hospital-config
+    - secretRef:
+        name: hospital-secrets
+    securityContext:
+      runAsUser: 185
+      runAsGroup: 185
+    podSecurityContext:
+      fsGroup: 185
+  executor:
+    cores: 1
+    coreRequest: 500m
+    memory: 1g
+    memoryOverhead: 768m
+    instances: 2
+    labels:
+      app: claims-stream
+    envFrom:
+    - configMapRef:
+        name: hospital-config
+    - secretRef:
+        name: hospital-secrets
+    securityContext:
+      runAsUser: 185
+      runAsGroup: 185
+    podSecurityContext:
+      fsGroup: 185
+    affinity:
+      podAntiAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            labelSelector:
+              matchLabels:
+                app: claims-stream
+                spark-role: executor
+            topologyKey: kubernetes.io/hostname

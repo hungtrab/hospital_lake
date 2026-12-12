@@ -112,13 +112,13 @@ def choose_hospitals(counts: Mapping[str, Mapping[str, int]], *, days: int, per_
     return chosen
 
 
-def download(name: str, target: Path, attempts: int = 6) -> int:
+def download(name: str, target: Path, attempts: int = 6, folder: str = FOLDER) -> int:
     """Fetch one file; a broken transfer continues where it stopped."""
     for attempt in range(1, attempts + 1):
         try:
             with ftplib.FTP(HOST, timeout=60) as ftp:
                 ftp.login()
-                ftp.cwd(FOLDER)
+                ftp.cwd(folder)
                 ftp.voidcmd("TYPE I")
                 size = ftp.size(name)
                 have = target.stat().st_size if target.exists() else 0

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trực tiếp – HospitalLake</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="live.js"></script>
+</head>
+<body>
+<main>
+<h1>Từng sự kiện đi qua hệ thống</h1>
+<p class="note">Kafka nhận, Spark kiểm tra và ghi, trang này đọc lại từ ClickHouse. Bấm mã ca để xem chi tiết.</p>
+<dl class="figures" id="figures"></dl>
+<section><h2>Sự kiện mỗi phút</h2><div id="rate"></div></section>
+<section><h2>Sự kiện mới nhất</h2><div class="scroll"><table><thead><tr><th>Nhận lúc</th><th>Sự kiện</th><th>Mã ca</th><th>Người bệnh</th><th>Bệnh</th><th>Bệnh viện</th><th>Kết quả kiểm tra</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<section><h2>Tra một ca</h2><form class="act" id="find"><label>Mã ca<input id="stay" placeholder="RDSP2604-123456" required></label><button>Tra ca này</button></form></section>
+<dialog id="detail"></dialog>
+</main>
+</body>
+</html>

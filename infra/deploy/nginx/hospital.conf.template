@@ -1,4 +1,4 @@
-# Same contract as dashboard/hospital/worker.mjs (the Cloudflare edge on the VPS):
+# Gateway of the stay dashboard (dashboard/claims), same rules as dashboard/hospital/worker.mjs:
 # browser login, static site, an allow-list of API paths, backend tokens added
 # here and never sent to the browser, Origin check on control requests.
 # ${HOSPITAL_*} values are filled from the pod environment at start
@@ -51,37 +51,22 @@ server {
         try_files $uri $uri/ =404;
     }
 
-    location ~ ^/api/(status|overview|patients|rooms|surgeries|history|weekly|gold|timeline|patient-record|freshness|data-issues|live-feed|event-trace|event-rate|gold-history|assistant/model|assistant/predict|demo/storage|demo/preview|demo/metrics)$ {
+    location ~ ^/api/(overview|live|history|quality|stay|model|predict)$ {
         auth_basic "HospitalLake";
         auth_basic_user_file /etc/nginx/auth/htpasswd;
         limit_except GET { deny all; }
-        proxy_read_timeout 30s;
+        proxy_read_timeout 60s;
         include /etc/nginx/conf.d/snippets/hospital-proxy.conf;
     }
 
-    location ~ ^/api/(manual|simulation)$ {
-        auth_basic "HospitalLake";
-        auth_basic_user_file /etc/nginx/auth/htpasswd;
-        set $allowed "$request_method:$1";
-        if ($allowed !~ ^(GET:manual|POST:manual|POST:simulation)$) { return 404; }
-        # POST must come from this site's own pages (same check as the Worker).
-        set $expected_origin "$hospital_scheme://$http_host";
-        set $request_origin "same";
-        if ($request_method = POST) { set $request_origin $http_origin; }
-        if ($request_method != POST) { set $expected_origin "same"; }
-        if ($request_origin != $expected_origin) { return 403; }
-        proxy_read_timeout 30s;
-        include /etc/nginx/conf.d/snippets/hospital-proxy.conf;
-    }
-
-    location ~ ^/api/demo/(sql|batch|flush)$ {
+    # Sends a set of deliberately broken events; only from this site's own pages.
+    location = /api/faults {
         auth_basic "HospitalLake";
         auth_basic_user_file /etc/nginx/auth/htpasswd;
         limit_except POST { deny all; }
-        client_max_body_size 4k;
         set $expected_origin "$hospital_scheme://$http_host";
         if ($http_origin != $expected_origin) { return 403; }
-        proxy_read_timeout 150s;  # the example batch writes six Iceberg tables
+        proxy_read_timeout 60s;
         include /etc/nginx/conf.d/snippets/hospital-proxy.conf;
     }
 

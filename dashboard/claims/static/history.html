@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lịch sử – HospitalLake</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="history.js"></script>
+</head>
+<body>
+<main>
+<h1 id="headline">Đang đọc lịch sử</h1>
+<p class="note">Ca ra viện từ 01/2025 đến hết 03/2026, do Spark batch tính và Trino đọc từ Iceberg.</p>
+<dl class="figures" id="figures"></dl>
+<section><h2>Theo tháng ra viện</h2><div class="pick" id="pick" role="group" aria-label="Chỉ số"></div><div id="months"></div></section>
+<section class="two"><div><h2>Theo nhóm bệnh</h2><div id="diagnoses"></div></div><div><h2>Theo chuyên khoa</h2><div id="specialties"></div><h2 style="margin-top:34px">Theo tuổi</h2><div id="ages"></div></div></section>
+<section><h2>12 thủ thuật nhiều nhất</h2><div class="scroll"><table><thead><tr><th>Thủ thuật (tên gốc của DATASUS)</th><th class="n">Số ca</th><th class="n">Ngày nằm trung bình</th><th class="n">Tử vong</th><th class="n">Viện phí trung bình</th></tr></thead><tbody id="procedures"></tbody></table></div></section>
+<section><h2>12 bệnh viện đông nhất</h2><div class="scroll"><table><thead><tr><th>Bệnh viện</th><th class="n">Số ca</th><th class="n">Ngày nằm trung bình</th><th class="n">Có nằm ICU</th><th class="n">Tử vong</th></tr></thead><tbody id="hospitals"></tbody></table></div></section>
+</main>
+</body>
+</html>
