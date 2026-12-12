@@ -8,10 +8,11 @@ from tests.unit.test_hospital_model import made_up
 def test_the_expected_counts_are_those_of_the_source_days():
     templates = made_up()
     first = templates.first_day
-    rows = expected_admissions(templates, first, first + dt.timedelta(days=1))
+    rows = expected_admissions(templates, first, first + dt.timedelta(days=1), settled_days=0)
     assert sum(rows["month_ward"].values()) == len(templates.of_day(first)) + len(templates.of_day(first + dt.timedelta(days=1)))
     assert sum(rows["weekday"].values()) == sum(rows["month_ward"].values())
-    assert set(rows["stay_ward"]) == {ward for _, ward in rows["month_ward"]}
+    assert set(rows["stay_ward"]) == {person.department for person in templates.of_day(first)}
+    assert expected_admissions(templates, first, first)["stay_ward"] == {}    # stays may still be open
 
 
 def test_differences_above_the_limit_are_reported():

@@ -15,18 +15,18 @@ import json
 
 from generators.hospital_model import Templates
 
+SETTLED_DAYS = 90      # stays that began later may still be open and are not compared
 SMALL = 10      # groups may always differ by this many rows: raw data carries deliberate defects
 
 
-def expected_admissions(templates, first: dt.date, last: dt.date) -> dict:
+def expected_admissions(templates, first: dt.date, last: dt.date, settled_days: int = SETTLED_DAYS) -> dict:
     month_ward, weekday, stays = Counter(), Counter(), defaultdict(Counter)
     for offset in range((last - first).days + 1):
         day = first + dt.timedelta(days=offset)
         for person in templates.of_day(day):
             month_ward[(f"{day:%Y-%m}", person.department)] += 1
             weekday[day.isoweekday()] += 1
-            # Stays that may still be open at the end are not compared.
-            if day <= last - dt.timedelta(days=90):
+            if day <= last - dt.timedelta(days=settled_days):
                 stays[person.department][person.stay_days > 3] += 1
     return dict(month_ward=month_ward, weekday=weekday,
                 stay_ward={ward: count[True] / sum(count.values()) for ward, count in stays.items()})
@@ -50,7 +50,7 @@ def check(spark, templates, first, last, limit) -> dict:
         F.date_format("day", "yyyy-MM").alias("month"), "department").count().collect()}
     weekday = {r.w: r["count"] for r in admitted.groupBy(
         (F.weekday("day") + 1).alias("w")).count().collect()}
-    closed = admitted.where(F.col("day") <= F.lit(last - dt.timedelta(days=90)))
+    closed = admitted.where(F.col("day") <= F.lit(last - dt.timedelta(days=SETTLED_DAYS)))
     stay = {r.department: r.share for r in closed.groupBy("department").agg(
         F.avg(F.coalesce((F.col("length_of_stay_hours") > 72).cast("double"), F.lit(1.0))).alias("share")).collect()}
     expected = expected_admissions(templates, first, last)
