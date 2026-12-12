@@ -29,7 +29,7 @@ def payload_values(payload, event_type, version):
     empty = (None, None, None, False)
     try:
         p = json.loads(payload)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return (*empty, "INVALID_PAYLOAD")
     if not isinstance(p, dict) or version != 1:
         return (*empty, "UNSUPPORTED_VERSION" if version != 1 else "INVALID_PAYLOAD")
@@ -43,8 +43,12 @@ def payload_values(payload, event_type, version):
     abnormal = False
     def number(key, low=-math.inf, high=math.inf):
         value = p.get(key)
-        return (isinstance(value, (int, float)) and not isinstance(value, bool)
-                and math.isfinite(value) and low <= value <= high)
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            return False
+        try:
+            return math.isfinite(value) and low <= value <= high
+        except OverflowError:  # an integer beyond the float range is valid JSON; raising here stops the stream
+            return False
     reason = None
     if event_type in ("ADMISSION", "DISCHARGE", "TRANSFER", "BED_ASSIGNED", "BED_RELEASED") and dept is None:
         reason = "UNKNOWN_DEPARTMENT"
@@ -79,14 +83,28 @@ def payload_values(payload, event_type, version):
     return patient, encounter, dept, abnormal, reason
 
 
+def max_event_age_days():
+    value = os.environ.get("STREAM_MAX_EVENT_AGE_DAYS", "365").strip()
+    if not value.isdecimal() or int(value) < 1:
+        raise ValueError("STREAM_MAX_EVENT_AGE_DAYS must be a positive whole number of days")
+    return int(value)
+
+
 def validate_payload(events):
+    """Add the payload columns and a rejection reason.
+
+    The age of an event is measured against its arrival in Kafka, not against the
+    clock, so a replay of the topic rejects the same events.
+    """
     from pyspark.sql import functions as F
+    oldest = F.col("timestamp") - F.expr(f"INTERVAL {max_event_age_days()} DAYS")
     schema = "patient_id string, encounter_id string, department string, is_abnormal boolean, reason string"
     parse = F.udf(payload_values, schema)
     return (events.withColumn("_payload", parse("payload", "event_type", "version"))
             .withColumn("validation_error", F.coalesce("validation_error", "_payload.reason",
                 F.when(F.col("event_time") > F.current_timestamp() + F.expr("INTERVAL 5 MINUTES"),
-                       F.lit("FUTURE_EVENT_TIME"))))
+                       F.lit("FUTURE_EVENT_TIME")),
+                F.when(F.col("event_time") < oldest, F.lit("EVENT_TIME_TOO_OLD"))))
             .select("*", "_payload.patient_id", "_payload.encounter_id", "_payload.department", "_payload.is_abnormal")
             .drop("_payload"))
 
@@ -100,6 +118,15 @@ def ensure_tables(spark):
 
 def update_state(spark, events):
     """Replay-safe event ledger and latest encounter state; SQL stays distributed."""
+    classified = classify_events(spark, events).persist()  # read by every statement below
+    try:
+        _write_state(spark, classified)
+    finally:
+        classified.unpersist()
+
+
+def classify_events(spark, events):
+    """The events with error_reason: null, or why the event must not change the state."""
     from pyspark.sql import functions as F, Window
     columns = ["event_id", "event_time", "event_type", "patient_id", "encounter_id", "department", "is_abnormal"]
     events = events.select(*columns)
@@ -110,7 +137,7 @@ def update_state(spark, events):
         "encounter_id", F.col("patient_id").alias("_owner"),
         F.when(F.col("event_type") == "DISCHARGE", F.col("event_time")).alias("_closed"))
     order = Window.partitionBy("encounter_id").orderBy("event_time", "event_id")
-    classified = (events.join(existing, "encounter_id", "left")
+    return (events.join(existing, "encounter_id", "left")
         .withColumn("_owner", F.coalesce("_owner", F.first("patient_id").over(order)))
         .withColumn("_closed", F.least("_closed", F.min(F.when(
             (F.col("event_type") == "DISCHARGE") & (F.col("patient_id") == F.col("_owner")),
@@ -118,12 +145,21 @@ def update_state(spark, events):
         .withColumn("error_reason", F.when(F.col("encounter_id").isNotNull()
             & (F.col("patient_id") != F.col("_owner")), "ENCOUNTER_PATIENT_CONFLICT")
             .when((F.col("event_type").isin("ADMISSION", "TRANSFER"))
-                  & (F.col("event_time") >= F.col("_closed")), "EVENT_AFTER_DISCHARGE")))
-    classified.where("error_reason IS NOT NULL").select(*columns, "error_reason").createOrReplaceTempView("_realtime_rejected")
-    spark.sql("""MERGE INTO iceberg.silver.realtime_rejected t USING _realtime_rejected s
-        ON t.event_id=s.event_id AND t.event_time=s.event_time
-        WHEN NOT MATCHED THEN INSERT *""")
-    events = classified.where("error_reason IS NULL").select(*columns)
+                  & (F.col("event_time") >= F.col("_closed")), "EVENT_AFTER_DISCHARGE"))
+        .select(*columns, "error_reason"))
+
+
+def _write_state(spark, classified):
+    from pyspark.sql import functions as F, Window
+    rejected = classified.where("error_reason IS NOT NULL")
+    # A MERGE without rows still commits a snapshot: one per micro-batch, for a table that is
+    # nearly always unchanged, and every one of them has to be expired later.
+    if not rejected.isEmpty():
+        rejected.createOrReplaceTempView("_realtime_rejected")
+        spark.sql("""MERGE INTO iceberg.silver.realtime_rejected t USING _realtime_rejected s
+            ON t.event_id=s.event_id AND t.event_time=s.event_time
+            WHEN NOT MATCHED THEN INSERT *""")
+    events = classified.where("error_reason IS NULL").drop("error_reason")
     # Collect strings formatted in Spark's UTC session. Collecting TIMESTAMP as
     # Python datetime would convert to the host timezone and corrupt pruning.
     extent = events.agg(F.min("event_time").cast("string"), F.max("event_time").cast("string")).first()

@@ -128,6 +128,44 @@ class GoldMetricTests(unittest.TestCase):
                           labs["2026-10-01", "Glucose"].abnormal_rate), (2, 1, 0.5))
         self.assertEqual(labs["2026-10-02", "Glucose"].total_tests, 2)   # l4 is 01:00 on 2 Oct in Hanoi
 
+    def test_days_without_any_record_are_left_out(self):
+        from spark.batch.silver_to_gold import build_gold
+
+        encounters, labs, beds = self.fixture()
+        later = self.spark.createDataFrame([
+            ("e9", "p9", "icu", "ICU", datetime(2026, 10, 20, 3, tzinfo=timezone.utc),
+             datetime(2026, 10, 21, 3, tzinfo=timezone.utc))], encounters.schema)
+        result = build_gold(self.spark, encounters.unionByName(later), labs, beds,
+                            as_of="2026-10-21T17:00:00Z", capacities={"ICU": 2, "CARDIOLOGY": 2})
+        daily = {(str(r.date), r.department): r for r in result["department_daily_metrics"].collect()}
+        self.assertEqual({day for day, _ in daily}, {"2026-10-01", "2026-10-02", "2026-10-20", "2026-10-21"})
+        # e3 was never discharged before the records stop: it holds no bed after the gap.
+        self.assertAlmostEqual(daily["2026-10-02", "ICU"].bed_utilization, 15 / 48)
+        self.assertAlmostEqual(daily["2026-10-20", "ICU"].bed_utilization, 14 / 48)
+        self.assertEqual(daily["2026-10-20", "ICU"].unique_patients, 1)
+        hours = {utc_hour(r.hour): r for r in result["hospital_hourly_metrics"].collect()}
+        self.assertEqual(hours["2026-10-02 16"].current_patients, 1)
+        self.assertNotIn("2026-10-02 17", hours)   # 3 Oct in Hanoi
+        self.assertNotIn("2026-10-10 00", hours)
+        self.assertEqual((hours["2026-10-20 03"].current_patients,
+                          hours["2026-10-20 03"].active_icu_patients), (1, 1))
+        self.assertEqual(hours["2026-10-21 04"].current_patients, 0)
+        self.assertEqual(sum(r.discharges for r in hours.values()), 4)
+        self.assertNotIn("2026-10-10 00", {utc_hour(r.timestamp) for r in result["icu_occupancy"].collect()})
+
+    def test_quiet_week_keeps_its_beds_and_a_stopped_source_ends_the_tables(self):
+        from spark.batch.silver_to_gold import build_gold
+
+        def icu(as_of):
+            rows = build_gold(self.spark, *self.fixture(), as_of=as_of,
+                              capacities={"ICU": 2, "CARDIOLOGY": 2})["department_daily_metrics"].collect()
+            return {str(r.date): r.bed_utilization for r in rows if r.department == "ICU"}
+
+        quiet = icu("2026-10-07T17:00:00Z")          # five days without a record: e3 is still in bed
+        self.assertEqual(max(quiet), "2026-10-07")
+        self.assertAlmostEqual(quiet["2026-10-05"], 24 / 48)
+        self.assertEqual(max(icu("2026-10-30T17:00:00Z")), "2026-10-02")
+
     def test_invalid_capacity_and_duplicate_encounter_fail(self):
         from spark.batch.silver_to_gold import build_gold
 

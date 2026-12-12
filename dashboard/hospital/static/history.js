@@ -1,7 +1,7 @@
 // Overview › History since the first batch day (/api/gold-history, the Lambda serving view
 // gold.department_daily_unified). Months as columns, batch and live in their own colour, empty
 // months shown as a gap. Choose the measure and a department; click a month for its days and departments.
-const HIST = {rows: [], metric: 'admissions', department: '', picked: null};
+const HIST = {rows: [], gaps: [], metric: 'admissions', department: '', picked: null};
 const histFormat = new Intl.NumberFormat(NUMBER_LOCALE, {maximumFractionDigits: 1}), histWhole = new Intl.NumberFormat(NUMBER_LOCALE, {maximumFractionDigits: 0});
 const histNumber = {format: v => (Math.abs(v) >= 100 ? histWhole : histFormat).format(v)};
 const SOURCE_COLOR = {batch: COLORS.teal, live: COLORS.amber};
@@ -17,6 +17,17 @@ function nextMonth(key) {
 }
 const metricIndex = () => HIST.metric === 'admissions' ? 2 : 3;
 const selected = () => HIST.rows.filter(r => !HIST.department || r[1] === HIST.department);
+
+// More than a week without any row: nothing was loaded for that period (same limit as GAP_DAYS in
+// spark/batch/silver_to_gold.py). The day the records stop is cut off, so it is left out of the means.
+const GAP_DAYS = 7;
+function setRows(rows) {
+  const days = [...new Set(rows.map(r => r[0]))].sort();
+  HIST.gaps = days.slice(1).map((to, i) => ({from: days[i], to}))
+    .filter(g => (Date.parse(g.to) - Date.parse(g.from)) / 864e5 - 1 > GAP_DAYS);
+  const cut = new Set(HIST.gaps.map(g => g.from));
+  HIST.rows = rows.filter(r => !cut.has(r[0]));
+}
 
 // Every month from the first to the last day, with its total, its days and the layers that answered it.
 function months() {
@@ -41,8 +52,8 @@ function layerEdges() {
 }
 
 function monthTip(m, list) {
-  const edges = layerEdges();
-  if (m.empty) return monthName(m.key) + '\n' + t('ov.hist.gapTip', {batch: ddmmyyyy(edges.batchTo), live: ddmmyyyy(edges.liveFrom)});
+  const gap = HIST.gaps.find(g => g.from.slice(0, 7) <= m.key && m.key <= g.to.slice(0, 7));
+  if (m.empty) return monthName(m.key) + '\n' + t('ov.hist.gapTip', {from: ddmmyyyy(gap?.from), to: ddmmyyyy(gap?.to)});
   const lines = [monthName(m.key), `${metricLabel()}: ${histNumber.format(m.value / m.days)} ${t('ov.hist.perDayShort')}`,
     t('ov.hist.tipDays', {n: m.days, total: histNumber.format(m.value)}),
     m.both ? t('ov.hist.both') : t('ov.hist.source.' + m.source)];
@@ -79,19 +90,27 @@ function renderSummary(list) {
   $('hist-layers').textContent = t('ov.hist.layers', {batch: ddmmyyyy(edges.batchTo), live: ddmmyyyy(edges.liveFrom)});
 }
 
+// Where the records stop and resume, and the first month the speed layer answers.
+function chartMarks(list) {
+  const marks = [], at = day => list.findIndex(m => m.key === day.slice(0, 7));
+  for (const gap of HIST.gaps) {
+    const first = list.findIndex(m => m.empty && m.key >= gap.from.slice(0, 7)), next = at(gap.to);
+    if (first < 0 || next < first) continue;
+    marks.push({index: first, text: t('ov.hist.dataTo', {date: dayShort(gap.from)}), align: 'end'});
+    marks.push({index: next, text: t('ov.hist.dataFrom', {date: dayShort(gap.to)})});
+  }
+  const liveFrom = layerEdges().liveFrom, live = liveFrom ? at(liveFrom) : -1;
+  if (live > 0 && !marks.some(m => m.index === live)) marks.push({index: live, text: t('ov.hist.liveFrom', {date: dayShort(liveFrom)})});
+  return marks;
+}
+
 function render() {
   if (!HIST.rows.length) return empty($('c-history'), t('ov.noData'));
   renderControls();
-  const list = months(), edges = layerEdges(), marks = [];
-  const lastBatch = list.findIndex(m => edges.batchTo && m.key === edges.batchTo.slice(0, 7));
-  const firstLive = list.findIndex(m => edges.liveFrom && m.key === edges.liveFrom.slice(0, 7));
-  if (lastBatch >= 0 && firstLive > lastBatch + 1) {
-    marks.push({index: lastBatch + 1, text: t('ov.hist.batchTo', {date: dayShort(edges.batchTo)}), align: 'end'});
-    marks.push({index: firstLive, text: t('ov.hist.liveFrom', {date: dayShort(edges.liveFrom)})});
-  } else if (firstLive > 0) marks.push({index: firstLive, text: t('ov.hist.liveFrom', {date: dayShort(edges.liveFrom)})});
+  const list = months();
   // Columns are the mean per day: a month the data covers only partly stays comparable.
   chartPick($('c-history'), list.map(m => ({key: m.key, label: monthShort(m.key), value: m.empty ? 0 : m.value / m.days, empty: m.empty,
-    color: SOURCE_COLOR[m.source], tip: monthTip(m, list)})), {picked: HIST.picked, marks, every: 3, onPick: key => {
+    color: SOURCE_COLOR[m.source], tip: monthTip(m, list)})), {picked: HIST.picked, marks: chartMarks(list), every: 3, onPick: key => {
       HIST.picked = HIST.picked === key ? null : key; render();
       if (HIST.picked) $('hist-detail').scrollIntoView({block: 'nearest', behavior: 'smooth'});
     }});
@@ -131,7 +150,7 @@ $('hist-close').addEventListener('click', () => { HIST.picked = null; render(); 
 let resizeTimer; addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (HIST.rows.length) render(); }, 200); });
 
 async function loadHistory() {
-  try { HIST.rows = (await api('gold-history', {timeout: 90000})).rows; render(); report('history-gold'); }
+  try { setRows((await api('gold-history', {timeout: 90000})).rows); render(); report('history-gold'); }
   catch (err) { report('history-gold', err); if (!HIST.rows.length) empty($('c-history'), t('index.loadFailed')); }
 }
 loadHistory();

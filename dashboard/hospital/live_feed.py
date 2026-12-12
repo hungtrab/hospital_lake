@@ -72,7 +72,9 @@ def from_mongo(events, params, limit=LIMIT):
         query['event_type'] = event_type
     if department:
         query['department'] = department
-    docs = list(events.find(query).sort([('event_time', -1), ('_id', -1)]).limit(limit).max_time_ms(5000))
+    # Only event_time is indexed: adding _id to the sort would read the whole collection every time.
+    docs = list(events.find(query).sort([('event_time', -1)]).limit(limit).max_time_ms(5000))
+    docs.sort(key=lambda doc: (doc['event_time'], doc['_id']), reverse=True)
     items = [_item(doc) for doc in docs]
     discharged = [i['encounter_id'] for i in items if i['event_type'] == 'DISCHARGE' and i['encounter_id']]
     if discharged:

@@ -65,7 +65,11 @@ optional services with `docker compose --profile kafka --profile realtime
   but are not a multi-table transaction. There is no Kafka DLQ publisher in this
   path; the persistent Iceberg quarantine is the implemented error sink.
 - The serving query validates payloads, normalizes departments, rejects timestamps
-  more than five minutes in the future, and uses Spark's ten-minute event-time
+  more than five minutes in the future or more than `STREAM_MAX_EVENT_AGE_DAYS`
+  (default 365) before the event reached Kafka (`EVENT_TIME_TOO_OLD`; without this
+  limit one event dated 1900 would pass the nightly recompute and stretch the hourly
+  Gold tables back to 1900). A number too large for a float is an invalid value, not
+  an error: an exception in the validation would stop both queries. The serving query uses Spark's ten-minute event-time
   watermark with event-ID deduplication. Watermarks propagate over completed
   micro-batches; late records are not guaranteed to be rejected immediately at
   startup. See [Spark's watermark/deduplication semantics](https://spark.apache.org/docs/3.5.6/structured-streaming-programming-guide.html#streaming-deduplication).
@@ -86,11 +90,11 @@ optional services with `docker compose --profile kafka --profile realtime
   `silver.realtime_encounters` and `silver.realtime_rejected` had 0 rows for them.
   The watermark had already advanced with the live producer, so this holds for a
   running job, not for the first micro-batch of a job with no checkpoint. To
-  repeat it, send `ADMISSION` envelopes (`generators.stream_generator.event_models.envelope`)
+  repeat it (an `event_time` older than `STREAM_MAX_EVENT_AGE_DAYS` now goes to the
+  quarantine instead, so use one a few days old), send `ADMISSION` envelopes (`generators.stream_generator.event_models.envelope`)
   with an old `event_time` and IDs `ET0TEST-n` through `kafka_sender` in the
   `hospital-api` pod, wait a few micro-batches, then count `encounter_id LIKE 'ET0TEST%'`
-  in the three Silver tables and `event_time < TIMESTAMP '2026-01-01 00:00:00 UTC'`
-  in `bronze.stream_events_raw`.
+  in the three Silver tables and the same IDs in `bronze.stream_events_raw`.
 - Spark calculates department admission/discharge and abnormal-lab counts in
   one-second event-time buckets. ClickHouse views apply rolling 5/15-minute
   bounds at query time, so windows expire even when no new events arrive.

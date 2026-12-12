@@ -64,6 +64,27 @@ class FeedTests(unittest.TestCase):
         self.assertTrue(items[0]['name'])
         self.assertEqual(items[0]['event_time'], '2026-12-12T13:30:00Z')
 
+    def test_feed_sorts_by_the_indexed_column_only(self):
+        # Sorting by (event_time, _id) has no index and reads the whole collection on every refresh.
+        asked = []
+
+        class Spy(Cursor):
+            def sort(self, keys):
+                asked.append(keys)
+                return Spy(super().sort(keys))
+
+            def limit(self, n):
+                return Spy(self[:n])
+
+        class Store(Events):
+            def find(self, query, projection=None):
+                return Spy(super().find(query, projection))
+
+        same_time = [doc('B', 'ADMISSION', 5), doc('C', 'ADMISSION', 5), doc('A', 'ADMISSION', 5)]
+        items = live_feed.from_mongo(Store(same_time), {})
+        self.assertEqual(asked, [[('event_time', -1)]])
+        self.assertEqual([i['event_id'] for i in items], ['C', 'B', 'A'])
+
     def test_filters_are_validated_and_applied(self):
         self.assertEqual([i['event_id'] for i in live_feed.from_mongo(Events(DOCS), {'type': 'LAB_RESULT'})], ['L'])
         with self.assertRaises(ValueError):
