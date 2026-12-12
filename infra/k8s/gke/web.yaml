@@ -72,6 +72,15 @@ spec:
           valueFrom: {configMapKeyRef: {name: hospital-web-config, key: SIM_PROFILE}}
         - name: SIM_DAILY_VISITS
           valueFrom: {configMapKeyRef: {name: hospital-web-config, key: SIM_DAILY_VISITS}}
+        # Real admissions of the sao-paulo-v1 profile (generators/real_admissions), read from MinIO.
+        - name: SIM_TEMPLATES
+          valueFrom: {configMapKeyRef: {name: hospital-web-config, key: SIM_TEMPLATES, optional: true}}
+        - name: MINIO_ENDPOINT
+          valueFrom: {configMapKeyRef: {name: hospital-config, key: MINIO_ENDPOINT}}
+        - name: MINIO_ACCESS_KEY
+          valueFrom: {secretKeyRef: {name: hospital-secrets, key: MINIO_ACCESS_KEY}}
+        - name: MINIO_SECRET_KEY
+          valueFrom: {secretKeyRef: {name: hospital-secrets, key: MINIO_SECRET_KEY}}
         # The update schedule panel: micro-batch trigger and the live-daily-gold CronJob below.
         - name: STREAM_TRIGGER
           valueFrom: {configMapKeyRef: {name: hospital-config, key: STREAM_TRIGGER, optional: true}}
@@ -82,9 +91,9 @@ spec:
         resources:
           requests:
             cpu: 50m
-            memory: 128Mi
+            memory: 256Mi
           limits:
-            memory: 384Mi
+            memory: 768Mi
         volumeMounts:
         - name: state
           mountPath: /state

@@ -104,3 +104,28 @@ def test_main_reads_stdin(tmp_path, monkeypatch, caplog):
     caplog.set_level("INFO")
     assert handover.main(["--state", str(tmp_path / "daily.sqlite")]) == 0
     assert '"handed_over": 2' in caplog.text
+
+
+def test_open_visits_and_patients_come_from_the_history_files(tmp_path, monkeypatch):
+    import datetime as dt
+
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from pyarrow import fs
+
+    from generators import hospital_model
+    from generators.batch_generator.history import OPEN_VISITS
+
+    monkeypatch.setattr(hospital_model, 'object_store', lambda: fs.SubTreeFileSystem(str(tmp_path), fs.LocalFileSystem()))
+    for name in ('open_visits', 'patients'):
+        (tmp_path / 'w' / name).mkdir(parents=True)
+    leave = dt.datetime(2026, 12, 20, 3, tzinfo=dt.timezone.utc)
+    row = dict(encounter_id='E1', patient_id='P1', encounter_type='icu', department='ICU',
+               admission_time=leave - dt.timedelta(days=9), discharge_time=leave)
+    pq.write_table(pa.Table.from_pylist([row], schema=OPEN_VISITS), tmp_path / 'w' / 'open_visits' / 'part-0.parquet')
+    for part in range(2):
+        pq.write_table(pa.table({'patient_id': [f'P{part}{n}' for n in range(5)] + [None]}),
+                       tmp_path / 'w' / 'patients' / f'part-{part}.parquet')
+    visits, patients = handover.from_history('s3a://w', 3)
+    assert visits == [dict(row, admission_time=row['admission_time'].isoformat(), discharge_time=leave.isoformat())]
+    assert len(set(patients)) == 3 and all(p.startswith('P1') for p in patients)   # the most recent patients

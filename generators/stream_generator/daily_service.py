@@ -6,11 +6,12 @@ from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
 import logging
+import os
 from pathlib import Path
 import random
 import sqlite3
 
-from generators.hospital_model import day_plan
+from generators.hospital_model import Templates, day_plan
 from generators.stream_generator.daily_schedule import build_schedule
 from generators.stream_generator import provincial, manual_visits, handover
 
@@ -28,6 +29,21 @@ SPEEDS = (1, 200, 500)
 # Days after start_date that receive new arrivals (live profiles); at x200 a
 # simulated day passes in about 7 minutes, at x500 in about 3.
 ARRIVAL_DAYS = 366
+
+
+def state_path(directory, profile):
+    """SQLite file of a profile. The profile on real admissions starts a new one: the earlier live part stays as it was."""
+    return Path(directory) / ('daily-sao-paulo.sqlite' if profile == provincial.SAO_PAULO else 'daily.sqlite')
+
+
+def service_from_environment(directory=None):
+    """The service configured by HOSPITAL_STATE_DIR and SIM_*, shared by the API and the handover."""
+    profile = os.environ.get('SIM_PROFILE', provincial.PROFILE)
+    templates = os.environ.get('SIM_TEMPLATES')
+    return DailyService(state_path(directory or os.environ.get('HOSPITAL_STATE_DIR', '/state'), profile),
+                        start_date=os.environ.get('SIM_START_DATE', '2026-11-21'),
+                        visits=int(os.environ.get('SIM_DAILY_VISITS', '5315')), profile=profile,
+                        templates=(lambda: Templates.load_uri(templates)) if templates else None)
 
 
 def iso(value):

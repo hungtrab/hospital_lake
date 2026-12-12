@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 import datetime as dt
+import os
 from pathlib import Path
 import random
 from typing import NamedTuple
@@ -30,6 +31,16 @@ REPLAY = dt.timedelta(days=364)                      # 52 weeks: the same weekda
 # Arrival weights by local hour: (start, end, planned, emergency). Shape of hanoi_mix.TIME_BANDS.
 HOURS = ((0, 5, 0, 9), (5, 7, 19, 6), (7, 10, 54, 15), (10, 12, 18, 11), (12, 13, 0, 5), (13, 17, 7, 22),
          (17, 20, 2, 17), (20, 22, 0, 9), (22, 24, 0, 6))
+
+
+def object_store():
+    """MinIO as an Arrow filesystem, from the ``MINIO_*`` environment."""
+    from pyarrow import fs
+
+    scheme, _, host = os.environ["MINIO_ENDPOINT"].rpartition("://")
+    return fs.S3FileSystem(access_key=os.environ["MINIO_ACCESS_KEY"], secret_key=os.environ["MINIO_SECRET_KEY"],
+                           endpoint_override=host, scheme=scheme or "http",
+                           region=os.environ.get("MINIO_REGION", "us-east-1"))
 
 
 class Template(NamedTuple):
@@ -73,6 +84,13 @@ class Templates:
         self._index(pq.read_table(path if filesystem else str(path), columns=list(Template._fields),
                                   filesystem=filesystem))
         return self
+
+    @classmethod
+    def load_uri(cls, uri: str) -> "Templates":
+        """``load`` for a local path or an ``s3a://`` URI on MinIO (``MINIO_*`` environment)."""
+        if "://" not in uri:
+            return cls.load(uri)
+        return cls.load(uri.split("://", 1)[1].rstrip("/"), object_store())
 
     def _index(self, table) -> None:
         # Kept as one sorted Arrow table: half a million Python tuples would need over 100 MB.

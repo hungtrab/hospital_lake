@@ -21,6 +21,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from generators.hospital_model import object_store
+
 ENTITIES = ("patients", "encounters", "lab_results", "medications", "vitals", "bed_events")
 
 
@@ -47,22 +49,12 @@ def day_shards(first: dt.date, last: dt.date, days: int) -> list[dict]:
             for k, start in enumerate(starts)]
 
 
-def _object_store():
-    from pyarrow import fs
-
-    endpoint = os.environ.get("MINIO_ENDPOINT", "http://minio:9000")
-    scheme, _, host = endpoint.partition("://")
-    return fs.S3FileSystem(access_key=os.environ["MINIO_ACCESS_KEY"], secret_key=os.environ["MINIO_SECRET_KEY"],
-                           endpoint_override=host, scheme=scheme or "http",
-                           region=os.environ.get("MINIO_REGION", "us-east-1"))
-
-
 def write_shard(task: dict, target: str) -> dict:
     """Generate one shard locally, upload its six files, return row counts."""
     from generators.batch_generator.generate import main as generate
 
     started = time.monotonic()
-    store = _object_store()
+    store = object_store()
     bucket_path = target.split("://", 1)[1].rstrip("/")
     with tempfile.TemporaryDirectory(prefix=f"shard-{task['shard']}-") as tmp:
         out = Path(tmp)
@@ -92,7 +84,7 @@ def write_history_shard(task: dict, target: str) -> dict:
     from generators.hospital_model import Templates
 
     started = time.monotonic()
-    store = _object_store()
+    store = object_store()
     templates = Templates.load(task["admissions"].split("://", 1)[1].rstrip("/"), store)
     with tempfile.TemporaryDirectory(prefix=f"days-{task['shard']}-") as tmp:
         rows = write_days(templates, dt.date.fromisoformat(task["first"]), dt.date.fromisoformat(task["last"]),

@@ -192,7 +192,7 @@ def configure(settings):
         keys += ['HOSPITAL_SERVICE_TOKEN','HOSPITAL_ADMIN_TOKEN']
         apply([dict(apiVersion='v1',kind='Secret',metadata=dict(name='web-auth',namespace=NAMESPACE),type='Opaque',
                     stringData={'htpasswd':gke.htpasswd(settings['HOSPITAL_WEB_USER'],settings['HOSPITAL_WEB_PASSWORD'])})])
-        configmap('hospital-web-config', {key:settings[key] for key in ('SIM_START_DATE','SIM_PROFILE','SIM_DAILY_VISITS')})
+        configmap('hospital-web-config', {key:settings[key] for key in ('SIM_START_DATE','SIM_PROFILE','SIM_DAILY_VISITS','SIM_TEMPLATES') if key in settings})
     apply([dict(apiVersion='v1',kind='Secret',metadata=dict(name='hospital-secrets',namespace=NAMESPACE),
                 type='Opaque',stringData={key:settings[key] for key in keys})])
     configmap('minio-bootstrap', {'bootstrap.sh':(ROOT/'infra/docker/minio/bootstrap.sh').read_text()})

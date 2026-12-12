@@ -17,7 +17,7 @@ Input is tab separated on stdin, one record per line:
 Event IDs derive from the encounter ID, so running the handover again adds
 nothing. A visit whose ward has no free bed is reported and not handed over.
 
-    python -m generators.stream_generator.handover --state /state/daily.sqlite < handover.tsv
+    python -m generators.stream_generator.handover --state-dir /state < handover.tsv
 """
 from __future__ import annotations
 
@@ -126,17 +126,41 @@ def hand_over(service, visits, patients, now=None):
     return counts
 
 
+def from_history(uri, patients):
+    """Open visits with their real end, and up to ``patients`` patients, of a history batch on MinIO.
+
+    ``uri``: the landing directory of the batch (``spark/batch/generate_distributed.py``).
+    """
+    import pyarrow.parquet as pq
+
+    from generators.hospital_model import object_store
+
+    base, store = uri.split("://", 1)[1].rstrip("/"), object_store()
+    rows = pq.read_table(f"{base}/open_visits", filesystem=store).to_pylist()
+    visits = [{key: value.isoformat() if isinstance(value, datetime) else value for key, value in row.items()}
+              for row in rows]
+    files = sorted(f.path for f in store.get_file_info(_selector(f"{base}/patients")) if f.path.endswith(".parquet"))
+    known = [p for p in pq.read_table(files[-1], columns=["patient_id"], filesystem=store)["patient_id"].to_pylist() if p]
+    return visits, random.Random(0).sample(sorted(set(known)), min(patients, len(set(known))))
+
+
+def _selector(path):
+    from pyarrow import fs
+
+    return fs.FileSelector(path)
+
+
 def main(argv=None) -> int:
-    from generators.stream_generator.daily_service import DailyService
+    from generators.stream_generator.daily_service import service_from_environment
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--state", default=os.path.join(os.environ.get("HOSPITAL_STATE_DIR", "/state"), "daily.sqlite"))
+    parser.add_argument("--state-dir", default=os.environ.get("HOSPITAL_STATE_DIR", "/state"))
+    parser.add_argument("--history", help="s3a:// landing directory of a history batch, instead of records on stdin")
+    parser.add_argument("--patients", type=int, default=5000, help="with --history: patients who can come back")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    visits, patients = parse(sys.stdin)
-    service = DailyService(args.state, start_date=os.environ.get("SIM_START_DATE", "2026-11-21"),
-                           visits=int(os.environ.get("SIM_DAILY_VISITS", "5315")),
-                           profile=os.environ.get("SIM_PROFILE", "bach-mai-v1"))
+    visits, patients = from_history(args.history, args.patients) if args.history else parse(sys.stdin)
+    service = service_from_environment(args.state_dir)
     counts = hand_over(service, visits, patients)
     LOG.info(json.dumps({"component": "handover", **counts}))
     return 0

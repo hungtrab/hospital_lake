@@ -1,8 +1,10 @@
 """Overview speed: stale-while-reloading cache, today's counts pruned to one partition."""
+from datetime import datetime, timedelta, timezone
 import importlib.util
 from pathlib import Path
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -80,7 +82,11 @@ class TodayCountsTests(unittest.TestCase):
     def test_history_is_bounded_to_fourteen_days(self):
         app, seen = bare_app(), []
         app.sql = lambda text: seen.append(text) or []
+        now = datetime.now(timezone.utc)
+        app.daily = SimpleNamespace(fast_periods=lambda: [(now - timedelta(days=40), now - timedelta(days=39)),
+                                                          (now - timedelta(hours=2), now - timedelta(hours=1))])
         app.history()
+        self.assertEqual(seen[0].count('NOT event_time BETWEEN'), 1)   # only the sped-up period of these 14 days
         self.assertIn("event_time >= TIMESTAMP", seen[0])
 
 

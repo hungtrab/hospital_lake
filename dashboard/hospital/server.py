@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from generators.identity import identity
 from generators.stream_generator import manual_visits
-from generators.stream_generator.daily_service import DailyService, LOCAL
+from generators.stream_generator.daily_service import LOCAL, service_from_environment
 from dashboard.hospital import data_issues, demo_api, live_feed
 from dashboard.hospital.room_map import WARD_LABELS, snapshot
 from spark.common.clickhouse import ClickHouse
@@ -189,8 +189,7 @@ class Application:
         state.mkdir(parents=True,exist_ok=True)
         self.lockfile = (state/'producer.lock').open('a')
         fcntl.flock(self.lockfile,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        self.daily = DailyService(state/'daily.sqlite',start_date=os.environ.get('SIM_START_DATE','2026-11-21'),
-                                  visits=int(os.environ.get('SIM_DAILY_VISITS','5315')), profile=os.environ.get('SIM_PROFILE','bach-mai-v1'))
+        self.daily = service_from_environment(state)
         self.trino = os.environ.get('TRINO_URL','http://trino:8080')
         self.clickhouse = ClickHouse(retries=1)
         self.mongo_config = mongo_store.settings('reader')
@@ -510,8 +509,11 @@ class Application:
     def history(self):
         def load():
             since=datetime.now(LOCAL).replace(hour=0,minute=0,second=0,microsecond=0)-timedelta(days=13)
-            rows=self.sql(f"""SELECT CAST({DAY_SQL} AS VARCHAR),count_if(event_type='ADMISSION'),count_if(event_type='DISCHARGE')
-                FROM iceberg.silver.realtime_events WHERE event_time >= TIMESTAMP '{utc_stamp(since)} UTC'
+            # The handover's admissions are older, and what the sped-up demo sent is no real day.
+            fast=''.join(f" AND NOT event_time BETWEEN TIMESTAMP '{utc_stamp(a)} UTC' AND TIMESTAMP '{utc_stamp(b)} UTC'"
+                         for a,b in self.daily.fast_periods() if b>=since)
+            rows=self.sql(f"""SELECT CAST({DAY_SQL} AS VARCHAR),count_if(event_type='ADMISSION' AND event_id NOT LIKE 'HO-%'),count_if(event_type='DISCHARGE')
+                FROM iceberg.silver.realtime_events WHERE event_time >= TIMESTAMP '{utc_stamp(since)} UTC'{fast}
                 GROUP BY 1 ORDER BY 1 DESC LIMIT 14""")
             return [dict(date=r[0],admissions=r[1],discharges=r[2]) for r in rows]
         return self.cached('history',load,ttl=60,stale=True)
