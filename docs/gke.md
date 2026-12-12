@@ -29,6 +29,25 @@ Trino coordinator, Grafana, Prometheus and the simulator API. Their volumes are
 zonal persistent disks, so after a node loss they are rescheduled and reattach
 their disk, but they are unavailable meanwhile.
 
+## One-command setup
+
+After the one-time Google Cloud steps of the next section (project, billing,
+APIs, Artifact Registry repository, static IP), two commands build the whole
+system:
+
+```bash
+make gke-env PROJECT=<project-id> WEB_IP=<static-ip> PYTHON=.venv/bin/python   # results/gke/gke.env, random secrets, mode 600
+make gke-setup K8S_PATIENTS=10000 PYTHON=.venv/bin/python
+```
+
+`gke-env` never overwrites an existing file. `gke-setup` runs, in order:
+`gke-up` (images, cluster, services), the batch pipeline, the Trino views, the
+stream, the MongoDB backfill, the long-stay model, the nightly schedule, the
+Telegram ops bot when `results/gke/telegram.env` exists, and the end-to-end
+smoke test. Each step is also its own `make gke-*` target, so after a failure
+the remaining steps can be run one by one. The simulator starts paused; enable
+it on the website.
+
 ## Deploy
 
 ```bash

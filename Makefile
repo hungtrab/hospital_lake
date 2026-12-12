@@ -31,7 +31,7 @@ k8s-up: k8s-tools k8s-image
 # GKE_ENV holds the project id, web host and generated secrets; keep it private.
 GKE_ENV ?= results/gke/gke.env
 GKE_K8S = HOSPITAL_K8S_TARGET=gke $(PYTHON) -m scripts.k8s --env-file $(GKE_ENV)
-.PHONY: gke-up gke-status gke-batch gke-stream gke-mongo-backfill gke-compact gke-compact-live gke-gold gke-ml gke-schedule-nightly gke-nightly gke-ops-bot gke-smoke gke-produce gke-pause gke-resume gke-delete
+.PHONY: gke-env gke-setup gke-setup-check gke-up gke-status gke-batch gke-stream gke-mongo-backfill gke-compact gke-compact-live gke-gold gke-ml gke-schedule-nightly gke-nightly gke-ops-bot gke-smoke gke-produce gke-pause gke-resume gke-delete
 # The deploy pushes local images, so build all five first (never push stale ones).
 .PHONY: gke-images
 gke-images: k8s-image
@@ -39,6 +39,25 @@ gke-images: k8s-image
 	docker build -f infra/deploy/web.Dockerfile -t hospital-lake/web:gke .
 gke-up: k8s-tools gke-images
 	$(GKE_K8S) deploy
+gke-setup-check:
+	@test -f $(GKE_ENV) || { echo '$(GKE_ENV) is missing: run make gke-env PROJECT=... WEB_IP=... first'; exit 1; }
+# One-time settings file with random secrets (scripts/gke_env.py); never overwrites.
+gke-env:
+	@test -n "$(PROJECT)" -a -n "$(WEB_IP)" || { echo 'usage: make gke-env PROJECT=<project-id> WEB_IP=<static-ip>'; exit 1; }
+	$(PYTHON) -m scripts.gke_env --project $(PROJECT) --web-ip $(WEB_IP)
+# Whole system from an empty project, in order (docs/gke.md, "One-command setup"):
+# cluster and services, sample data through Bronze/Silver/Gold, Trino views,
+# stream, event store, long-stay model, nightly schedule, ops bot if configured,
+# then the end-to-end check. Every step can be rerun on its own.
+gke-setup: gke-setup-check gke-up
+	$(GKE_K8S) batch --patients $(K8S_PATIENTS) --executors $(K8S_EXECUTORS)
+	$(GKE_K8S) views
+	$(GKE_K8S) stream --executors $(K8S_EXECUTORS)
+	$(GKE_K8S) mongo-backfill --executors $(K8S_EXECUTORS)
+	$(GKE_K8S) ml --executors $(K8S_EXECUTORS)
+	$(GKE_K8S) schedule-nightly --executors $(K8S_EXECUTORS)
+	@if [ -f results/gke/telegram.env ]; then $(GKE_K8S) ops-bot; else echo "no results/gke/telegram.env: ops bot skipped"; fi
+	$(GKE_K8S) smoke
 gke-status:
 	$(GKE_K8S) status
 gke-batch:
