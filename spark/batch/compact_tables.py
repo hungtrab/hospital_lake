@@ -83,8 +83,12 @@ def verify_rewrites(spark, table, since):
     return len(rewrites)
 
 
-def compact_live(spark, table, target_mb=128):
-    """Merge the small files of an append-only table while its writers keep appending."""
+def compact_live(spark, table, target_mb=128, rewrite_all=False):
+    """Merge the small files of an append-only table while its writers keep appending.
+
+    A partition with a single file is left alone unless ``rewrite_all`` is set; use it once to
+    re-encode files another engine wrote.
+    """
     _check_table(table)
     if not 8 <= target_mb <= 1024:
         raise ValueError('target-mb must be between 8 and 1024')
@@ -96,7 +100,8 @@ def compact_live(spark, table, target_mb=128):
     with _row_reader(spark):
         result = spark.sql(f"""CALL iceberg.system.rewrite_data_files(
           table => '{table[len('iceberg.'):]}',
-          options => map('target-file-size-bytes','{target_mb*1024*1024}','min-input-files','2'))""").collect()
+          options => map('target-file-size-bytes','{target_mb*1024*1024}','min-input-files','2',
+                         'rewrite-all','{str(rewrite_all).lower()}'))""").collect()
         verified = verify_rewrites(spark, table, since)
     return dict(job='iceberg_compaction', table=table, before=before, after=_files(spark, table),
                 rewrite=[row.asDict() for row in result], verified_rewrites=verified,
@@ -142,6 +147,9 @@ def parse_args(argv=None):
                              'with --live: every append-only stream table)')
     parser.add_argument('--live',action='store_true',
                         help='the stream may keep running; only for its append-only tables')
+    parser.add_argument('--rewrite-all',action='store_true',
+                        help='with --live: also rewrite partitions that already have one file '
+                             '(without --live every file is always rewritten)')
     parser.add_argument('--target-mb',type=int,default=128)
     parser.add_argument('--report',type=Path)
     args=parser.parse_args(argv)
@@ -157,7 +165,8 @@ def main():
     try:
         reports=[]
         for table in args.tables:
-            report=(compact_live if args.live else compact)(spark,table,args.target_mb)
+            report=(compact_live(spark,table,args.target_mb,args.rewrite_all) if args.live
+                    else compact(spark,table,args.target_mb))
             reports.append(report)
             print(json.dumps(report),flush=True)
         if args.report:
