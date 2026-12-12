@@ -13,11 +13,15 @@ never read. Nothing is stored on a teammate's computer: executors download the f
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import logging
+import re
 import sys
 import tempfile
 import time
+import zipfile
+from collections.abc import Iterator
 from itertools import islice
 from pathlib import Path
 
@@ -62,6 +66,35 @@ def write_month(state: str, month: str, path: str, filesystem=None, batch: int =
     return written
 
 
+def names(archive: bytes, state: str) -> Iterator[tuple[str, str, str]]:
+    """(kind, code, official name) of hospitals, procedures and diagnoses from TAB_SIH.zip."""
+    with zipfile.ZipFile(io.BytesIO(archive)) as files:
+        paths = {path.lower(): path for path in files.namelist()}
+        for kind, path, columns in (("hospital", f"dbf/tcnes{state.lower()}.dbf", ("CNES", "NOMEFANT")),
+                                    ("procedure", "dbf/tb_sigtaw.dbf", ("IP_COD", "IP_DSCR")),
+                                    ("diagnosis", "dbf/s_cid.dbf", ("CD_COD", "CD_DESCR"))):
+            for code, name in dbc.table(files.read(paths[path]), columns):
+                if kind == "diagnosis":                     # the text repeats the code: "J18.9 Pneumonia NE"
+                    name = re.sub(r"^[A-Z][0-9]{2}(\.[0-9A-Z])?\s+", "", name)
+                yield kind, code, name
+
+
+def write_names(state: str, target: str) -> int:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from generators.hospital_model import object_store
+
+    with tempfile.TemporaryDirectory(prefix="sih-") as folder:
+        path = Path(folder) / "TAB_SIH.zip"
+        download(path.name, path, folder="/dissemin/publicos/SIHSUS/200801_/Auxiliar")
+        rows = list(names(path.read_bytes(), state))
+    table = pa.table([pa.array(column, pa.string()) for column in zip(*rows)], names=["kind", "code", "name"])
+    path = f"{target.split('://', 1)[1].rstrip('/').rsplit('/', 1)[0]}/names.parquet"
+    pq.write_table(table, path, filesystem=object_store(), compression="zstd")
+    return len(rows)
+
+
 def _land(state: str, month: str, target: str) -> tuple[str, int]:
     import pyarrow.parquet as pq
     from pyarrow import fs
@@ -91,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
         started = time.monotonic()
         rows = dict(spark.sparkContext.parallelize(files, len(files))
                     .map(lambda month: _land(args.state, month, args.target)).collect())
-        print(json.dumps(dict(job="land_claims", files=len(rows), rows=sum(rows.values()), rows_per_file=rows,
+        print(json.dumps(dict(job="land_claims", names=write_names(args.state, args.target), files=len(rows), rows=sum(rows.values()), rows_per_file=rows,
                               seconds=round(time.monotonic() - started, 1))), flush=True)
     finally:
         spark.stop()

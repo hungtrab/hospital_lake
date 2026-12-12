@@ -34,7 +34,8 @@ TABLES = dict(bronze="iceberg.bronze.claims_raw", stays="iceberg.silver.stays",
               rejected="iceberg.silver.stays_rejected", daily="iceberg.gold.stays_daily",
               monthly="iceberg.gold.stays_monthly", diagnosis="iceberg.gold.stays_by_diagnosis",
               procedure="iceberg.gold.stays_by_procedure", hospital="iceberg.gold.stays_by_hospital",
-              quality="iceberg.gold.claims_quality")
+              quality="iceberg.gold.claims_quality",
+              names="iceberg.gold.code_names")
 
 
 def _with_id(raw):
@@ -170,6 +171,7 @@ def run(spark, landing: str, target: str, split, last) -> dict:
     save(by_group(stays, ["procedure_code"], FIRST_DAY, split), "procedure", ["procedure_code"])
     save(by_group(stays, ["hospital"], FIRST_DAY, split), "hospital", ["hospital"])
     save(source_quality(raw), "quality", ["source_file", "reason"])
+    save(spark.read.parquet(landing.rstrip("/").rsplit("/", 1)[0] + "/names.parquet"), "names", ["kind", "code"])
     (replay(raw, split, last).repartition(8, "day").sortWithinPartitions("day", "event_type", F.xxhash64("stay_id"))
      .write.mode("overwrite").partitionBy("day").option("compression", "zstd").parquet(target))
     result["replayed_events"] = spark.read.parquet(target).count()
