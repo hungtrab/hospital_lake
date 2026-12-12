@@ -95,6 +95,13 @@ years and the three-character ICD-10 code. Source files and prepared rows are ne
 downloads and prepares them. Tests use a small made-up sample. The DATASUS terms of use and the Yale
 repository's "other, open" licence are read and cited before anything is published.
 
+### Where the sources are downloaded
+
+A Kubernetes job downloads them straight into the cluster, prepares the rows and stores only the small
+result in MinIO. Nothing goes through a teammate's computer. The 21 admission files of 2025-01 to 2026-09
+are about 410 MB; the cluster reads them at about 350 KB/s (measured), so about 20 minutes. The job unpacks
+one file at a time and deletes it.
+
 ### What the MLP can learn
 
 Measured on 146,969 adult surgical and clinical admissions of the January 2024 file, half to learn and
