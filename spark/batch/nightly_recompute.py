@@ -10,7 +10,9 @@ raw events gives the same Silver, Gold and quarantine rows:
 1. ``bronze_to_silver --part stream``: rebuild the stream part of Silver from
    ``bronze.stream_events_raw`` (events before the cutoff);
 2. ``silver_to_gold`` with ``GOLD_AS_OF = cutoff``: batch Gold from all of Silver;
-3. ``los_mlp`` with ``--as-of cutoff``: retrain the model, every stream visit included.
+3. ``los_mlp`` with ``--as-of cutoff``: retrain the model, every stream visit included;
+4. ``compact_tables.compact_live``: merge the small files the stream wrote into its
+   append-only tables during the day (the stream keeps running).
 
 The steps share one Spark session. A failed step stops the run (exit 1); each
 table is replaced by its own commit, so readers keep the previous version.
@@ -25,7 +27,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 
-from spark.batch import bronze_to_silver, silver_to_gold
+from spark.batch import bronze_to_silver, compact_tables, silver_to_gold
 from spark.ml import los_mlp
 
 LOG = logging.getLogger(__name__)
@@ -44,6 +46,8 @@ def parse_args(argv=None):
                              "default 00:00 UTC today)")
     parser.add_argument("--catalog", default="iceberg")
     parser.add_argument("--skip-ml", action="store_true", help="do not retrain the long-stay model")
+    parser.add_argument("--skip-compact", action="store_true",
+                        help="do not merge the small files of the stream tables")
     args = parser.parse_args(argv)
     cutoff = args.cutoff or default_cutoff(datetime.now(timezone.utc))
     args.cutoff = (cutoff if cutoff.tzinfo else cutoff.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
@@ -71,18 +75,25 @@ def run_ml(spark, args, run_id):
     return los_mlp.run(spark, args, run_id)
 
 
+def run_compact(spark):
+    return [compact_tables.compact_live(spark, table) for table in compact_tables.STREAM_APPEND_TABLES]
+
+
 def main(argv=None) -> int:
     args = parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     as_of = args.cutoff.isoformat().replace("+00:00", "Z")
     # Every step's settings are checked before Spark starts (a missing GOLD_* variable exits here).
     gold_args = silver_to_gold.parse_args(["--catalog", args.catalog, "--as-of", as_of])
-    LOG.info(json.dumps(dict(job=JOB, step="start", cutoff=as_of, skip_ml=args.skip_ml)))
+    LOG.info(json.dumps(dict(job=JOB, step="start", cutoff=as_of, skip_ml=args.skip_ml,
+                             skip_compact=args.skip_compact)))
     steps = [("silver_stream_part", lambda spark: run_silver(spark, cutoff=args.cutoff, catalog=args.catalog)),
              ("gold", lambda spark: run_gold(spark, gold_args))]
     if not args.skip_ml:
         ml_args = los_mlp.parse_args(["--catalog", args.catalog, "--as-of", as_of])
         steps.append(("model", lambda spark: run_ml(spark, ml_args, uuid.uuid4().hex[:12])))
+    if not args.skip_compact:
+        steps.append(("compact", run_compact))
     started = time.monotonic()
     spark = create_session()
     try:

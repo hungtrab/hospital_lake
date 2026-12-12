@@ -82,6 +82,14 @@ time from `SIM_START_DATE`.
 `spark/batch/nightly_recompute.py` rebuilds the stream part of Silver
 (`_source = 'stream'`) from `bronze.stream_events_raw` up to 00:00 UTC, then
 batch Gold with that cutoff, then the long-stay model, in one Spark session.
+Last, it merges the small files the stream wrote during the day (about one
+file per micro-batch) in the tables the stream only appends to:
+`bronze.stream_events_raw`, `bronze.stream_events_quarantine`,
+`silver.realtime_events`, `silver.realtime_rejected`. The stream keeps running;
+each rewrite commit is checked against its parent snapshot (same rows and
+checksum). `silver.realtime_encounters` is updated in place by the stream, so it
+still needs `make gke-compact` with the stream stopped. `--skip-compact` skips
+this step.
 
 The first run after this change also labels every existing Silver row
 `_source = 'batch'` (one copy-on-write UPDATE per table; all Silver is

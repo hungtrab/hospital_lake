@@ -1,4 +1,10 @@
-"""Measured Iceberg file compaction; run on a quiet table with writers stopped."""
+"""Measured Iceberg file compaction.
+
+``compact`` checks rows and checksum before and after, so it needs a quiet table
+(writers stopped). ``compact_live`` is for the tables the stream only appends to;
+it runs while the stream keeps committing and checks each rewrite commit against
+its parent snapshot instead (the nightly recompute calls it).
+"""
 from __future__ import annotations
 import argparse
 import json
@@ -7,10 +13,76 @@ import time
 from pathlib import Path
 from spark.common.iceberg import create_spark_session
 
+# Stream tables written only by insert-only MERGE (Spark plans it as an append), so
+# their files can be rewritten while the stream runs. realtime_encounters is updated
+# in place by the stream and is left to `compact` with writers stopped.
+STREAM_APPEND_TABLES = ('iceberg.bronze.stream_events_raw', 'iceberg.bronze.stream_events_quarantine',
+                        'iceberg.silver.realtime_events', 'iceberg.silver.realtime_rejected')
 
-def compact(spark, table, target_mb=128):
+
+def _check_table(table):
     if not re.fullmatch(r'iceberg\.(bronze|silver|gold)\.[A-Za-z_][A-Za-z0-9_]*', table):
         raise ValueError('table must be a simple iceberg.bronze/silver/gold identifier')
+
+
+def _files(spark, table):
+    return spark.sql(f'SELECT count(*) files, coalesce(sum(file_size_in_bytes),0) bytes '
+                     f'FROM {table}.files WHERE content=0').first().asDict()
+
+
+def _rows(spark, table, snapshot_id):
+    from pyspark.sql import functions as F
+    frame = spark.read.option('snapshot-id', str(snapshot_id)).format('iceberg').load(table)
+    row = frame.agg(F.count('*').alias('n'), F.sum(F.xxhash64(*frame.columns).cast('decimal(38,0)'))
+                    .alias('checksum')).first()
+    return row['n'], str(row['checksum'])
+
+
+def current_snapshot_id(spark, table):
+    """The table's current snapshot id, or None for a table without commits."""
+    row = spark.sql(f'SELECT snapshot_id FROM {table}.history WHERE is_current_ancestor '
+                    f'ORDER BY made_current_at DESC LIMIT 1').first()
+    return None if row is None else row['snapshot_id']
+
+
+def verify_rewrites(spark, table, since):
+    """Check every rewrite commit after snapshot ``since``: same rows and checksum as its parent.
+
+    Appends committed by the stream in between are not compared, so the check holds
+    while writers run. Returns the number of rewrite commits checked.
+    """
+    _check_table(table)
+    after = '' if since is None else (f'AND committed_at > (SELECT committed_at FROM {table}.snapshots '
+                                      f'WHERE snapshot_id = {int(since)})')
+    rewrites = spark.sql(f"SELECT snapshot_id, parent_id FROM {table}.snapshots "
+                         f"WHERE operation = 'replace' {after} ORDER BY committed_at").collect()
+    for rewrite in rewrites:
+        if _rows(spark, table, rewrite['snapshot_id']) != _rows(spark, table, rewrite['parent_id']):
+            raise RuntimeError(f'{table}: rewrite {rewrite["snapshot_id"]} changed rows or checksum')
+    return len(rewrites)
+
+
+def compact_live(spark, table, target_mb=128):
+    """Merge the small files of an append-only table while its writers keep appending."""
+    _check_table(table)
+    if not 8 <= target_mb <= 1024:
+        raise ValueError('target-mb must be between 8 and 1024')
+    if not spark.catalog.tableExists(table):  # a fresh cluster before the stream first ran
+        return dict(job='iceberg_compaction', table=table, skipped='table does not exist')
+    start = time.monotonic()
+    before = _files(spark, table)
+    since = current_snapshot_id(spark, table)
+    result = spark.sql(f"""CALL iceberg.system.rewrite_data_files(
+      table => '{table[len('iceberg.'):]}',
+      options => map('target-file-size-bytes','{target_mb*1024*1024}','min-input-files','2'))""").collect()
+    verified = verify_rewrites(spark, table, since)
+    return dict(job='iceberg_compaction', table=table, before=before, after=_files(spark, table),
+                rewrite=[row.asDict() for row in result], verified_rewrites=verified,
+                duration_seconds=round(time.monotonic() - start, 4))
+
+
+def compact(spark, table, target_mb=128):
+    _check_table(table)
     if not 8 <= target_mb <= 1024:
         raise ValueError('target-mb must be between 8 and 1024')
     def measure():
