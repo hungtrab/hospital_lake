@@ -289,7 +289,7 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 0
-      activeDeadlineSeconds: 2700
+      activeDeadlineSeconds: 5400  # a run takes 30-38 min; 45 min was too short on a busy cluster
       template:
         spec:
           restartPolicy: Never

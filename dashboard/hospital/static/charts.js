@@ -59,6 +59,8 @@ function hoverBand(svg, x, width, pad, height, label, series, i) {
   const lines = [label, ...series.map(s => `${s.name}: ${chartNumber.format(s.values[i] || 0)}`)].join('\n');
   svg.append(svgNode('rect', {x, y: pad.top, width, height: height - pad.top - pad.bottom, class: 'band'}, lines));
 }
+// Left margin that fits the longest y label (about 7 units per character), at least `least`.
+const axisRoom = (max, least) => Math.max(least, 8 + 7 * Math.max(...[0.5, 1].map(f => chartNumber.format(max * f).length)));
 function axes(svg, width, height, pad, max) {
   for (const f of [0, 0.5, 1]) {
     const y = pad.top + (height - pad.top - pad.bottom) * (1 - f);
@@ -75,8 +77,9 @@ function xLabels(svg, labels, xOf, y, every) {
 
 // Grouped columns: labels on x, one column per series. Hover a position for its values; click the legend to hide a series.
 function chartColumns(node, labels, series, height = 180) {
-  const width = 600, pad = {top: 10, right: 6, bottom: 22, left: 34}, visible = shown(node, series);
+  const width = 600, visible = shown(node, series);
   const max = niceMax(Math.max(0, ...visible.flatMap(s => s.values)));
+  const pad = {top: 10, right: 6, bottom: 22, left: axisRoom(max, 34)};
   const svg = svgNode('svg', {viewBox: `0 0 ${width} ${height}`, class: 'chart', role: 'img'});
   axes(svg, width, height, pad, max);
   const band = (width - pad.left - pad.right) / Math.max(1, labels.length), inner = band * 0.72, bar = inner / Math.max(1, visible.length);
@@ -95,9 +98,10 @@ function chartColumns(node, labels, series, height = 180) {
 
 // Lines over the same labels. Hover a position for its values; click the legend to hide a series.
 function chartLines(node, labels, series, height = 170) {
-  const width = 600, pad = {top: 10, right: 22, bottom: 22, left: 40}, all = series;
+  const width = 600, all = series;
   series = shown(node, all);
   const max = niceMax(Math.max(0, ...series.flatMap(s => s.values)));
+  const pad = {top: 10, right: 22, bottom: 22, left: axisRoom(max, 40)};
   const svg = svgNode('svg', {viewBox: `0 0 ${width} ${height}`, class: 'chart', role: 'img'});
   axes(svg, width, height, pad, max);
   const plot = height - pad.top - pad.bottom;

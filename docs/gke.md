@@ -147,6 +147,16 @@ snapshot:
 
 A full nightly run that starts from compacted tables has not been measured yet.
 
+## Node upgrades
+
+GKE upgrades the nodes by itself (release channel `regular`) and then moves every pod. On
+2026-12-12 this happened from 09:39 to 09:58 UTC, in working hours: the stream restarted once,
+one micro-batch of 4 events missed MongoDB (`mongo-backfill` then added 6 documents), and a Gold
+run lost its connection to the Iceberg catalog and had to run again. No event was
+lost: 539,848 Kafka offsets against 539,720 rows in Bronze and 128 in the quarantine. Since then a daily maintenance window, 19:00-23:00 UTC (02:00-06:00 in
+Vietnam), keeps routine upgrades out of the day. Google may still act outside it for urgent
+security fixes.
+
 ## Telegram ops bot
 
 `ops/telegram_bot/` runs as the Deployment `ops-bot`. It sends one Telegram message when a
