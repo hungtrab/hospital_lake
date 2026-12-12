@@ -1,7 +1,7 @@
 // Shell of every page: navigation, the strip with the events of the last ten minutes, and small helpers.
 import {OUTCOME, REASON} from './words.js';
 
-const PAGES = [['index.html', 'Tổng quan'], ['live.html', 'Trực tiếp'], ['quality.html', 'Dữ liệu lỗi'], ['history.html', 'Lịch sử'], ['model.html', 'Dự đoán']];
+const PAGES = [['index.html', 'Tổng quan'], ['live.html', 'Trực tiếp'], ['flow.html', 'Đường dữ liệu'], ['quality.html', 'Dữ liệu lỗi'], ['history.html', 'Lịch sử'], ['model.html', 'Dự đoán']];
 export const $ = id => document.getElementById(id);
 export const num = value => Math.round(value).toLocaleString('vi-VN');
 export const percent = (part, whole = 1, digits = 1) => whole ? (100 * part / whole).toLocaleString('vi-VN', {maximumFractionDigits: digits, minimumFractionDigits: digits}) + '%' : '–';

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Đường dữ liệu – HospitalLake</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="flow.css">
+<script type="module" src="flow.js"></script>
+</head>
+<body>
+<main class="flow-page">
+<h1>Đường dữ liệu</h1>
+<div class="flow-bar">
+<div class="pick" id="flow-mode" role="group" aria-label="Kịch bản"><button type="button" data-mode="speed">Dữ liệu mới (stream)</button><button type="button" data-mode="batch">Dữ liệu quá khứ (batch)</button><button type="button" data-mode="bad">Dữ liệu lỗi</button></div>
+<div class="flow-ctl"><button type="button" id="flow-prev">Lùi</button><button type="button" id="flow-play">Tạm dừng</button><button type="button" id="flow-next">Tiếp</button></div>
+<div class="flow-dots" id="flow-dots"></div>
+</div>
+<div class="flow-progress" id="flow-progress"><i></i></div>
+<div id="flow-now"></div>
+<div class="flow-scroll"><svg id="flow-svg" viewBox="0 0 1480 700" role="img" aria-label="Sơ đồ đường đi của dữ liệu trong HospitalLake"></svg></div>
+<div class="flow-legend" id="flow-legend"></div>
+<div id="flow-panel" aria-live="off"></div>
+</main>
+</body>
+</html>
