@@ -110,7 +110,10 @@ def create_command(cfg):
             '--machine-type', cfg.machine, '--num-nodes', cfg.nodes,
             '--enable-autoscaling', '--min-nodes', cfg.nodes, '--max-nodes', cfg.max_nodes,
             # pd-standard boot disks: trial projects have only 250 GB of SSD quota.
-            '--disk-type', 'pd-standard', '--disk-size', '50', '--release-channel', 'regular']
+            '--disk-type', 'pd-standard', '--disk-size', '50', '--release-channel', 'regular',
+            # Automatic node upgrades move every pod: keep them at 02:00-06:00 Vietnam time.
+            '--maintenance-window-start', '2026-12-12T19:00:00Z', '--maintenance-window-end', '2026-12-12T23:00:00Z',
+            '--maintenance-window-recurrence', 'FREQ=DAILY']
 
 
 def ensure_cluster(cfg, kubeconfig):

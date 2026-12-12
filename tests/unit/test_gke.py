@@ -34,6 +34,7 @@ def test_create_command_is_bounded_and_avoids_ssd_quota():
     assert command[command.index('--min-nodes') + 1] == '4'
     assert command[command.index('--max-nodes') + 1] == '6'
     assert command[command.index('--disk-type') + 1] == 'pd-standard'
+    assert command[command.index('--maintenance-window-recurrence') + 1] == 'FREQ=DAILY'
 
 
 def test_only_project_images_move_to_the_registry():
