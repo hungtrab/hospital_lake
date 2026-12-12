@@ -514,6 +514,7 @@ services:
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-hospital_local_writer}
       REALTIME_CHECKPOINT_LOCATION: /tmp/checkpoints/realtime
       REALTIME_ICU_BEDS: ${REALTIME_ICU_BEDS:-160}
+      STREAM_MAX_EVENT_AGE_DAYS: ${STREAM_MAX_EVENT_AGE_DAYS:-365}
       KAFKA_STARTING_OFFSETS: ${KAFKA_STARTING_OFFSETS:-earliest}
     volumes:
       - realtime-state:/tmp

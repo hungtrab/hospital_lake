@@ -12,7 +12,8 @@ pytestmark = pytest.mark.skipif(os.environ.get('RUN_REALTIME_TESTS') != '1',
 @pytest.fixture(scope='module')
 def lake():
     from pyspark.sql import SparkSession
-    from spark.common.iceberg import ICEBERG_VERSION
+    import pyspark
+    from spark.common.iceberg import iceberg_packages
     from spark.streaming.realtime_aggregates import ensure_tables
     with tempfile.TemporaryDirectory(prefix='hospital-realtime-') as path:
         spark = (SparkSession.builder.master('local[2]').appName('realtime-state-test')
@@ -22,7 +23,7 @@ def lake():
                  .config('spark.sql.catalog.iceberg', 'org.apache.iceberg.spark.SparkCatalog')
                  .config('spark.sql.catalog.iceberg.type', 'hadoop')
                  .config('spark.sql.catalog.iceberg.warehouse', path)
-                 .config('spark.jars.packages', f'org.apache.iceberg:iceberg-spark-runtime-4.0_2.13:{ICEBERG_VERSION}')
+                 .config('spark.jars.packages', iceberg_packages(pyspark.__version__))
                  .getOrCreate())
         spark.sparkContext.setLogLevel('ERROR')
         ensure_tables(spark)
@@ -78,3 +79,20 @@ def test_lifecycle_identity_and_replay(lake):
     send(event('d4early', 'DISCHARGE', 1, encounter='E4'))
     send(event('t4bad', 'TRANSFER', 1.5, encounter='E4'))
     assert lake.table('iceberg.silver.realtime_events').where("event_id='t4bad'").count() == 0
+
+
+def test_batch_without_rejected_events_adds_no_snapshot(lake):
+    from spark.streaming.realtime_aggregates import update_state
+    now = datetime(2026, 11, 17, tzinfo=timezone.utc)
+    schema = 'event_id string,event_time timestamp,event_type string,patient_id string,encounter_id string,department string,is_abnormal boolean'
+    def send(i, kind, seconds, patient='PX'):
+        update_state(lake, lake.createDataFrame([(i, now+timedelta(seconds=seconds), kind, patient, 'EX', 'ICU', False)], schema))
+    def snapshots():
+        return lake.table('iceberg.silver.realtime_rejected.snapshots').count()
+    before = snapshots()
+    send('x1', 'ADMISSION', 1)
+    assert snapshots() == before
+    send('x2', 'TRANSFER', 2, patient='OTHER')
+    assert snapshots() == before + 1
+    assert lake.table('iceberg.silver.realtime_rejected').where("event_id='x2'").count() == 1
+    assert lake.table('iceberg.silver.realtime_events').where("event_id='x1'").count() == 1
