@@ -97,6 +97,19 @@ HANDOVER_PATIENTS = f"""SELECT 'P', patient_id FROM iceberg.silver.patients
 WHERE regexp_like(patient_id, '^P[0-9]+$') AND {HANDOVER_SHARD} ORDER BY patient_id"""
 
 
+def ops_bot(secret_file):
+    """Install the Telegram ops bot; the token comes from a private, gitignored file."""
+    secret = env_file(secret_file) if secret_file.is_file() else {}
+    missing = [key for key in ('TELEGRAM_BOT_TOKEN', 'TELEGRAM_ALLOWED_USER_IDS') if not secret.get(key)]
+    if missing:
+        raise ValueError(f'set {" and ".join(missing)} in {secret_file}')
+    apply([dict(apiVersion='v1', kind='Secret', metadata=dict(name='ops-bot-telegram', namespace=NAMESPACE), type='Opaque',
+                stringData={key: secret[key] for key in ('TELEGRAM_BOT_TOKEN', 'TELEGRAM_ALLOWED_USER_IDS')})])
+    apply_file(ROOT/'infra/k8s/gke/ops-bot.yaml')
+    kubectl('rollout', 'restart', 'deploy/ops-bot')  # read a changed Secret
+    kubectl('rollout', 'status', 'deploy/ops-bot', '--timeout=300s')
+
+
 def handover():
     """Hand the legacy open visits and patients of one group to the live simulator."""
     rows = ''.join(kubectl('exec', 'deploy/trino', '--', 'trino', '--output-format', 'TSV', '--execute',
@@ -345,7 +358,7 @@ def smoke():
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action',choices=['create','deploy','status','batch','stream',*SPARK_JOBS,'schedule-nightly',
-                                          'views','smoke','produce',
+                                          'views','ops-bot','smoke','produce',
                                           'stop-producer','close-run','handover','stop','resume','delete','forward'])
     parser.add_argument('--yes',action='store_true',help='confirm delete (GKE: removes the cluster; see docs/gke.md for leftovers)')
     parser.add_argument('--env-file',type=Path,default=ROOT/'.env')
@@ -384,7 +397,7 @@ def main():
     global GKE
     if TARGET=='gke':
         GKE=gke.GkeConfig.from_settings(settings)
-    elif args.action in ('resume','delete'):
+    elif args.action in ('resume','delete','ops-bot'):
         parser.error(f'{args.action} is only for HOSPITAL_K8S_TARGET=gke')
     if args.action=='create':
         if TARGET=='gke':gke.ensure_cluster(GKE,KUBECONFIG)
@@ -392,6 +405,7 @@ def main():
     elif args.action=='deploy':deploy(settings)
     elif args.action=='status':kubectl('get','pods,svc,pvc,sparkapplications')
     elif args.action=='views':trino_views()
+    elif args.action=='ops-bot':ops_bot(STATE/'telegram.env')
     elif args.action=='schedule-nightly':
         apply([nightly_schedule(gke_target=TARGET=='gke',executors=args.executors,
                                 image_ref=args.image or image('hospital-lake/spark:completion'))])

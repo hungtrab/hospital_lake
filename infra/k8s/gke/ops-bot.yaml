@@ -1,0 +1,234 @@
+# Telegram ops bot (ops/telegram_bot): reports broken parts and restarts them on request.
+# Install with `make gke-ops-bot`, after the Secret ops-bot-telegram exists (docs/gke.md).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ops-bot
+  namespace: hospital-lake
+---
+# No access to Secrets and no delete verb. What a patch may change is limited by the policies below.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ops-bot
+  namespace: hospital-lake
+rules:
+- apiGroups: [apps]
+  resources: [deployments, statefulsets]
+  verbs: [get, list]
+- apiGroups: [apps]
+  resources: [deployments]
+  resourceNames: [web, hospital-api, trino, grafana, prometheus]
+  verbs: [patch]
+- apiGroups: [core.strimzi.io]
+  resources: [strimzipodsets]
+  verbs: [get, list]
+- apiGroups: [sparkoperator.k8s.io]
+  resources: [sparkapplications]
+  verbs: [get, list, patch]
+- apiGroups: [batch]
+  resources: [cronjobs]
+  verbs: [get]
+- apiGroups: [batch]
+  resources: [jobs]
+  verbs: [get, list, create]
+- apiGroups: ['']
+  resources: [pods/log]
+  resourceNames: [hospital-stream-driver]
+  verbs: [get]
+- apiGroups: ['']
+  resources: [configmaps]
+  resourceNames: [ops-bot-state]
+  verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ops-bot
+  namespace: hospital-lake
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ops-bot
+subjects:
+- kind: ServiceAccount
+  name: ops-bot
+  namespace: hospital-lake
+---
+# RBAC cannot limit fields: without this policy a stolen bot token could run any image
+# with the Secrets of a Deployment mounted.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: hospital-ops-bot-restart-only
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [apps]
+      apiVersions: ['*']
+      operations: [UPDATE]
+      resources: [deployments]
+    - apiGroups: [sparkoperator.k8s.io]
+      apiVersions: ['*']
+      operations: [UPDATE]
+      resources: [sparkapplications]
+  matchConditions:
+  - name: is-ops-bot
+    expression: request.userInfo.username == 'system:serviceaccount:hospital-lake:ops-bot'
+  variables:
+  - name: free
+    expression: "request.resource.resource == 'deployments' ? 'template' : 'driver'"
+  validations:
+  - message: the ops bot may only change the restart annotation
+    expression: >-
+      object.spec.all(k, k == variables.free || (k in oldObject.spec && object.spec[k] == oldObject.spec[k]))
+      && oldObject.spec.all(k, k in object.spec)
+  - message: the ops bot may only change the restart annotation of the pod template
+    expression: >-
+      request.resource.resource != 'deployments' || object.spec.template.spec == oldObject.spec.template.spec
+  - message: the ops bot may only change the restart annotation of the driver
+    expression: >-
+      request.resource.resource != 'sparkapplications' || (
+      object.spec.driver.all(k, k == 'annotations' || (k in oldObject.spec.driver && object.spec.driver[k] == oldObject.spec.driver[k]))
+      && oldObject.spec.driver.all(k, k in object.spec.driver))
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: hospital-ops-bot-restart-only
+spec:
+  policyName: hospital-ops-bot-restart-only
+  validationActions: [Deny]
+---
+# A Job of the bot must name one of the two CronJobs ...
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: hospital-ops-bot-known-job
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [batch]
+      apiVersions: ['*']
+      operations: [CREATE]
+      resources: [jobs]
+  matchConditions:
+  - name: is-ops-bot
+    expression: request.userInfo.username == 'system:serviceaccount:hospital-lake:ops-bot'
+  validations:
+  - message: the ops bot may only run live-daily-gold and iceberg-maintenance
+    expression: >-
+      has(object.metadata.labels) && 'hospital-lake/rerun-of' in object.metadata.labels
+      && object.metadata.labels['hospital-lake/rerun-of'] in ['live-daily-gold', 'iceberg-maintenance']
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: hospital-ops-bot-known-job
+spec:
+  policyName: hospital-ops-bot-known-job
+  validationActions: [Deny]
+---
+# ... and have exactly the containers of that CronJob.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: hospital-ops-bot-same-job
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: batch/v1
+    kind: CronJob
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [batch]
+      apiVersions: ['*']
+      operations: [CREATE]
+      resources: [jobs]
+  matchConditions:
+  - name: is-ops-bot
+    expression: request.userInfo.username == 'system:serviceaccount:hospital-lake:ops-bot'
+  validations:
+  - message: the Job differs from the template of its CronJob
+    expression: object.spec.template.spec == params.spec.jobTemplate.spec.template.spec
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: hospital-ops-bot-live-daily-gold
+spec:
+  policyName: hospital-ops-bot-same-job
+  validationActions: [Deny]
+  paramRef:
+    name: live-daily-gold
+    namespace: hospital-lake
+    parameterNotFoundAction: Deny
+  matchResources:
+    objectSelector:
+      matchLabels:
+        hospital-lake/rerun-of: live-daily-gold
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: hospital-ops-bot-iceberg-maintenance
+spec:
+  policyName: hospital-ops-bot-same-job
+  validationActions: [Deny]
+  paramRef:
+    name: iceberg-maintenance
+    namespace: hospital-lake
+    parameterNotFoundAction: Deny
+  matchResources:
+    objectSelector:
+      matchLabels:
+        hospital-lake/rerun-of: iceberg-maintenance
+---
+# Open incidents, mutes and the last restart of each part; written by the bot.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ops-bot-state
+  namespace: hospital-lake
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ops-bot
+  namespace: hospital-lake
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate  # Telegram hands updates to one poller only
+  selector:
+    matchLabels:
+      app: ops-bot
+  template:
+    metadata:
+      labels:
+        app: ops-bot
+    spec:
+      serviceAccountName: ops-bot
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+      - name: ops-bot
+        image: hospital-lake/api:live
+        command: [python, -m, ops.telegram_bot.bot]
+        envFrom:
+        - secretRef:
+            name: ops-bot-telegram
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+        resources:
+          requests:
+            cpu: 20m
+            memory: 48Mi
+          limits:
+            memory: 128Mi
