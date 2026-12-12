@@ -122,10 +122,24 @@ nodes shared with the live stack, 2 executors of 1 GB, cutoff
 | Long-stay model | 526 s | model run `988333491bdb`, 1,580 stream visits in the test split |
 | Whole job | 4,828 s (80.5 min) | `COMPLETED`; one executor shuffle fetch failure during the model step was retried by Spark |
 
-The per-entity writes took 39–70 s each, so most of the Silver step is the
-one-time labelling; later nights skip it (table property
-`hospital.source-labelled`). After the run: no encounter id appears in both
-parts, and every Silver row has a `_source`.
+The per-entity writes took 39–70 s each. Later runs skip the labelling (table
+property `hospital.source-labelled`). After the run: no encounter id appears in
+both parts, and every Silver row has a `_source`.
+
+A second run the same day (image `spark:61eacb5`, same cutoff, no labelling)
+took 2,494 s for Silver, 585 s for Gold and 286 s for the model, so the
+labelling was only part of the first Silver step. That run's compact step failed
+on files written by Trino's `OPTIMIZE` (see above). After the fix,
+`compact_tables.py --live` ran alone with the stream running (image
+`spark:df490cc`, 2 executors of 1 GB), and both rewrites matched their parent
+snapshot:
+
+| Table | Data files before → after | Duration |
+|---|---|---|
+| `bronze.stream_events_raw` | 2,976 → 97 (96 appended by the stream meanwhile) | 364 s |
+| `silver.realtime_events` | 310 → 9 | 42 s |
+
+A full nightly run that starts from compacted tables has not been measured yet.
 
 ## Measured on 2026-12-05 (evidence in `artifacts/gke/`)
 
