@@ -1,7 +1,7 @@
 // Plays the way of the data step by step (flow-steps.js). Blocks keep the colour of their kind; the intensity shows the
 // state: pale = not reached, strong border = done, filled = now. The example is the newest real event of the stream.
-import {$, el, live, page} from './common.js';
-import {COLORS, EDGES, KINDS, LANES, NODES, SCRIPT, texts} from './flow-steps.js';
+import {$, el, get, live, page} from './common.js';
+import {COLORS, EDGES, KINDS, LANES, NODES, SCRIPT, origins, texts} from './flow-steps.js';
 
 page('flow.html');
 const NS = 'http://www.w3.org/2000/svg', STAY = 7000, LETTERS = ['A', 'B', 'C'];
@@ -93,6 +93,17 @@ function render() {
   panel();
 }
 
+let trace = null;
+function showOrigins() {
+  $('origin-note').textContent = mode === 'batch' ? 'Cùng một ca thật, đọc từ ba bảng của luồng batch.' : 'Cùng một sự kiện thật vừa tới, đọc từ các bảng của luồng stream.';
+  $('origins').replaceChildren(...origins(mode, trace).map(o => el('div', {class: 'box', style: `--c:${COLORS[o.layer]}`}, el('h3', {}, o.t),
+    el('p', {}, el('b', {}, 'Lấy từ: '), o.from), el('p', {}, el('b', {}, 'Spark làm: '), o.what), el('pre', {}, o.out), el('small', {}, 'Bảng: ', el('b', {}, o.writes)))));
+}
+async function loadTrace() {
+  if (!document.hidden) try { trace = await get('/api/trace'); showOrigins(); } catch { /* the last example stays; the next request tries again */ }
+  setTimeout(loadTrace, trace ? 60000 : 10000);
+}
+
 /** One example goes through a whole round; a new round takes the newest event. */
 function go(k) {
   step = (k + SCRIPT[mode].length) % SCRIPT[mode].length;
@@ -112,6 +123,7 @@ const modes = [...document.querySelectorAll('#flow-mode button')];
 function choose(next) {
   mode = next;
   for (const button of modes) button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+  showOrigins();
   go(0);
 }
 for (const button of modes) button.addEventListener('click', () => choose(button.dataset.mode));
@@ -131,3 +143,4 @@ const bar = document.querySelector('#flow-progress i');
   requestAnimationFrame(tick);
 })(performance.now());
 choose('speed');
+loadTrace();

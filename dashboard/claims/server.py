@@ -212,6 +212,36 @@ class Application:
                 hospital_count=self.lake("SELECT count(*) FROM iceberg.gold.stays_by_hospital", "n")[0]["n"])
         return self.cached("history", load, 3600)
 
+    def trace(self):
+        """One stay of each layer's own tables, so that the page can show what Bronze, Silver and Gold make of it."""
+        return dict(batch=self.cached("trace-batch", self.trace_batch, 6 * 3600),
+                    stream=self.cached("trace-stream", self.trace_stream, 60))
+
+    def trace_batch(self):
+        day = self.past_days()[-2]["day"]
+        silver = self.lake(f"SELECT {views.TRACE_SILVER} FROM iceberg.silver.stays WHERE discharged_on = DATE '{day}' "
+                           "AND specialty = 'CLINICAL' AND stay_days BETWEEN 4 AND 9 ORDER BY stay_id LIMIT 1",
+                           *views.TRACE_NAMES)[0]
+        file, row = views.source_row(silver["stay_id"])
+        bronze = self.lake(f"SELECT {', '.join(views.TRACE_SOURCE)} FROM iceberg.bronze.claims_raw "
+                           f"WHERE _source_file = '{file}' AND _source_row = {row}", *views.TRACE_SOURCE)[0]
+        gold = self.lake("SELECT CAST(day AS varchar), specialty, admissions, discharges, deaths, in_hospital FROM "
+                         f"iceberg.gold.stays_daily WHERE day = DATE '{day}' AND specialty = '{silver['specialty']}'",
+                         "day", "specialty", "admissions", "discharges", "deaths", "in_hospital")[0]
+        return dict(bronze=bronze, silver=silver, gold=gold)
+
+    def trace_stream(self):
+        recent = "_kafka_timestamp > current_timestamp - INTERVAL '10' MINUTE"
+        silver = self.lake(f"SELECT {views.TRACE_SILVER}, _kafka_partition, _kafka_offset FROM iceberg.silver.stay_events "
+                           f"WHERE {recent} ORDER BY _kafka_timestamp DESC LIMIT 1", *views.TRACE_NAMES, "partition", "offset")
+        if not silver:
+            return None
+        raw = self.lake("SELECT from_utf8(raw_payload) FROM iceberg.bronze.stay_events_raw WHERE "
+                        f"{recent} AND _kafka_partition = {int(silver[0]['partition'])} "
+                        f"AND _kafka_offset = {int(silver[0]['offset'])}", "raw")[0]["raw"]
+        payload = json.loads(raw)["payload"]
+        return dict(bronze={name: payload[name] for name in views.TRACE_SOURCE if name in payload}, silver=silver[0])
+
     def quality(self):
         def load():
             faults = self.sender.faults()
@@ -323,7 +353,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(401, dict(error="Unauthorized"))
         values = {k: v[0] for k, v in parse_qs(url.query, max_num_fields=20).items()}
         pages = {"/api/overview": app.overview, "/api/live": app.live, "/api/history": app.history,
-                 "/api/quality": app.quality, "/api/stay": lambda: app.stay(values.get("id", "")),
+                 "/api/quality": app.quality, "/api/trace": app.trace, "/api/stay": lambda: app.stay(values.get("id", "")),
                  "/api/model": app.model_card, "/api/predict": lambda: app.predict(values)}
         if url.path not in pages:
             return self.reply(404, dict(error="Not found"))

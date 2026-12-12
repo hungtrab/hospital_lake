@@ -10,9 +10,9 @@ export const NODES = {
   gen: {x: 20, y: 60, w: 150, h: 90, kind: 'src', text: ['Phát lại ca thật', 'bộ gửi sự kiện', '8 sự kiện mỗi phút']},
   kafka: {x: 210, y: 60, w: 160, h: 90, kind: 'queue', text: ['Hàng đợi sự kiện', 'Kafka', 'giữ 7 ngày']},
   spark: {x: 430, y: 52, w: 410, h: 100, kind: 'proc', text: ['Kiểm tra liên tục', 'Spark Structured Streaming', 'gom tin mới sau mỗi lượt']},
-  bronze: {x: 430, y: 238, w: 160, h: 90, kind: 'bronze', text: ['Kho bản gốc', 'Bronze', 'giữ nguyên, không sửa']},
-  silver: {x: 680, y: 238, w: 160, h: 90, kind: 'silver', text: ['Kho đã làm sạch', 'Silver', 'đúng kiểu, không trùng']},
-  gold: {x: 900, y: 238, w: 190, h: 90, kind: 'gold', text: ['Kho số liệu tổng hợp', 'Gold', 'theo ngày, tháng, bệnh']},
+  bronze: {x: 430, y: 238, w: 160, h: 90, kind: 'bronze', text: ['Kho bản gốc', 'Bronze', 'nguyên văn từ nguồn']},
+  silver: {x: 680, y: 238, w: 160, h: 90, kind: 'silver', text: ['Kho đã làm sạch', 'Silver', 'Spark kiểm tra rồi ghi']},
+  gold: {x: 900, y: 238, w: 190, h: 90, kind: 'gold', text: ['Kho số liệu tổng hợp', 'Gold', 'batch đếm từ Silver']},
   ledger: {x: 30, y: 238, w: 150, h: 80, kind: 'bad', text: ['Sổ lỗi đã gửi', 'SQLite', 'ghi từng ca cố ý']},
   squar: {x: 222, y: 238, w: 155, h: 80, kind: 'bad', text: ['Cách ly (stream)', 'Silver', 'kèm lý do']},
   quar: {x: 222, y: 400, w: 155, h: 80, kind: 'bad', text: ['Cách ly (batch)', 'Silver', 'kèm lý do']},
@@ -50,7 +50,7 @@ export const SCRIPT = {
     {A: {on: ['bronze'], e: ['spark_bronze']}, B: {on: ['silver'], e: ['spark_silver']}, C: {on: ['squar'], e: ['spark_squar'], bad: true}},
     {A: {on: ['ch'], e: ['spark_ch']}, B: {on: ['mongo'], e: ['spark_mongo']}},
     {on: ['web'], e: ['ch_web', 'mongo_web']},
-    {on: ['gold', 'trino', 'web'], e: ['gold_trino', 'trino_web']}],
+    {on: ['s2g', 'gold', 'trino', 'web'], e: ['silver_s2g', 's2g_gold', 'gold_trino', 'trino_web']}],
   batch: [
     {on: ['files']},
     {on: ['ingest', 'bronze'], e: ['files_ingest', 'ingest_bronze']},
@@ -97,9 +97,9 @@ function speed(r, live) {
       what: 'Spark lấy mọi tin mới, đổi chữ thành đúng kiểu dữ liệu, tra mã, rồi cho mỗi tin đúng một kết luận: hợp lệ, trùng, đến trễ hoặc bị loại kèm lý do. Bộ quy tắc này dùng chung với luồng batch.',
       inp: r ? `ngăn ${r.partition}, số thứ tự ${r.offset}` : none, out: r ? `${r.stay_id}\nbệnh ${r.diagnosis} (${r.diagnosis_name})\nkhông trùng, không trễ → HỢP LỆ` : none,
       writes: 'điểm đánh dấu đã đọc tới đâu (checkpoint)', next: 'tách ba nhánh cùng lúc.'},
-    {t: 'Cất vào kho, ba nhánh cùng lúc', wait: '2 đến 3 giây', clock: '', inp: 'các tin của lượt này, đã có kết luận',
-      A: {t: 'A → Kho bản gốc (Bronze)', what: 'mọi tin, đúng từng chữ, kể cả tin hỏng.', out: r ? `ngăn ${r.partition}, số thứ tự ${r.offset}\nnguyên văn tin JSON` : none, writes: 'bronze.stay_events_raw'},
-      B: {t: 'B → Kho đã làm sạch (Silver)', what: 'tin hợp lệ và tin đến trễ, đã đúng kiểu dữ liệu.', out: r ? `${r.stay_id} | ${kind} | ${day(r.event_day)}\n${person(r)} | ${r.diagnosis}` : none, writes: 'silver.stay_events'},
+    {t: 'Kafka → Bronze và Silver, tách lỗi ra riêng', wait: '2 đến 3 giây', clock: '', inp: 'các tin của lượt này, đã có kết luận',
+      A: {t: 'A → Kho bản gốc (Bronze)', what: 'Spark chép mọi tin từ Kafka, đúng từng chữ, kể cả tin hỏng. Còn bản gốc thì còn làm lại được.', out: r ? `ngăn ${r.partition}, số thứ tự ${r.offset}\nnguyên văn tin JSON` : none, writes: 'bronze.stay_events_raw'},
+      B: {t: 'B → Kho đã làm sạch (Silver)', what: 'làm từ chính các tin Spark vừa kiểm tra ở bước 3: chữ đổi thành ngày và số, mã đổi thành tên, tin trùng bị bỏ. Stream ghi thẳng, không đọc lại Bronze, để kịp trong vài giây.', out: r ? `${r.stay_id} | ${kind} | ${day(r.event_day)}\n${person(r)} | ${r.diagnosis}` : none, writes: 'silver.stay_events'},
       C: {t: 'C → Cách ly', what: 'tin bị loại, giữ lại kèm lý do.', out: 'tin này hợp lệ nên không vào đây', writes: 'silver.stay_events_rejected'},
       next: 'đưa sang hai kho trả lời nhanh.'},
     {t: 'Đưa ra để trả lời, hai nhánh', wait: 'cuối cùng lượt đó', clock: done, inp: 'các tin của lượt này',
@@ -109,8 +109,8 @@ function speed(r, live) {
     {t: 'Hiện lên màn hình', wait: 'trang hỏi lại mỗi 3 giây', clock: '',
       what: live?.delay_seconds ? `Đo thật trong 10 phút vừa qua: một nửa số tin được xử lý xong trong vòng ${live.delay_seconds.toLocaleString('vi-VN')} giây kể từ lúc gửi.` : 'Trang Trực tiếp hiện thời gian từ lúc gửi đến lúc xử lý xong.',
       inp: 'ClickHouse (con số), MongoDB (chi tiết ca)', out: r ? `trang Trực tiếp:\n${sent} ${kind}, ${person(r)}\n${r.hospital_name}` : none, writes: 'không ghi, chỉ đọc', next: 'ghép với số lịch sử.'},
-    {t: 'Ghép với lịch sử', wait: 'Trino trả lời trong vài giây', clock: '',
-      what: 'Đây là điểm gặp nhau của hai luồng. Batch biết có bao nhiêu người đang nằm viện hết ngày 31/03/2026; stream cộng ca nhập và trừ ca ra kể từ đó.',
+    {t: 'Ghép với Gold của luồng batch', wait: 'Trino trả lời trong vài giây', clock: '',
+      what: 'Stream không ghi Gold. Gold đã được batch đếm sẵn từ bảng silver.stays. Hai luồng gặp nhau ở website: Gold cho biết hết ngày 31/03/2026 có bao nhiêu người đang nằm viện, stream cộng ca nhập và trừ ca ra kể từ đó.',
       inp: 'Gold: số người cuối ngày 31/03\nClickHouse: nhập và ra từ 01/04', out: 'trang Tổng quan:\nsố người đang nằm viện,\nbiểu đồ có vạch chia batch và stream', writes: 'không ghi, chỉ đọc', next: 'hết, quay lại bước 1 với sự kiện mới nhất.'}];
 }
 
@@ -118,16 +118,16 @@ const BATCH = [
   {t: 'Hồ sơ nội trú đã công bố', wait: 'nguồn ra file mới mỗi tháng', clock: '',
     what: 'DATASUS (Bộ Y tế Brazil) công bố hồ sơ nội trú đã ẩn danh của bang São Paulo, mỗi tháng một file. Nhóm dùng 21 file và không thêm trường nào.',
     inp: 'bệnh viện gửi hồ sơ thanh toán', out: '21 file tháng\n5.200.350 hồ sơ', writes: 'máy chủ của DATASUS', next: 'tải về kho trong cụm máy.'},
-  {t: 'Tải và nạp bản gốc', wait: 'vài phút', clock: '',
-    what: 'Chỉ đọc 29 cột cần dùng. Ngày sinh, mã bưu chính, số hồ sơ và các cột riêng tư khác không bao giờ được đọc. Giá trị giữ nguyên dạng chữ như nguồn.',
+  {t: 'Nguồn → Bronze: chép nguyên văn', wait: 'vài phút', clock: '',
+    what: 'Bronze lấy từ 21 file của DATASUS. Chỉ đọc 29 cột cần dùng. Ngày sinh, mã bưu chính, số hồ sơ và các cột riêng tư khác không bao giờ được đọc. Giá trị giữ nguyên dạng chữ như nguồn.',
     inp: '21 file tháng', out: '5.200.350 dòng, đúng như nguồn', writes: 'bronze.claims_raw', next: 'làm sạch, tách dòng dùng được và dòng để riêng.'},
-  {t: 'Làm sạch, hai nhánh', wait: 'cả job batch mất 809 giây', clock: '', inp: '5.200.350 dòng bản gốc',
-    A: {t: 'A → Kho đã làm sạch (Silver)', what: 'đúng kiểu dữ liệu, tra mã theo bảng chính thức, chỉ lấy ca nhập viện trước 01/04/2026.', out: '3.709.227 ca\nca từ 01/04 để dành cho stream phát lại', writes: 'silver.stays'},
+  {t: 'Bronze → Silver: làm sạch', wait: 'cả job batch mất 809 giây', clock: '', inp: 'đọc lại bảng bronze.claims_raw\n5.200.350 dòng, toàn bộ là chữ',
+    A: {t: 'A → Kho đã làm sạch (Silver)', what: 'Spark đọc Bronze, đổi chữ thành ngày và số, đổi mã thành tên theo bảng chính thức, chỉ giữ ca nhập viện trước 01/04/2026.', out: '3.709.227 ca\nca từ 01/04 để dành cho stream phát lại', writes: 'silver.stays'},
     B: {t: 'B → Cách ly', what: 'không xoá âm thầm, dòng nào để riêng cũng kèm lý do.', out: '92.819 hồ sơ nối tiếp của ca nằm dài\n53 giới tính sai, 15 tuổi vô lý', writes: 'silver.stays_rejected'},
     next: 'đếm sẵn thành số liệu.'},
-  {t: 'Tổng hợp', wait: 'cùng job batch', clock: '',
-    what: 'Đếm sẵn theo ngày, tháng, nhóm bệnh, thủ thuật và bệnh viện. Mỗi lần chạy ghi đè, nên chạy lại không bị nhân đôi.',
-    inp: '3.709.227 ca', out: 'số ca, số ngày nằm, tử vong, ICU, viện phí\ncủa 636 bệnh viện', writes: 'gold.stays_daily, gold.stays_monthly, …', next: 'trả lời câu hỏi lịch sử.'},
+  {t: 'Silver → Gold: đếm sẵn', wait: 'cùng job batch', clock: '',
+    what: 'Spark đọc Silver, gom các ca giống nhau rồi đếm: theo ngày, tháng, nhóm bệnh, thủ thuật và bệnh viện. Hàng triệu ca thành vài bảng nhỏ để trả lời nhanh. Mỗi lần chạy ghi đè, nên chạy lại không bị nhân đôi.',
+    inp: 'đọc bảng silver.stays\n3.709.227 ca', out: 'số ca, số ngày nằm, tử vong, ICU, viện phí\ncủa 636 bệnh viện', writes: 'gold.stays_daily, gold.stays_monthly, …', next: 'trả lời câu hỏi lịch sử.'},
   {t: 'Hỏi lịch sử', wait: 'Trino trả lời trong vài giây', clock: '',
     what: 'Website gửi câu hỏi SQL, Trino đọc kho Gold trên MinIO và trả lời.',
     inp: 'mỗi tháng có bao nhiêu ca?', out: 'trang Lịch sử: 01/2025 đến 03/2026', writes: 'không ghi, chỉ đọc', next: 'dùng kho sạch để học mô hình.'},
@@ -153,4 +153,24 @@ function bad(r) {
     {t: 'Đối chiếu sổ với kết luận', wait: 'quá 120 giây chưa thấy thì tính là lọt', clock: r ? time(r.processed_at) : '',
       what: 'Website so từng dòng trong sổ với kết luận của Spark ở đúng vị trí đó. Khớp thì "Đã bắt", không khớp thì "Lọt" và hiện ra ngay.',
       inp: 'sổ lỗi đã gửi\nkết luận trong ClickHouse', out: 'trang Dữ liệu lỗi:\nđã gửi, đã bắt, đang chờ, lọt', writes: 'không ghi, chỉ đọc', next: 'hết, quay lại bước 1 với ca lỗi mới nhất.'}];
+}
+
+const published = row => Object.entries(row).map(([name, value]) => `${name} = ${value}`).join('\n');
+const cleaned = r => [`mã ca: ${r.stay_id}`, `chuyên khoa: ${SPECIALTY[r.specialty] || r.specialty}`, `người bệnh: ${person(r)}`, `nhập viện: ${day(r.admitted_on)}`,
+  r.discharged_on && `ra viện: ${day(r.discharged_on)}, nằm ${r.stay_days} ngày`, `bệnh: ${r.diagnosis}`, r.died != null && (r.died ? 'tử vong' : 'còn sống khi ra viện')].filter(Boolean).join('\n');
+
+/** Where Bronze, Silver and Gold come from: [{layer, t, from, what, out, writes}]. trace is the answer of /api/trace. */
+export function origins(mode, trace) {
+  const batch = trace?.batch, stream = trace?.stream, gold = batch?.gold, wait = 'đang đọc từ kho…';
+  if (mode === 'batch') return [
+    {layer: 'bronze', t: 'Bronze', from: '21 file tháng của DATASUS', what: 'Spark chép nguyên văn, mọi giá trị vẫn là chữ và mã.', out: batch ? published(batch.bronze) : wait, writes: 'bronze.claims_raw'},
+    {layer: 'silver', t: 'Silver', from: 'bảng Bronze bên trái', what: 'Spark đổi mã thành tên, chữ thành ngày và số, tính số ngày nằm, tách dòng lỗi ra riêng.', out: batch ? cleaned(batch.silver) : wait, writes: 'silver.stays'},
+    {layer: 'gold', t: 'Gold', from: 'bảng Silver bên trái', what: 'Spark gom mọi ca cùng ngày, cùng chuyên khoa rồi đếm. Ca bên trái là một trong số này.',
+      out: gold ? `${SPECIALTY[gold.specialty]}, ngày ${day(gold.day)}\nra viện: ${number(gold.discharges)} ca\nnhập viện: ${number(gold.admissions)} ca\ntử vong: ${number(gold.deaths)}\nđang nằm cuối ngày: ${number(gold.in_hospital)}` : wait,
+      writes: 'gold.stays_daily và các bảng tháng, bệnh, thủ thuật, bệnh viện'}];
+  return [
+    {layer: 'bronze', t: 'Bronze', from: 'hàng đợi Kafka', what: 'Spark chép nguyên văn từng tin, kể cả tin hỏng.', out: stream ? published(stream.bronze) : wait, writes: 'bronze.stay_events_raw'},
+    {layer: 'silver', t: 'Silver', from: 'chính các tin đó, sau khi Spark kiểm tra', what: 'Đổi mã thành tên, chữ thành ngày và số, bỏ tin trùng. Tin lỗi sang bảng cách ly. Cùng bộ quy tắc với batch.', out: stream ? cleaned(stream.silver) : wait, writes: 'silver.stay_events'},
+    {layer: 'gold', t: 'Gold', from: 'bảng silver.stays của luồng batch, không phải từ stream', what: 'Stream không ghi Gold. Số tức thời được đếm ở ClickHouse, rồi website cộng với Gold.',
+      out: gold ? `ví dụ ${SPECIALTY[gold.specialty]}, ngày ${day(gold.day)}\nđang nằm cuối ngày: ${number(gold.in_hospital)}\n(batch đếm từ Silver)` : wait, writes: 'gold.stays_daily (batch ghi)'}];
 }

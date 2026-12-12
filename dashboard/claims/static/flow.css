@@ -25,11 +25,12 @@ body:has(.flow-page) .wrap{max-width:1480px}
 .flow-legend{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:.87rem;color:var(--muted);margin-top:10px}
 .flow-legend i{display:inline-block;width:13px;height:13px;border-radius:4px;margin-right:7px;vertical-align:-1px}
 #flow-now{display:flex;flex-wrap:wrap;gap:0 18px;align-items:baseline;margin:14px 0 6px}#flow-now h2,#flow-now p{margin:0}
-#flow-panel{margin-top:26px;min-height:380px}
+#flow-panel{margin-top:26px;min-height:340px}
 #flow-panel .what{max-width:88ch;margin-bottom:6px}
 .io{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:22px;margin:18px 0 14px}
 .outs{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:22px}
 .box{border-top:4px solid var(--c,#a9b9c0);padding-top:10px;min-width:0}
 .box h3{font-size:1rem;margin:0}.box pre{margin:8px 0;max-height:none;white-space:pre-wrap;overflow-wrap:anywhere}
-@media (max-width:860px){.io{grid-template-columns:minmax(0,1fr)}.flow-dots{margin-left:0}}
+.origins{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:26px;margin-top:18px}.origins p{margin:6px 0 0}
+@media (max-width:860px){.origins{grid-template-columns:minmax(0,1fr)}.io{grid-template-columns:minmax(0,1fr)}.flow-dots{margin-left:0}}
 @media (prefers-reduced-motion:reduce){.node,.node rect,.edge{transition:none}}
