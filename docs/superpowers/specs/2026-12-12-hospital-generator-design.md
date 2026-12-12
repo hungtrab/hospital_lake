@@ -135,8 +135,8 @@ A script starts a temporary second Iceberg catalog with its own storage path and
 the unchanged jobs against it, writes a report and removes everything. The demo tables are never
 touched.
 
-- **Batch:** x1, x2, x5 with the time of each step, rows per second and CPU and memory. At x5 the size is
-  19 million visits, more than today's history. x10 does not fit safely on the present 20 GiB disks.
+- **Batch:** x1, x2, x5 with the time of each step, rows per second and CPU and memory. The size at x5
+  depends on the outpatient volume; it must stay below what the 20 GiB disks hold (about 19 million visits).
 - **Stream:** raises events per second step by step until Kafka lag keeps growing, and reports the
   highest rate that held, the latency and the resources. The memory of the four machines is not
   enough for two streams, so the live stream pauses during this test and then catches up.
