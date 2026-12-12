@@ -45,7 +45,7 @@ def test_defaulted_fields_do_not_force_an_unnecessary_resubmission():
 
 def test_batch_like_jobs_point_at_scripts_in_the_image():
     # The Spark image copies spark/ and sql/ to /opt/hospital-lake (infra/docker/spark/Dockerfile).
-    assert set(k8s.SPARK_JOBS) == {'mongo-backfill', 'compact', 'gold', 'ml'}
+    assert set(k8s.SPARK_JOBS) == {'mongo-backfill', 'compact', 'gold', 'ml', 'nightly'}
     for script in k8s.SPARK_JOBS.values():
         assert (k8s.ROOT / script).is_file(), script
 
@@ -92,3 +92,17 @@ def test_handover_selects_one_patient_group_and_pipes_to_the_simulator():
     assert args[:3] == ('exec', '-i', 'deploy/hospital-api')
     assert args[-1] == 'generators.stream_generator.handover'
     assert kwargs['body'].splitlines()[0].startswith('V\tE0000000000007')
+
+
+def test_nightly_schedule_for_gke_drops_node_volumes_and_pins_the_image():
+    obj = k8s.nightly_schedule(gke_target=True, executors=3, image_ref='registry/spark:abc123')
+    template = obj['spec']['template']
+    assert (obj['kind'], obj['spec']['schedule']) == ('ScheduledSparkApplication', '17 1 * * *')
+    assert template['image'] == 'registry/spark:abc123'
+    assert 'volumes' not in template and 'volumeMounts' not in template['driver']
+    assert template['executor']['instances'] == 3
+
+
+def test_nightly_schedule_for_kind_keeps_the_local_image_and_volume():
+    obj = k8s.nightly_schedule(gke_target=False, executors=2, image_ref='hospital-lake/spark:completion')
+    assert obj['spec']['template']['volumes'][0]['name'] == 'spark-state'

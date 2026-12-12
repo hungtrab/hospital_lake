@@ -28,7 +28,9 @@ function renderFlow(status, state, fresh) {
       freshness(state?.event_time, 60), state?.latency_p95_seconds == null ? '' : t('tech.p95', {n: techNumber.format(state.latency_p95_seconds)})),
     node('grid', 'ClickHouse', t('tech.updated', {time: ago(speed.last)}), freshness(speed.last, 60), t('tech.clickhouseNote')),
     node('layers', t('tech.node.liveGold'), t('tech.updated', {time: ago(live.last)}), freshness(live.last, 3900), t('tech.hourly')),
-    node('db', t('tech.node.batchGold'), t('tech.updated', {time: ago(batch.last)}), batch.last ? 'ok' : 'bad', t('tech.onDemand')),
+    node('db', t('tech.node.batchGold'), t('tech.updated', {time: ago(batch.last)}),
+      batch.cadence === 'nightly' ? freshness(batch.last, 90000) : batch.last ? 'ok' : 'bad',
+      t(batch.cadence === 'nightly' ? 'tech.nightly' : 'tech.onDemand')),
   ];
   const parts = [];
   nodes.forEach((n, i) => { if (i) parts.push(el('span', '→', 'arrow')); parts.push(n); });
@@ -42,7 +44,8 @@ function renderFreshness(data) {
     const tr = el('tr');
     const next = item.next ? dateTime(item.next) + (new Date(item.next) <= now ? ' · ' + t('fresh.due') : '') : t('fresh.onDemand');
     const how = item.cadence === 'stream' ? t('fresh.stream', {n: item.seconds ?? '?'})
-      : item.cadence === 'hourly' ? t('fresh.hourly', {schedule: item.schedule}) : t('fresh.manual.' + item.key);
+      : item.cadence === 'hourly' ? t('fresh.hourly', {schedule: item.schedule})
+      : item.cadence === 'nightly' ? t('fresh.nightly', {schedule: item.schedule}) : t('fresh.manual.' + item.key);
     tr.append(el('td', t('fresh.item.' + item.key)), el('td', dateTime(item.last)), el('td', next), el('td', how));
     return tr;
   }));

@@ -53,7 +53,8 @@ const MOVED = {'/dashboard.html':'/','/wards.html':'/live.html','/streaming.html
           'event-rate':{items:[{minute:now,events:5}]},
           'event-trace':{event:{},steps:[{key:'event',done:true,at:now},{key:'kafka',done:true,at:now,after_seconds:0.1,partition:0,offset:1}]},
           'data-issues':{groups:[],total_groups:0,total_rows:0,recent_groups:0,shown:0,unavailable:[],queried_at:now},
-          freshness:{now,items:[{key:'speed',last:now,next:now,cadence:'stream',seconds:10}]},
+          freshness:{now,items:[{key:'speed',last:now,next:now,cadence:'stream',seconds:10},
+            {key:'batch_gold',last:now,next:now,cadence:'nightly',schedule:'17 1 * * *'}]},
           'assistant/model':{genders:['F'],metrics:{mlp:{auc:0.6,accuracy:0.6,brier:0.2},baseline:{auc:0.5,accuracy:0.5,brier:0.25}},trained_at:now,train_rows:1,test_rows:1,layers:[4,2]},
           'demo/metrics':{prometheus:true,series:{kafka_lag:[[1,2],[2,0]]},queries:{kafka_lag:'sum(kafka_lag)'}}
         };
@@ -136,6 +137,8 @@ const MOVED = {'/dashboard.html':'/','/wards.html':'/live.html','/streaming.html
     await page.locator('#flow-nodes .node').first().waitFor({timeout:90000});
     assert.equal(await page.locator('#flow-nodes .node').count(), 6);
     await page.locator('#fresh-rows tr:not(:has(td[colspan]))').first().waitFor({timeout:90000});
+    // Batch Gold and the model are recomputed by the nightly-recompute ScheduledSparkApplication.
+    assert.match(await page.locator('#fresh-rows').innerText(), /Mỗi ngày \(17 1 \* \* \*, UTC\)/);
     await page.goto(base+'/tech.html');
     assert.equal(await page.locator('[data-tab=pipeline]').count(), 0);
     if (!live) {

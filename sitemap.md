@@ -347,6 +347,9 @@ checks probe failure/order behavior, partition input validation and profile isol
 | `generators/stream_generator/daily_service.py` | Persistent daily synthetic journeys and Kafka outbox; returning legacy patients | P1 |
 | `generators/stream_generator/handover.py` | T0 handover of one group of legacy (batch) open visits and patients to the live simulator (`make gke-handover`) | P1 |
 | `spark/batch/live_daily_gold.py` | Hourly historical department totals from the Silver event ledger | P0/P1 |
+| `spark/batch/stream_silver_input.py` | Raw stream events (`bronze.stream_events_raw`) shaped like the batch Bronze tables for the stream part of Silver | P1 |
+| `spark/batch/nightly_recompute.py`, `infra/k8s/spark/nightly-recompute.yaml` | Daily batch recompute (01:17 UTC): stream part of Silver, batch Gold, long-stay model (`make gke-schedule-nightly`) | P1 |
+| `spark/common/schema_evolution.py` | Add missing Iceberg columns (Silver `_source`, model stream metrics) | P1 |
 | `scripts/live_batch_loop.py`, `scripts/live_gate.py` | Run/retry batch recomputation and execute the live integration gate | VPS demo |
 | `infra/k8s/observability/` | Peer observability manifests, independent of live Compose deployment | P2 |
 | `infra/k8s/gke/` | GKE-only manifests: 4-node MinIO, website (API, nginx gateway, Ingress, certificate), hourly Gold CronJob | P2 |

@@ -77,6 +77,8 @@ spec:
           valueFrom: {configMapKeyRef: {name: hospital-config, key: STREAM_TRIGGER, optional: true}}
         - name: LIVE_GOLD_SCHEDULE
           value: '7 * * * *'
+        - name: NIGHTLY_SCHEDULE
+          value: '17 1 * * *'
         resources:
           requests:
             cpu: 50m

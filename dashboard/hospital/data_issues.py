@@ -35,7 +35,7 @@ CATALOG = {
     'UNSUPPORTED_VERSION': 'version',
 }
 LOGIC = ('ENCOUNTER_PATIENT_CONFLICT', 'EVENT_AFTER_DISCHARGE', 'ENCOUNTER_PATIENT_MISMATCH',
-         'STATUS_DISCHARGE_MISMATCH', 'DISCHARGE_BEFORE_ADMISSION')
+         'STATUS_DISCHARGE_MISMATCH', 'DISCHARGE_BEFORE_ADMISSION', 'KEY_EXISTS_IN_BATCH')
 CODES = (*CATALOG, *LOGIC)
 # Groups last seen within this window count as new (the navigation badge). Counted over the
 # groups returned; each source returns its newest groups first.
@@ -65,13 +65,15 @@ def _value(document, path_prefix):
     return f"CASE code {' '.join(cases)} ELSE NULL END"
 
 
-def _grouped(inner, value, source, entity, seen, example):
+def _grouped(inner, value, source, entity, seen, example, source_sql=None):
     """One row per reason code and offending value (and entity, when the table has that column).
 
-    value None: the table holds logic codes only, so groups are per code."""
-    group = '2' + (', 3' if value else '') + (', 5' if entity == 'entity' else '')
+    value None: the table holds logic codes only, so groups are per code.
+    source_sql: a column expression naming the source per row, instead of the fixed ``source``."""
+    group = ('2' + (', 3' if value else '') + (', 4' if source_sql else '')
+             + (', 5' if entity == 'entity' else ''))
     return f"""SELECT CASE WHEN code IN ({_in(LOGIC)}) THEN 'logic' ELSE 'catalog' END,
-        code, {value or 'CAST(NULL AS varchar)'}, '{source}', {entity}, count(*),
+        code, {value or 'CAST(NULL AS varchar)'}, {source_sql or repr(source)}, {entity}, count(*),
         to_iso8601(min({seen})), to_iso8601(max({seen})), min({example}),
         count(*) OVER (), sum(count(*)) OVER ()
     FROM ({inner})
@@ -95,13 +97,14 @@ STREAM_REJECTED = _grouped(
     FROM iceberg.silver.realtime_rejected""",
     None, 'stream', "'events'", 'event_time', 'encounter_id')
 
-# Batch: every Bronze -> Silver run rewrites an entity's partition; raw_record is the Bronze row as JSON.
+# Silver quarantine: the batch run rewrites the batch rows of an entity, the nightly recompute
+# its stream rows (_source; NULL is batch). raw_record is the Bronze-shaped row as JSON.
 BATCH_QUARANTINE = _grouped(
-    """SELECT code, entity, raw_record, record_key, _processed_at
+    """SELECT code, entity, raw_record, record_key, _processed_at, _source
     FROM iceberg.silver.quarantine
     CROSS JOIN UNNEST(reason_codes) AS r(code)""",
     _value('raw_record', '$.'),
-    'batch', 'entity', '_processed_at', 'record_key')
+    'batch', 'entity', '_processed_at', 'record_key', source_sql="coalesce(_source, 'batch')")
 
 SOURCES = (('iceberg.bronze.stream_events_quarantine', STREAM_QUARANTINE),
            ('iceberg.silver.realtime_rejected', STREAM_REJECTED),

@@ -33,6 +33,20 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(server.next_hourly_run("7 * * * *", at), datetime(2026, 12, 11, 4, 7, tzinfo=timezone.utc))
         self.assertIsNone(server.next_hourly_run("*/5 * * * *", at))
 
+    def test_next_daily_run(self):
+        at = datetime(2026, 12, 12, 1, 17, tzinfo=timezone.utc)
+        self.assertEqual(server.next_daily_run("17 1 * * *", datetime(2026, 12, 12, 1, 16, tzinfo=timezone.utc)), at)
+        self.assertEqual(server.next_daily_run("17 1 * * *", at), datetime(2026, 12, 13, 1, 17, tzinfo=timezone.utc))
+        self.assertIsNone(server.next_daily_run("7 * * * *", at))
+
+    def test_api_nightly_schedule_matches_the_scheduled_spark_application(self):
+        nightly = yaml.safe_load((ROOT / "infra/k8s/spark/nightly-recompute.yaml").read_text())
+        documents = [d for d in yaml.safe_load_all((ROOT / "infra/k8s/gke/web.yaml").read_text()) if d]
+        api = next(d for d in documents if d["kind"] == "Deployment" and d["metadata"]["name"] == "hospital-api")
+        env = {item["name"]: item.get("value") for container in api["spec"]["template"]["spec"]["containers"]
+               for item in container.get("env", [])}
+        self.assertEqual(env["NIGHTLY_SCHEDULE"], nightly["spec"]["schedule"])
+
     def test_api_schedule_matches_the_cronjob(self):
         documents = [d for d in yaml.safe_load_all((ROOT / "infra/k8s/gke/web.yaml").read_text()) if d]
         cron = next(d for d in documents if d["kind"] == "CronJob" and d["metadata"]["name"] == "live-daily-gold")
@@ -53,7 +67,10 @@ class ScheduleTests(unittest.TestCase):
         # A batch that took 25 s delays the next one past the 10 s trigger.
         self.assertEqual(items["speed"]["next"], "2026-12-11T03:00:25+00:00")
         self.assertEqual(items["batch_gold"]["last"], "2026-12-11T02:07:30Z")
-        self.assertIsNone(items["batch_gold"]["next"])
+        for key in ("batch_gold", "model"):
+            self.assertEqual(items[key]["cadence"], "nightly")
+            self.assertEqual(items[key]["schedule"], "17 1 * * *")
+            self.assertTrue(items[key]["next"].endswith("T01:17:00+00:00"))
         self.assertEqual(items["live_gold"]["cadence"], "hourly")
 
 

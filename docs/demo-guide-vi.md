@@ -63,7 +63,7 @@ tương ứng; `tech.html#pipeline` chuyển sang **Luồng dữ liệu**.
 ### Người bệnh › Dự đoán nằm lâu
 - **Bấm:** **Fill example** rồi **Estimate**.
 - **Thấy:** xác suất lượt nhập viện kéo dài quá 72 giờ theo mạng MLP, tỉ lệ baseline của cùng loại lượt và khoa, bảng AUC, độ chính xác, điểm Brier của hai mô hình trên các lượt giữ lại để kiểm tra. Dòng cảnh báo: *minh hoạ trên dữ liệu giả lập, không phải chẩn đoán*.
-- **Nói:** "Spark MLlib huấn luyện MLP trên Silver; website chấm điểm bằng trọng số đã xuất, kiểm tra khớp với Spark. Trên dữ liệu này MLP không tốt hơn baseline, vì bộ sinh dữ liệu chọn thời gian nằm viện chỉ theo loại lượt."
+- **Nói:** "Spark MLlib huấn luyện MLP trên Silver; website chấm điểm bằng trọng số đã xuất, kiểm tra khớp với Spark. Trên dữ liệu này MLP không tốt hơn baseline, vì bộ sinh dữ liệu chọn thời gian nằm viện chỉ theo loại lượt. Mô hình được huấn luyện lại mỗi ngày, có cả các lượt realtime, và ghi riêng AUC trên các lượt đó."
 
 ### Kỹ thuật › Cần xử lý
 - **Thấy:** các lỗi cần người quyết định (mã chưa có trong danh mục, bản ghi mâu thuẫn), mỗi lỗi một dòng với số bản ghi và việc cần làm. Menu **Kỹ thuật** có số đỏ khi có lỗi mới trong 24 giờ.
@@ -74,8 +74,8 @@ tương ứng; `tech.html#pipeline` chuyển sang **Luồng dữ liệu**.
 - **Nói:** "Luồng nhanh: sự kiện tới màn hình trong khoảng nửa phút. Luồng tính lại: đọc lại cả kho, ghi đè nên chạy lại không nhân đôi. Dữ liệu lỗi không bị xoá: được cách ly kèm lý do và nạp lại từ bản gốc."
 
 ### Luồng dữ liệu › Độ mới của từng chặng
-- **Thấy:** 6 khối Mô phỏng → Kafka → Spark Streaming → ClickHouse → Gold (live) → Gold (batch), mỗi khối ghi lần cập nhật gần nhất (xanh là mới, vàng là hơi cũ, đỏ là quá cũ hoặc chưa có); bên dưới là bảng lịch cập nhật (speed layer mỗi micro-batch, live Gold mỗi giờ phút 07, batch Gold và mô hình khi chạy lại).
-- **Nói:** "Kiến trúc Lambda: batch là nguồn chuẩn cho các ngày đã tính, speed layer bù các ngày sau đó; view `gold.department_daily_unified` ghép hai phần bằng cột `source`."
+- **Thấy:** 6 khối Mô phỏng → Kafka → Spark Streaming → ClickHouse → Gold (live) → Gold (batch), mỗi khối ghi lần cập nhật gần nhất (xanh là mới, vàng là hơi cũ, đỏ là quá cũ hoặc chưa có); bên dưới là bảng lịch cập nhật (speed layer mỗi micro-batch, live Gold mỗi giờ phút 07, batch Gold và mô hình mỗi ngày lúc 01:17 UTC, tức 08:17 giờ Việt Nam).
+- **Nói:** "Kiến trúc Lambda: batch là nguồn chuẩn cho các ngày đã tính, speed layer bù các ngày sau đó; view `gold.department_daily_unified` ghép hai phần bằng cột `source`. Mỗi sáng 08:17, job `nightly-recompute` dựng lại phần stream của Silver từ sự kiện gốc bằng đúng luật làm sạch của batch, tính lại Gold batch và huấn luyện lại mô hình, nên ngày hôm trước chuyển sang số batch."
 
 ### Kỹ thuật › Nhập batch
 - **Bấm:** **Import example batch** (khoảng 1 phút). **View** cạnh một bảng để xem 20 dòng; **Refresh** để tải lại dung lượng.

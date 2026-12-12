@@ -110,10 +110,20 @@ iceberg.silver.encounters (emergency, inpatient, ICU visits) + silver.patients
 - **Export check:** the job scores 500 test visits with the pure-Python scorer
   and fails if a feature differs by more than 1e-9 or a probability by more
   than 1e-6 from Spark.
+- **Stream visits:** the nightly recompute (`spark/batch/nightly_recompute.py`)
+  adds the realtime visits to Silver with `_source = 'stream'` and retrains the
+  model every day at 01:17 UTC with the cutoff 00:00 UTC. Every stream visit is
+  kept in the sample. The model row also records `stream_test_rows`,
+  `stream_mlp_auc`, `stream_mlp_brier` and `stream_baseline_auc` on the stream
+  visits of the test split alone (NULL when there are none, or AUC NULL when
+  they all have one label). Stream visits have no gender (`UNKNOWN`), only
+  glucose among the labs, and near-constant triage vital signs, so they carry
+  even less signal than the batch visits.
 
 ```bash
-make ml-mlp          # Compose, after make batch
-make gke-ml          # GKE, on the existing Silver tables
+make ml-mlp                 # Compose, after make batch
+make gke-ml                 # GKE, on the existing Silver tables
+make gke-schedule-nightly   # GKE: install the daily stream Silver -> Gold -> model run
 ```
 
 ## Measured on GKE (2026-12-10)

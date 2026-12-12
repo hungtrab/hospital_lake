@@ -15,6 +15,7 @@ can actually be demonstrated. All data is synthetic.
 | Spark (Spark Operator) | driver/executors share a node-local volume | no shared volume: streaming checkpoints at `s3a://warehouse/_checkpoints/realtime`, batch landing at `s3a://warehouse/_landing` (MinIO through Hadoop S3A) |
 | Website | Cloudflare Worker on the VPS | nginx gateway (2 replicas) + `hospital-api`, Google HTTPS load balancer, Google-managed certificate |
 | Hourly Gold job | `live-batch` loop container | Kubernetes CronJob `live-daily-gold` |
+| Nightly recompute | — | `ScheduledSparkApplication` `nightly-recompute`, 01:17 UTC (`make gke-schedule-nightly`; one run now: `make gke-nightly`) |
 | Images | `kind load` | pushed to Artifact Registry; project images use `imagePullPolicy: Always` |
 
 `scripts/gke.py` holds everything GKE-specific (cluster lifecycle, image push,

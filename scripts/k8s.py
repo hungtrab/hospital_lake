@@ -54,9 +54,23 @@ STREAM_TABLES = ['iceberg.bronze.stream_events_raw', 'iceberg.bronze.stream_even
                  'iceberg.silver.realtime_events', 'iceberg.silver.realtime_encounters']
 # Spark jobs that reuse the batch SparkApplication (image, catalog, secrets) with another entry point.
 SPARK_JOBS = {'mongo-backfill': 'spark/batch/mongo_backfill.py', 'compact': 'spark/batch/compact_tables.py',
-              'gold': 'spark/batch/silver_to_gold.py', 'ml': 'spark/ml/los_mlp.py'}
+              'gold': 'spark/batch/silver_to_gold.py', 'ml': 'spark/ml/los_mlp.py',
+              # One run of the nightly recompute now (cutoff 00:00 UTC today); schedule-nightly installs it.
+              'nightly': 'spark/batch/nightly_recompute.py'}
+NIGHTLY = ROOT/'infra/k8s/spark/nightly-recompute.yaml'
 # Trino views over Gold, created after every Gold run.
 TRINO_VIEWS = ROOT/'sql/trino/views.sql'
+
+
+def nightly_schedule(*, gke_target, executors, image_ref):
+    """The nightly-recompute ScheduledSparkApplication with this target's image and volumes."""
+    obj = yaml.safe_load(NIGHTLY.read_text())
+    template = obj['spec']['template']
+    if gke_target:
+        template = obj['spec']['template'] = gke.spark_application(template)
+    template['image'] = image_ref
+    template['executor']['instances'] = executors
+    return obj
 
 
 def trino_views():
@@ -329,12 +343,14 @@ def smoke():
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['create','deploy','status','batch','stream',*SPARK_JOBS,'views','smoke','produce',
+    parser.add_argument('action',choices=['create','deploy','status','batch','stream',*SPARK_JOBS,'schedule-nightly',
+                                          'views','smoke','produce',
                                           'stop-producer','close-run','handover','stop','resume','delete','forward'])
     parser.add_argument('--yes',action='store_true',help='confirm delete (GKE: removes the cluster; see docs/gke.md for leftovers)')
     parser.add_argument('--env-file',type=Path,default=ROOT/'.env')
     parser.add_argument('--patients',type=int,default=1000)
     parser.add_argument('--executors',type=int,default=2)
+    parser.add_argument('--image',help='schedule-nightly: Spark image reference (default: the deployed spark:completion)')
     parser.add_argument('--rate',type=int,default=100)
     parser.add_argument('--run-id',help='close-run: producer run ID whose open visits are discharged')
     parser.add_argument('--batch-id',help='batch action: Bronze batch id (default k8s-demo-<patients>-42)')
@@ -375,6 +391,9 @@ def main():
     elif args.action=='deploy':deploy(settings)
     elif args.action=='status':kubectl('get','pods,svc,pvc,sparkapplications')
     elif args.action=='views':trino_views()
+    elif args.action=='schedule-nightly':
+        apply([nightly_schedule(gke_target=TARGET=='gke',executors=args.executors,
+                                image_ref=args.image or image('hospital-lake/spark:completion'))])
     elif args.action in ('batch','stream',*SPARK_JOBS):
         name='hospital-'+args.action
         obj=yaml.safe_load((ROOT/f'infra/k8s/spark/hospital-{"stream" if args.action=="stream" else "batch"}.yaml').read_text())
@@ -441,7 +460,7 @@ def main():
                          timeout=args.timeout or (1200 if args.action=='stream' else 3600),
                          previous_submission=previous_submission,
                          expected_executors=args.executors if args.action=='stream' else None)
-        if args.action=='gold':
+        if args.action in ('gold','nightly'):
             trino_views()  # idempotent; the views read the newest Gold snapshot at query time
     elif args.action=='smoke':smoke()
     elif args.action=='produce':

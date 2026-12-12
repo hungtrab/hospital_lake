@@ -71,6 +71,15 @@ def next_hourly_run(schedule, now):
     return start if start > now else start + timedelta(hours=1)
 
 
+def next_daily_run(schedule, now):
+    """Next start of a daily cron schedule 'M H * * *' (UTC) after now, or None for other schedules."""
+    match = re.fullmatch(r'([0-5]?[0-9]) ([01]?[0-9]|2[0-3]) \* \* \*', (schedule or '').strip())
+    if not match:
+        return None
+    start = now.replace(hour=int(match[2]), minute=int(match[1]), second=0, microsecond=0)
+    return start if start > now else start + timedelta(days=1)
+
+
 def assistant_record(params, features):
     """Validated inputs of the long-stay assistant; missing numbers stay None (the model imputes them)."""
     kind = params.get('encounter_type', '')
@@ -585,14 +594,18 @@ class Application:
                 LOG.exception('freshness: speed layer state unavailable')
             schedule = os.environ.get('LIVE_GOLD_SCHEDULE', '7 * * * *')
             live_next = next_hourly_run(schedule, now)
+            # ScheduledSparkApplication nightly-recompute: stream part of Silver, batch Gold, model.
+            nightly = os.environ.get('NIGHTLY_SCHEDULE', '17 1 * * *')
+            nightly_next = next_daily_run(nightly, now)
+            nightly_next = nightly_next.isoformat() if nightly_next else None
             items = [
                 dict(key='speed', last=speed_last, next=speed_next, cadence='stream', seconds=trigger),
                 dict(key='live_gold', last=snapshot_time('iceberg.gold."live_department_daily_metrics$snapshots"'),
                      next=live_next.isoformat() if live_next else None, cadence='hourly', schedule=schedule),
                 dict(key='batch_gold', last=snapshot_time('iceberg.gold."department_daily_metrics$snapshots"'),
-                     next=None, cadence='on_demand'),
+                     next=nightly_next, cadence='nightly', schedule=nightly),
                 dict(key='model', last=snapshot_time('iceberg.gold."los_risk_model$snapshots"'),
-                     next=None, cadence='on_demand'),
+                     next=nightly_next, cadence='nightly', schedule=nightly),
             ]
             return dict(items=items, now=now.isoformat())
         return self.cached('freshness', load, ttl=10)
