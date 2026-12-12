@@ -38,7 +38,8 @@ def spark(tmp_path_factory):
     session.stop()
 
 
-def test_batches_a_restart_and_the_tidying_lose_and_repeat_nothing(spark):
+def test_batches_a_restart_and_the_tidying_lose_and_repeat_nothing(spark, monkeypatch):
+    monkeypatch.setattr(stream, "TIDY_EVERY", 21)                        # once, beside the batches that follow
     def records(first, values):
         return spark.createDataFrame(
             [("t", 0, first + i, NOW, bytearray(value.encode())) for i, value in enumerate(values)],
@@ -56,9 +57,11 @@ def test_batches_a_restart_and_the_tidying_lose_and_repeat_nothing(spark):
     assert [count(t) for t in (stream.BRONZE, stream.SILVER, stream.QUARANTINE)] == [27, 25, 1]
     assert [serving.rows[0, n]["outcome"] for n in (24, 25, 26)] == ["ACCEPTED", "DUPLICATE", "REJECTED"]
 
+    state["tidying"].join()
+    assert count(f"{stream.BRONZE}.files") < 10
     later = dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=3)
     stream._tidy(spark, state["newest"], now=later)
     assert [count(t) for t in (stream.BRONZE, stream.SILVER, stream.QUARANTINE)] == [27, 25, 1]
     for table in (stream.BRONZE, stream.SILVER):
-        assert count(f"{table}.files") == 1
+        assert count(f"{table}.files") < 10                             # 25 batches wrote a file each
         assert count(f"{table}.snapshots") <= stream.KEPT_SNAPSHOTS

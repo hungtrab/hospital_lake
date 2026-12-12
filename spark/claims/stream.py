@@ -14,6 +14,7 @@ import datetime as dt
 import logging
 import os
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
@@ -27,7 +28,7 @@ from spark.claims import rules
 LOG = logging.getLogger(__name__)
 EVENT_TYPES = ("ADMISSION", "DISCHARGE")
 LATE_DAYS = 2                      # partitions can lag a day behind each other; two days is late
-TIDY_EVERY = 150                   # micro-batches between two tidyings; the first comes 20 after a start
+TIDY_EVERY = 40                    # micro-batches between two tidyings, about five minutes
 KEPT_SNAPSHOTS = 10
 BRONZE, SILVER, QUARANTINE = ("iceberg.bronze.stay_events_raw", "iceberg.silver.stay_events",
                               "iceberg.silver.stay_events_rejected")
@@ -124,7 +125,7 @@ def _append(rows, table, ranges, retried):
 
 def _tidy(spark, newest, now=None):
     """Join the small files of the last days and forget table versions older than an hour: every batch adds both, and
-    planning slows down with them. Runs between batches of the only writer, so it cannot conflict with a commit."""
+    planning slows down with them. Runs beside the batches: they only append, which does not conflict with it."""
     started = time.monotonic()
     before = f"{(now or dt.datetime.now(dt.timezone.utc)) - dt.timedelta(hours=1):%Y-%m-%d %H:%M:%S}"
     places = {BRONZE: None, SILVER: f"event_day >= DATE '{newest - dt.timedelta(days=4)}'", QUARANTINE: None}
@@ -205,11 +206,20 @@ def write_microbatch(records, batch_id, *, client, mongo=None, state=None):
         events.unpersist()
         records.unpersist()
     state["batches"] = state.get("batches", 0) + 1
-    if state["batches"] % TIDY_EVERY == 20 and state["newest"]:
-        try:
-            _tidy(spark, state["newest"])
-        except Exception:                                # the data is complete; only its layout waits for the next time
-            LOG.exception("job=claims_stream tidy=failed")
+    if state["batches"] % TIDY_EVERY == 0 and state["newest"] and not _running(state.get("tidying")):
+        state["tidying"] = threading.Thread(target=_tidy_quietly, args=(spark, state["newest"]), daemon=True)
+        state["tidying"].start()
+
+
+def _running(thread):
+    return thread is not None and thread.is_alive()
+
+
+def _tidy_quietly(spark, newest):
+    try:
+        _tidy(spark, newest)
+    except Exception:                                    # the data is complete; only its layout waits for the next time
+        LOG.exception("job=claims_stream tidy=failed")
 
 
 def _store_documents(events, config, batch_id):
