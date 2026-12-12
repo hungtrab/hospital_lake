@@ -9,5 +9,7 @@ COPY dashboard ./dashboard
 COPY generators ./generators
 COPY spark ./spark
 COPY sql ./sql
+# The GKE ops bot runs from this image too (infra/k8s/gke/ops-bot.yaml).
+COPY ops ./ops
 USER hospital
 CMD ["python", "-m", "dashboard.hospital.server"]

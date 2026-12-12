@@ -96,6 +96,7 @@ starts only the Kafka profile. Spark Compose integration remains TV3 T3.2.
 ├── sql/                 # Iceberg DDL, Trino queries, ClickHouse schema
 ├── dashboard/           # Grafana dashboards + provisioning; local quality manager
 ├── infra/               # docker-compose assets, K8s manifests, Helm values
+├── ops/                 # telegram_bot/: alerts and restart buttons for the GKE deployment (TV4, docs/gke.md)
 ├── tests/               # unit / integration / e2e
 └── scripts/             # bootstrap, reset, seed, demo, benchmark
 ```
