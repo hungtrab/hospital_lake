@@ -243,6 +243,108 @@ Cần kiểm tra trước khi làm:
 - Mất node trên GKE: phục hồi sau 302 s, mỗi sự kiện vẫn được ghi đúng một lần
   (`artifacts/gke/node-failure.json`).
 
+### Ba bài học về hiệu năng
+
+Viết theo nguyên tắc chung; ví dụ của project chỉ là minh chứng và có thể đổi chỗ
+khi code thay đổi. Mọi số đo trên cụm GKE 4 node (2 CPU, 8 GB mỗi node).
+
+#### Bài học 1. Truy vấn cho màn hình: đọc đúng phần cần, đừng bắt người xem chờ
+
+**Vấn đề chung.** Màn hình tổng quan làm mới liên tục, còn dữ liệu chỉ tăng. Truy
+vấn nào đọc lại toàn bộ lịch sử ở mỗi lần làm mới sẽ chậm dần theo thời gian, dù
+kết quả trả về luôn nhỏ.
+
+**Nguyên tắc.**
+
+1. *Lọc trên chính cột phân vùng hoặc cột có index.* Bọc cột đó trong một hàm (đổi
+   múi giờ, cắt lấy ngày) có thể làm engine không bỏ qua được phân vùng nào. Hãy đổi
+   mốc thời gian cần tìm sang kiểu của cột, rồi lọc bằng khoảng `>= … AND < …`.
+2. *Sắp xếp theo đúng index đang có.* Thêm một cột phụ vào `ORDER BY` để phân định
+   thứ tự là đủ để mất index và phải đọc cả bảng.
+3. *Tìm tập nhỏ trước, lấy chi tiết sau.* Muốn biết "đang có gì" thì tìm mã các bản
+   ghi còn mở trước, rồi chỉ đọc chi tiết của chúng.
+4. *Gộp truy vấn.* Con số tổng và biểu đồ của cùng một tập dữ liệu nên lấy từ một
+   truy vấn.
+5. *Tách thời gian tính khỏi thời gian chờ.* Trả ngay kết quả cũ, kèm giờ của số
+   liệu, và tính lại ở nền (stale-while-revalidate). Chỉ làm nóng cache khi có
+   người xem, để hệ thống nghỉ khi không ai dùng.
+
+**Minh chứng.**
+
+| Truy vấn | Trước | Sau | Nguyên tắc |
+|---|---|---|---|
+| Số liệu hôm nay và lịch sử trên Tổng quan (Trino) | Người xem chờ 17–25 s | Trả từ cache; truy vấn chạy ở nền | 1, 4, 5 |
+| Người bệnh đang ở phòng/giường nào (MongoDB) | 9,4 s, đọc 273 nghìn sự kiện; lúc máy bận 22–25 s, quá giới hạn 20 s nên phải chuyển sang Trino | 1,4–2,0 s lúc máy bận; chỉ đọc chi tiết của lượt khám còn mở. Kết quả giống hệt cách cũ | 3 |
+| 40 sự kiện mới nhất (MongoDB) | 0,93 s, đọc 539 nghìn sự kiện | dưới 0,01 s, đọc 40 sự kiện | 2 |
+
+**Giới hạn.** Cache đổi độ tươi lấy tốc độ: số hiển thị có thể cũ hơn một chu kỳ
+làm mới. Số cần tức thời (số bệnh nhân hiện tại) vẫn đọc thẳng từ kho phục vụ realtime.
+
+#### Bài học 2. Gộp file cuối ngày: ghi nhanh và đọc nhanh cần hai cách xếp file khác nhau
+
+**Vấn đề chung.** Luồng realtime ghi từng lô nhỏ để số liệu mới nhanh, nên sinh rất
+nhiều file nhỏ. Engine phân tích tốn thời gian mở file và đọc metadata hơn là đọc dữ
+liệu. Kéo dài chu kỳ ghi thì ít file hơn, nhưng số liệu chậm hơn.
+
+**Nguyên tắc.**
+
+1. *Để luồng ghi cứ ghi nhanh, và gộp file sau.* Việc gộp chạy định kỳ vào giờ ít
+   tải, cùng chuỗi công việc cuối ngày.
+2. *Phân biệt bảng chỉ thêm với bảng bị sửa tại chỗ.* Bảng chỉ thêm gộp được khi
+   luồng đang chạy. Bảng bị sửa liên tục dễ xung đột, nên phải dừng luồng.
+3. *Gộp không được đổi dữ liệu.* So số dòng và checksum với snapshot ngay trước đó.
+4. *Dọn cả metadata.* Mỗi lần ghi tạo một snapshot, kể cả lần ghi không có dòng nào.
+   Không có gì để ghi thì đừng ghi; snapshot cũ phải được xoá định kỳ.
+5. *Dùng một engine cho việc bảo trì.* Hai engine cùng hỗ trợ một định dạng bảng vẫn
+   có thể ghi ra kiểu mã hoá mà engine kia không đọc được.
+
+**Minh chứng.**
+
+| Bảng | Số file trước → sau | Thời gian gộp | Luồng realtime |
+|---|---|---|---|
+| Sự kiện gốc (Bronze) | 2.976 → 97 | 364 s | Vẫn chạy |
+| Sự kiện đã làm sạch (Silver) | 310 → 9 | 42 s | Vẫn chạy |
+
+- Bảng lưu sự kiện bị từ chối không có dòng nào nhưng đã có 2.183 snapshot, và tốn
+  217 s mỗi lần dọn. Đã sửa bằng nguyên tắc 4.
+- Từng dùng lệnh gộp của Trino: Spark không đọc được file kết quả và job đêm bị hỏng
+  ở bước gộp. Sau đó chỉ dùng Spark.
+
+**Giới hạn.** Gộp file **không phải** nguyên nhân chính khiến website nhanh lên; đó là
+bài học 3. Chưa đo riêng mức tăng tốc truy vấn do gộp file.
+
+#### Bài học 3. Tận dụng phần cứng: tìm việc chạy phí trước khi thêm máy
+
+**Vấn đề chung.** Hệ thống chậm thường được xử lý bằng cách thêm CPU. Trên một cụm
+dùng chung, nguyên nhân có thể là một thành phần khác, không liên quan tới truy vấn
+đang chậm, chiếm hết CPU của cùng máy.
+
+**Nguyên tắc.**
+
+1. *Đo theo từng máy và từng thành phần trước khi sửa.* Trung bình cả cụm che mất
+   một máy đang quá tải.
+2. *Loại bỏ việc không ai cần.* Công cụ mặc định tự ghi nhiều log và chỉ số nội bộ.
+   Phần nào không ai đọc thì tắt.
+3. *Cảnh giác với vòng lặp thất bại.* Việc nền thiếu bộ nhớ sẽ thử lại mãi: tốn CPU
+   liên tục mà không xong, và không báo lỗi ra ngoài.
+4. *Biết tài nguyên nào đang là giới hạn.* Cloud tính tiền theo máy. Nếu RAM là giới
+   hạn thì giảm CPU làm hệ thống nhanh và ổn định hơn, chứ chưa giảm tiền.
+5. *Xếp lịch việc nặng lệch giờ nhau* và giới hạn số lượt chạy đồng thời.
+6. *Chỉ đổi một thứ mỗi lần và đo lại trong cùng điều kiện tải.*
+
+**Minh chứng.** Trino chậm. Giả thuyết đầu tiên (file nhỏ, tốc độ giả lập cao) đều
+sai: gộp file và đưa tốc độ về ×1 không giúp được. Đo theo từng máy cho thấy
+ClickHouse, nằm cùng máy với Trino, liên tục gộp bảng chỉ số nội bộ của chính nó,
+vượt giới hạn bộ nhớ và thử lại khoảng mỗi giây một lần.
+
+| Chỉ số (cùng tốc độ ×1) | Trước | Sau khi tắt bảng chỉ số nội bộ |
+|---|---|---|
+| CPU của máy chạy ClickHouse và Trino | 100% | 22% |
+| Truy vấn danh sách bệnh nhân | 6,5–10 s | 2,4–2,7 s |
+
+**Giới hạn.** RAM các máy vẫn ở mức 72–83%, nên chưa bớt được máy nào. Muốn giảm chi
+phí thì phải giảm RAM trước.
+
 ### Trade off (metrics, ...)?
 
 | Lựa chọn | Được | Mất |

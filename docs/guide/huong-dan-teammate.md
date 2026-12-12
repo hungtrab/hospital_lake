@@ -3,10 +3,18 @@
 Tài liệu này dành cho thành viên nhóm 22 cần hiểu hệ thống để thuyết trình, trả lời vấn đáp và
 góp ý cho report/slide. Không cần đọc code.
 
-**Dữ liệu chính là dữ liệu thật, công khai:** bộ MIMIC-IV Clinical Database Demo (PhysioNet, giấy
+**Hai bộ dữ liệu, đừng nói lẫn:**
+
+- **Bản demo trên GKE và website dùng 100% dữ liệu giả lập.** Lịch sử 01/2025–08/2026 (khoảng 14 triệu
+  lượt khám) do `generators/batch_generator` sinh với tham số tự đặt. Luồng realtime được hiệu chỉnh theo
+  số liệu công bố của Bệnh viện Bạch Mai và Bệnh viện Đại học Y Hà Nội (nguồn: `docs/hospital-profile.md`).
+- **Dữ liệu thật là MIMIC-IV demo, chạy riêng trên máy local** (`docs/mimic.md`); các kết quả MIMIC trong
+  report và slide đo ở đó. Trên GKE không có dòng MIMIC nào (kiểm tra ngày 12/12/2026).
+
+Bộ MIMIC-IV Clinical Database Demo (PhysioNet, giấy
 phép mở ODbL) gồm 100 bệnh nhân ICU thật đã ẩn danh, 275 lượt nhập viện, 14.540 xét nghiệm,
-17.077 đơn thuốc. Hệ thống **nhập** bộ này qua đường batch và **phát lại** nó thành luồng sự kiện
-cho đường streaming. Bộ sinh dữ liệu chỉ dùng để thử tải (100 bệnh nhân quá ít để đo quy mô).
+17.077 đơn thuốc. Ở bản local, hệ thống **nhập** bộ này qua đường batch và **phát lại** nó thành luồng sự kiện
+cho đường streaming. Bộ này quá nhỏ để đo quy mô, nên thử tải và bản demo dùng dữ liệu giả lập.
 Màn hình website demo (phòng, bác sĩ) là do nhóm thiết kế. Tên tiếng Việt và số CCCD của bệnh nhân là
 **giả lập**, sinh cố định từ mã bệnh nhân; số CCCD bắt đầu bằng mã tỉnh `000` (không tồn tại) nên không
 thể trùng người thật.
