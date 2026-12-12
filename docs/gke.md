@@ -93,7 +93,9 @@ this step; `make gke-compact-live` runs it alone.
 
 Do not run Trino's `ALTER TABLE ... EXECUTE optimize` on these tables: it writes
 Parquet encodings (`DELTA_LENGTH_BYTE_ARRAY`) that Iceberg's vectorized Spark
-reader rejects. The compaction step reads row by row, so it can rewrite such files.
+reader rejects. The compaction step reads row by row, so it can rewrite such files,
+but it skips a day that has only one file; `compact_tables.py --live --rewrite-all
+--table <table>` rewrites those too.
 
 The first run after this change also labels every existing Silver row
 `_source = 'batch'` (one copy-on-write UPDATE per table; all Silver is
