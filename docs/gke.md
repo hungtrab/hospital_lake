@@ -91,6 +91,12 @@ checksum). `silver.realtime_encounters` is updated in place by the stream, so it
 still needs `make gke-compact` with the stream stopped. `--skip-compact` skips
 this step; `make gke-compact-live` runs it alone.
 
+A period of more than seven days without a single visit, lab result or bed event
+means no data was loaded for it. Gold leaves those days out (here 2 September to
+4 December 2026, between the generated batch and the live stream) instead of
+writing zeros, and a visit still open when the records stop holds no bed afterwards.
+The log line `periods_without_records` lists them.
+
 Do not run Trino's `ALTER TABLE ... EXECUTE optimize` on these tables: it writes
 Parquet encodings (`DELTA_LENGTH_BYTE_ARRAY`) that Iceberg's vectorized Spark
 reader rejects. The compaction step reads row by row, so it can rewrite such files,

@@ -6,6 +6,11 @@ of their own. Daily tables use the hospital's calendar day (GOLD_TIMEZONE,
 Asia/Ho_Chi_Minh by default), like the live Gold table, and cover only the
 days that end before GOLD_AS_OF. Hourly tables keep UTC hours.
 
+A period of more than GAP_DAYS days without a single record (no visit, lab result
+or bed event in the whole hospital) means that no data was loaded for it, not that
+the hospital was empty: its days are left out instead of being written as zeros,
+and a visit still open when the records stop holds no bed after that day.
+
 Bed capacity is either fixed (GOLD_BED_CAPACITIES, DEPARTMENT=beds) or scales
 with the number of patients in Silver (GOLD_BEDS_PER_1000_PATIENTS,
 DEPARTMENT=beds per 1,000 patients), so a generated dataset of any size is
@@ -18,7 +23,7 @@ import math
 import os
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
@@ -32,6 +37,7 @@ TABLES = (
 DDL = Path(__file__).resolve().parents[2] / "sql" / "iceberg" / "create_gold_tables.sql"
 COMMENTS = DDL.with_name("table_comments.sql")
 LOCAL_TIMEZONE = "Asia/Ho_Chi_Minh"
+GAP_DAYS = 7
 
 
 def parse_as_of(value):
@@ -92,6 +98,14 @@ def _required(frame, name, columns):
         raise ValueError(f"silver.{name} missing columns: {', '.join(missing)}")
 
 
+def recording_gaps(active_days, until):
+    """(last day with a record, next day with one) around each period longer than GAP_DAYS
+    without records. ``until`` is the first day that is not reported: records can stop before it."""
+    days = sorted(day for day in active_days if day < until) + [until]
+    return [(day, following) for day, following in zip(days, days[1:])
+            if (following - day).days - 1 > GAP_DAYS]
+
+
 def build_gold(spark, encounters, labs, bed_events, *, as_of, capacities, local_timezone=LOCAL_TIMEZONE):
     """Return Gold DataFrames; all hourly states are at the end of each UTC hour.
 
@@ -142,6 +156,28 @@ def build_gold(spark, encounters, labs, bed_events, *, as_of, capacities, local_
         """Keep the local days that end at or before the cutoff."""
         return frame.where(F.unix_timestamp(F.date_add("date", 1)) <= F.unix_timestamp(local_end))
 
+    # Days with at least one record of any kind, to find the periods nothing was loaded for.
+    recorded = None
+    for frame, column in ((encounters, "admission_time"), (outpatient, "admission_time"),
+                          (encounters.where(F.col("discharge_time") <= end), "discharge_time"),
+                          (labs, "measured_at"), (bed_events, "event_time")):
+        days = frame.select(F.to_date(local(column)).alias("date")).distinct()
+        recorded = days if recorded is None else recorded.unionByName(days)
+    until = spark.range(1).select(F.to_date(local_end).alias("day")).first()["day"]
+    gaps = recording_gaps([row.date for row in recorded.where("date IS NOT NULL").distinct().collect()], until)
+    if gaps:
+        LOG.warning("job=silver_to_gold periods_without_records=%s", [(str(a), str(b)) for a, b in gaps])
+    gap_days = spark.createDataFrame([(last + timedelta(days=1), following - timedelta(days=1))
+                                      for last, following in gaps], "first date, last date")
+    gap_days = F.broadcast(gap_days.select(F.explode(F.sequence("first", "last")).alias("date")))
+
+    # An open visit is followed until the records stop for the first time after its admission.
+    stops = [F.to_utc_timestamp(F.lit(str(last + timedelta(days=1))).cast("timestamp"), local_timezone)
+             for last, _ in gaps]
+    lost_at = (F.array_min(F.filter(F.array(*stops), lambda stop: stop > F.col("admission_time")))
+               if stops else F.lit(None).cast("timestamp"))
+    encounters = encounters.withColumn("lost_at", F.when(F.col("discharge_time").isNull(), lost_at))
+
     admissions = (encounters.withColumn("hour", F.date_trunc("hour", "admission_time"))
                   .groupBy("hour").agg(F.count("*").alias("admissions"),
                                        F.sum(F.when(F.col("department") == "ICU", 1).otherwise(0))
@@ -151,6 +187,10 @@ def build_gold(spark, encounters, labs, bed_events, *, as_of, capacities, local_
                   .groupBy("hour").agg(F.count("*").alias("discharges"),
                                        F.sum(F.when(F.col("department") == "ICU", 1).otherwise(0))
                                        .alias("icu_discharges")))
+    lost = (encounters.where(F.col("lost_at") <= end)
+            .withColumn("hour", F.date_trunc("hour", "lost_at"))
+            .groupBy("hour").agg(F.count("*").alias("lost"),
+                                 F.sum(F.when(F.col("department") == "ICU", 1).otherwise(0)).alias("icu_lost")))
     transfers = (bed_events.where(F.lower("event_type") == "transferred")
                  .withColumn("hour", F.date_trunc("hour", "event_time"))
                  .groupBy("hour").agg(F.count("*").alias("transfers")))
@@ -166,15 +206,18 @@ def build_gold(spark, encounters, labs, bed_events, *, as_of, capacities, local_
         F.date_trunc("hour", F.lit(first_hour)), F.date_trunc("hour", end),
         F.expr("INTERVAL 1 HOUR"))).alias("hour"))
     hourly = hours
-    for frame in (admissions, discharges, transfers, abnormal):
+    for frame in (admissions, discharges, lost, transfers, abnormal):
         hourly = hourly.join(frame, "hour", "left")
     hourly = hourly.fillna(0, subset=("admissions", "icu_admissions", "discharges",
-                                      "icu_discharges", "transfers", "abnormal_lab_results"))
+                                      "icu_discharges", "lost", "icu_lost", "transfers",
+                                      "abnormal_lab_results"))
     window = Window.orderBy("hour").rowsBetween(Window.unboundedPreceding, Window.currentRow)
     hourly = (hourly.withColumn("current_patients",
-                                F.sum(F.col("admissions") - F.col("discharges")).over(window))
+                                F.sum(F.col("admissions") - F.col("discharges") - F.col("lost")).over(window))
               .withColumn("active_icu_patients",
-                          F.sum(F.col("icu_admissions") - F.col("icu_discharges")).over(window))
+                          F.sum(F.col("icu_admissions") - F.col("icu_discharges")
+                                - F.col("icu_lost")).over(window))
+              .withColumn("date", F.to_date(local("hour"))).join(gap_days, "date", "left_anti")
               .select("hour", "current_patients", "admissions", "discharges", "transfers",
                       "active_icu_patients", "abnormal_lab_results"))
     icu_total = capacities["ICU"]
@@ -188,7 +231,7 @@ def build_gold(spark, encounters, labs, bed_events, *, as_of, capacities, local_
 
     # Local wall-clock times: Vietnam has no daylight saving, so durations are kept.
     active = (encounters.withColumn("effective_end",
-                                    F.least(F.coalesce("discharge_time", end), end))
+                                    F.least(F.coalesce("discharge_time", "lost_at", end), end))
               .where(F.col("effective_end") > F.col("admission_time"))
               .withColumn("start_local", local("admission_time"))
               .withColumn("end_local", local("effective_end"))
@@ -218,7 +261,8 @@ def build_gold(spark, encounters, labs, bed_events, *, as_of, capacities, local_
     keys = complete_days(occupied.select("date", "department")
                          .unionByName(daily_admit.select("date", "department"))
                          .unionByName(daily_discharge.select("date", "department"))
-                         .unionByName(daily_outpatient.select("date", "department")).distinct())
+                         .unionByName(daily_outpatient.select("date", "department")).distinct()
+                         .join(gap_days, "date", "left_anti"))
     capacity_frame = spark.createDataFrame(
         [(department, count) for department, count in capacities.items()],
         "department string, capacity long")
