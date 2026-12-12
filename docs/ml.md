@@ -135,6 +135,9 @@ make gke-schedule-nightly   # GKE: install the daily stream Silver -> Gold -> mo
 
 ## Measured on GKE with real admissions (2026-12-12)
 
+> **Do not quote these numbers.** A stay with any day in intensive care was placed in the ICU ward from its first hour, so
+> the ward told the model something that is only known later. The website uses the corrected model of `docs/stays.md`.
+
 552,499 labelled admissions, of which 156,780 for training and 43,519 for testing (43.7 % long stays in
 training); 181 s with 2 executors, model run `d6a881dc0f16`, layers 38, 16, 8, 2.
 

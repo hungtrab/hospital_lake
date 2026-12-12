@@ -74,6 +74,17 @@ def nightly_schedule(*, gke_target, executors, image_ref):
     return obj
 
 
+# Jobs of the dashboard on published stays, in the order they run (docs/stays.md).
+CLAIMS_STEPS = ('land', 'batch', 'model', 'stream')
+
+
+def claims_objects(step, image_ref):
+    """The Kubernetes objects of one step; the SparkApplication comes last."""
+    objects = list(yaml.safe_load_all((ROOT/f'infra/k8s/claims/{step}.yaml').read_text()))
+    objects[-1]['spec']['image'] = image_ref
+    return objects
+
+
 def trino_views():
     """Create or replace the Trino views (the Lambda serving view) through the Trino pod."""
     kubectl('exec','-i','deploy/trino','--','trino',body=TRINO_VIEWS.read_text())
@@ -373,13 +384,14 @@ def smoke():
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action',choices=['create','deploy','status','batch','stream',*SPARK_JOBS,'schedule-nightly',
-                                          'views','ops-bot','smoke','produce',
+                                          'claims','views','ops-bot','smoke','produce',
                                           'stop-producer','close-run','handover','stop','resume','delete','forward'])
     parser.add_argument('--yes',action='store_true',help='confirm delete (GKE: removes the cluster; see docs/gke.md for leftovers)')
     parser.add_argument('--env-file',type=Path,default=ROOT/'.env')
     parser.add_argument('--patients',type=int,default=1000)
     parser.add_argument('--executors',type=int,default=2)
-    parser.add_argument('--image',help='schedule-nightly: Spark image reference (default: the deployed spark:completion)')
+    parser.add_argument('--step',choices=CLAIMS_STEPS,help='claims: the job to run')
+    parser.add_argument('--image',help='schedule-nightly, claims: Spark image reference (default: the deployed spark:completion)')
     parser.add_argument('--rate',type=int,default=100)
     parser.add_argument('--run-id',help='close-run: producer run ID whose open visits are discharged')
     parser.add_argument('--batch-id',help='batch action: Bronze batch id (default k8s-demo-<patients>-42)')
@@ -399,6 +411,8 @@ def main():
     args=parser.parse_args()
     if args.patients < 1 or args.executors < 1 or args.rate < 1:
         parser.error('patients, executors and rate must be positive')
+    if args.action=='claims' and not args.step:
+        parser.error('claims needs --step')
     if args.start_at=='silver' and args.stop_after=='bronze':
         parser.error('--start-at silver with --stop-after bronze leaves nothing to run')
     if args.silver_entities and args.stop_after=='bronze':
@@ -424,6 +438,12 @@ def main():
     elif args.action=='schedule-nightly':
         apply([nightly_schedule(gke_target=TARGET=='gke',executors=args.executors,
                                 image_ref=args.image or image('hospital-lake/spark:completion'))])
+    elif args.action=='claims':
+        objects=claims_objects(args.step,args.image or image('hospital-lake/spark:completion'))
+        name=objects[-1]['metadata']['name']
+        kubectl('delete','sparkapplication',name,'--ignore-not-found=true','--wait=true')  # the checkpoint stays
+        apply(objects)
+        wait_application(name,'RUNNING' if args.step=='stream' else 'COMPLETED',timeout=args.timeout or 3600)
     elif args.action in ('batch','stream',*SPARK_JOBS):
         name='hospital-'+args.action
         obj=yaml.safe_load((ROOT/f'infra/k8s/spark/hospital-{"stream" if args.action=="stream" else "batch"}.yaml').read_text())

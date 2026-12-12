@@ -91,6 +91,10 @@ gke-schedule-nightly:
 	$(GKE_K8S) schedule-nightly --executors $(K8S_EXECUTORS)
 gke-nightly:
 	$(GKE_K8S) nightly --executors $(K8S_EXECUTORS)
+# Dashboard on published stays (docs/stays.md): make gke-claims STEP=land|batch|model|stream
+.PHONY: gke-claims
+gke-claims:
+	$(GKE_K8S) claims --step $(STEP) $(if $(IMAGE),--image $(IMAGE))
 # Telegram ops bot; needs results/gke/telegram.env (docs/gke.md, "Telegram ops bot").
 gke-ops-bot:
 	$(GKE_K8S) ops-bot
