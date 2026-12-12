@@ -99,6 +99,10 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(set(compact_tables.STREAM_APPEND_TABLES),
                          {"iceberg.bronze.stream_events_raw", "iceberg.bronze.stream_events_quarantine",
                           "iceberg.silver.realtime_events", "iceberg.silver.realtime_rejected"})
+        self.assertEqual(compact_tables.parse_args(["--live"]).tables, list(compact_tables.STREAM_APPEND_TABLES))
+        with self.assertRaises(SystemExit):  # updated in place by the running stream
+            compact_tables.parse_args(["--live", "--table", "iceberg.silver.realtime_encounters"])
+        self.assertEqual(compact_tables.parse_args([]).tables, ["iceberg.bronze.stream_events_raw"])
         # Updated in place by the stream (MERGE ... UPDATE): rewriting it concurrently could conflict.
         self.assertNotIn("iceberg.silver.realtime_encounters", compact_tables.STREAM_APPEND_TABLES)
 

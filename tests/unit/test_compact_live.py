@@ -69,6 +69,32 @@ class CompactLiveTests(unittest.TestCase):
         self.assertEqual(verify_rewrites(self.spark, table, start), 1)
         self.assertEqual(self.spark.table(table).count(), 65)
 
+    def test_files_with_trino_encodings_are_rewritten(self):
+        # Trino's OPTIMIZE wrote DELTA_LENGTH_BYTE_ARRAY strings on GKE; Iceberg's vectorized
+        # Spark reader rejects them, so compaction failed on silver.realtime_events.
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        from spark.batch.compact_tables import compact_live
+
+        table = "iceberg.silver.trino_written_fixture"
+        self.make_small_files(table, files=3)
+        folder = os.path.join(self.warehouse, "trino-files")
+        os.makedirs(folder)
+        pq.write_table(pa.table({"id": pa.array(range(500, 510), pa.int64()),
+                                 "event_id": [f"ev-{i}" for i in range(500, 510)]}),
+                       os.path.join(folder, "part-0.parquet"), use_dictionary=False,
+                       data_page_version="2.0", column_encoding={"event_id": "DELTA_LENGTH_BYTE_ARRAY"})
+        self.spark.sql(f"CALL iceberg.system.add_files(table => '{table[len('iceberg.'):]}', "
+                       f"source_table => '`parquet`.`{folder}`')").collect()
+        with self.assertRaisesRegex(Exception, "Cannot support vectorized reads"):
+            self.spark.table(table).collect()
+        setting = "spark.sql.iceberg.vectorization.enabled"
+        self.assertIsNone(self.spark.conf.get(setting, None))
+        report = compact_live(self.spark, table, target_mb=8)
+        self.assertEqual((report["after"]["files"], report["verified_rewrites"]), (1, 1))
+        self.assertIsNone(self.spark.conf.get(setting, None))  # other steps keep the default reader
+        self.assertEqual(len(self.spark.table(table).collect()), 40)  # readable by the default reader again
+
     def test_missing_table_is_skipped(self):
         from spark.batch.compact_tables import compact_live
 

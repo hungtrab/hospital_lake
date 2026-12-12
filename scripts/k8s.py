@@ -54,6 +54,7 @@ STREAM_TABLES = ['iceberg.bronze.stream_events_raw', 'iceberg.bronze.stream_even
                  'iceberg.silver.realtime_events', 'iceberg.silver.realtime_encounters']
 # Spark jobs that reuse the batch SparkApplication (image, catalog, secrets) with another entry point.
 SPARK_JOBS = {'mongo-backfill': 'spark/batch/mongo_backfill.py', 'compact': 'spark/batch/compact_tables.py',
+              'compact-live': 'spark/batch/compact_tables.py',
               'gold': 'spark/batch/silver_to_gold.py', 'ml': 'spark/ml/los_mlp.py',
               # One run of the nightly recompute now (cutoff 00:00 UTC today); schedule-nightly installs it.
               'nightly': 'spark/batch/nightly_recompute.py'}
@@ -403,9 +404,10 @@ def main():
             for role in ('driver','executor'):
                 obj['spec'][role]['labels']={'app':name}
             obj['spec']['mainApplicationFile']=f'local:///opt/hospital-lake/{SPARK_JOBS[args.action]}'
-            # Compaction rewrites the streaming tables: stop the stream first (make gke-stop-stream).
-            obj['spec']['arguments']=[arg for table in STREAM_TABLES for arg in ('--table',table)] \
-                if args.action=='compact' else []
+            # compact rewrites every streaming table: stop the stream first (make gke-compact does).
+            # compact-live only touches the tables the stream appends to, while it runs.
+            obj['spec']['arguments']={'compact':[arg for table in STREAM_TABLES for arg in ('--table',table)],
+                                      'compact-live':['--live']}.get(args.action,[])
         image_id = run(['docker','image','inspect','--format','{{.Id}}',obj['spec']['image']],capture=True).strip()
         if TARGET=='gke':
             obj['spec']=gke.spark_application(obj['spec'])

@@ -45,7 +45,7 @@ def test_defaulted_fields_do_not_force_an_unnecessary_resubmission():
 
 def test_batch_like_jobs_point_at_scripts_in_the_image():
     # The Spark image copies spark/ and sql/ to /opt/hospital-lake (infra/docker/spark/Dockerfile).
-    assert set(k8s.SPARK_JOBS) == {'mongo-backfill', 'compact', 'gold', 'ml', 'nightly'}
+    assert set(k8s.SPARK_JOBS) == {'mongo-backfill', 'compact', 'compact-live', 'gold', 'ml', 'nightly'}
     for script in k8s.SPARK_JOBS.values():
         assert (k8s.ROOT / script).is_file(), script
 
