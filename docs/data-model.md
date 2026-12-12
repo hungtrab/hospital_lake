@@ -8,7 +8,7 @@ These are raw source files for future Bronze ingestion, not Iceberg tables.
 | File | Primary key | Foreign keys | Other fields |
 |---|---|---|---|
 | `patients.parquet` | `patient_id` | — | `gender`, `birth_year`, `city`, `created_at` |
-| `encounters.parquet` | `encounter_id` | `patient_id` | `encounter_type`, `department`, `admission_time`, `discharge_time`, `status` |
+| `encounters.parquet` | `encounter_id` | `patient_id` | `encounter_type`, `department`, `admission_time`, `discharge_time`, `status`, `diagnosis_code`, `urgent` (both null from the uniform generator) |
 | `lab_results.parquet` | `lab_result_id` | `patient_id`, `encounter_id` | `test_code`, `test_name`, `result_value`, `unit`, `reference_low`, `reference_high`, `is_abnormal`, `measured_at` |
 | `medications.parquet` | `medication_id` | `patient_id`, `encounter_id` | `drug_name`, `dose`, `dose_unit`, `route`, `start_time`, `end_time` |
 | `vitals.parquet` | `measurement_id` | `patient_id`, `encounter_id` | `heart_rate`, `spo2`, `systolic_bp`, `diastolic_bp`, `temperature`, `measured_at` |
@@ -26,6 +26,26 @@ for the same seed/config. Each lab/order/measurement/bed event references the
 same patient as its encounter. Additional entity RNGs are independent, so
 changing medication/vital/transfer settings leaves core patients/encounters/labs
 unchanged.
+
+## History from real admissions
+
+`generators/hospital_model.py` is the shared model of the history and of the live simulator. An
+admission copies a real, de-identified one: date, age, sex, ICD-10 code, ward, urgency and days in
+hospital. The source is SIH/SUS of DATASUS (Brazil), the "RD" files of São Paulo state, January 2025 to
+June 2026, ten public hospitals: 423,437 admissions, about 776 a day.
+`generators/real_admissions/prepare.py` downloads and prepares the files inside the cluster; neither
+the source files nor the prepared rows are in this repository.
+
+- A day outside the source repeats the same weekday 52 weeks away.
+- Simulated: the hour of arrival and discharge, names, labs, medications, vital signs, beds, and every
+  visit that does not stay. Emergency visits follow the daily number of urgent admissions, outpatient
+  visits that of planned ones.
+- A stay passes 72 hours exactly when the real one lasted more than 3 days.
+
+`spark/batch/run_pipeline.py --real-admissions <uri> --history-end <day>` writes one shard per range of
+days (`generators/batch_generator/history.py`). Visits still open at the end have no discharge in the six
+entities; their later end is in `open_visits/` of the landing directory, for the handover to the live
+simulator only. The uniform generator (`generate.py`) stays for tests, the Demo page and small local runs.
 
 ## Journey and defect semantics
 
@@ -166,7 +186,7 @@ applied by the job itself (`CREATE ... IF NOT EXISTS`).
 | Table | Key | Columns | Partition |
 |---|---|---|---|
 | `silver.patients` | `patient_id` | `gender` (`M/F/O`), `birth_year`, `city` (trimmed, empty → null), `created_at` | none |
-| `silver.encounters` | `encounter_id` | `patient_id`, `encounter_type` (lower case), `department` (canonical), `admission_time`, `discharge_time` (null = still admitted), `status` (lower case), `length_of_stay_hours` (null when open) | `months(admission_time)` |
+| `silver.encounters` | `encounter_id` | `patient_id`, `encounter_type` (lower case), `department` (canonical), `admission_time`, `discharge_time` (null = still admitted), `status` (lower case), `length_of_stay_hours` (null when open; on the simulated clock for live visits), `diagnosis_code`, `urgent`, `sim_admission_time` and `sim_speed` (live visits only) | `months(admission_time)` |
 | `silver.quarantine` | — | `entity`, `record_key`, `reason_codes`, `raw_record` (JSON of source columns), `_bronze_batch_id`, `_processed_at` | `entity` |
 
 Every Silver table also has `_bronze_batch_id` (earliest Bronze batch holding

@@ -83,47 +83,49 @@ The random forest does slightly worse because it splits on noise features.
 # Long-stay risk with a multilayer perceptron
 
 `spark/ml/los_mlp.py` answers one question for the website assistant: **will this
-admission last more than 72 hours?** It is an illustration on synthetic data,
-not a diagnosis.
+admission last more than 72 hours?** The stays are copied from real admissions
+(`docs/data-model.md`), the patients are simulated. It is not a diagnosis.
 
 ```text
-iceberg.silver.encounters (emergency, inpatient, ICU visits) + silver.patients
-  + first value of each of 7 lab tests (silver.lab_results) + first vital signs (silver.vitals)
-  → hash sample (ML_MAX_ROWS, default 200,000 visits), hash train/test split (80/20)
+iceberg.silver.encounters (inpatient and ICU visits) + silver.patients
+  → hash sample (ML_MAX_ROWS, default 200,000 visits), train/test split by day (80/20)
+  → long-stay rate of each ICD-10 code in the training rows
   → StringIndexer → OneHotEncoder, Imputer → StandardScaler → VectorAssembler
   → MultilayerPerceptronClassifier, hidden layers 16 and 8
   → iceberg.gold.los_risk_model (one row per run: metrics and the network as JSON)
   → website /api/assistant (spark/ml/mlp_export.py scores the JSON in Python)
 ```
 
-- **Label:** length of stay over 72 h. A visit still open at the cutoff
-  (`GOLD_AS_OF`) is a positive example once it has lasted more than 72 h and is
-  left out otherwise, because its label is not known yet. A discharge after the
-  cutoff is not used.
-- **Inputs:** visit type, department, gender, age at admission, the first value
-  of glucose, haemoglobin, white cells, sodium, potassium, creatinine and lactate,
-  and the first heart rate, SpO2, blood pressure and temperature. Nothing that
-  depends on the length of the visit (number of tests, discharge time) is used.
-- **Baseline:** the long-stay rate of the training visits with the same visit
-  type and department. The MLP is reported next to it on the same test visits:
-  ROC AUC, accuracy at 0.5 and Brier score.
-- **Export check:** the job scores 500 test visits with the pure-Python scorer
-  and fails if a feature differs by more than 1e-9 or a probability by more
-  than 1e-6 from Spark.
-- **Stream visits:** the nightly recompute (`spark/batch/nightly_recompute.py`)
-  adds the realtime visits to Silver with `_source = 'stream'` and retrains the
-  model every day at 01:17 UTC with the cutoff 00:00 UTC. Every stream visit is
-  kept in the sample. The model row also records `stream_test_rows`,
-  `stream_mlp_auc`, `stream_mlp_brier` and `stream_baseline_auc` on the stream
-  visits of the test split alone (NULL when there are none, or AUC NULL when
-  they all have one label). Visits from the live simulator have no gender
-  (`UNKNOWN`, except returning legacy patients and the older event_models
-  data), only glucose among the labs, and near-constant triage vital signs, so
-  they carry even less signal than the batch visits. First GKE run
-  (2026-12-12, model run `988333491bdb`): on the 1,580 stream visits of the
-  test split, MLP AUC 0.478 and Brier 0.248, baseline AUC 0.505, so the model
-  has no signal on live visits yet. On the whole test split (41,668 visits),
-  MLP AUC 0.921 against 0.913 for the baseline.
+- **Label:** length of stay over 72 h. A visit still open at the cutoff is a positive
+  example once it has lasted more than 72 h and is left out otherwise. Live visits use
+  the stay on the simulated clock, so a fast demo or a pause does not change the label;
+  an open visit that arrived during fast-forward is left out.
+- **Inputs:** visit type, department, sex, age, urgent or planned, the ICD-10 chapter,
+  and how often training visits with the same three-character code stayed long (drawn
+  towards the average for rare codes). All are known at admission. Labs and vital signs
+  are not inputs: the generator simulates them without any link to the stay.
+- **Emergency visits that go home are left out.** They never last 72 h; with them the AUC
+  looks high without any knowledge of the patient (see the older runs below).
+- **Split by day:** days without source data repeat a day of 52 weeks earlier. Train and
+  test are split by the day of that 364-day cycle, so a real admission and its repetition
+  are never on both sides.
+- **Baseline:** the long-stay rate of the training visits with the same visit type and
+  department, on the same test visits: ROC AUC, accuracy at 0.5 and Brier score.
+- **Export check:** the job scores 500 test visits with the pure-Python scorer and fails
+  if a feature differs by more than 1e-9 or a probability by more than 1e-6 from Spark.
+- **Stream visits:** the nightly recompute adds the live visits to Silver with
+  `_source = 'stream'` and retrains the model every day at 01:17 UTC. Every stream visit is
+  kept in the sample; `stream_*` columns hold the metrics of those test visits alone.
+
+How much the inputs can tell was measured on the 423,437 prepared admissions before training
+(group averages instead of a network, test days apart from training days, 43.7 % long stays):
+
+| Known at admission | ROC AUC |
+|---|---|
+| Ward | 0.703 |
+| + urgency, age, sex | 0.763 |
+| + first letter of the diagnosis code | 0.802 |
+| + three-character diagnosis code | 0.847 |
 
 ```bash
 make ml-mlp                 # Compose, after make batch
@@ -131,7 +133,12 @@ make gke-ml                 # GKE, on the existing Silver tables
 make gke-schedule-nightly   # GKE: install the daily stream Silver -> Gold -> model run
 ```
 
-## Measured on GKE (2026-12-10)
+## Earlier runs on uniform synthetic data
+
+Until 2026-12-12 the history came from the uniform generator and the inputs were labs and vital
+signs instead of the diagnosis.
+
+### Measured on GKE (2026-12-10)
 
 Silver held 8,398,223 labelled bed visits; the hash sample kept 159,587 for
 training and 40,105 for testing. One run took 464 s with 3 executors (model run
