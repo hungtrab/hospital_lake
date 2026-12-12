@@ -160,6 +160,10 @@ def _encounters_output(frame):
         F.col("discharge_time"),
         F.lower(F.trim("status")).alias("status"),
         (stay_seconds / F.lit(3600.0)).alias("length_of_stay_hours"),
+        # Sources without a diagnosis (the stream before these fields existed) leave both empty.
+        (F.upper(F.trim("diagnosis_code")) if "diagnosis_code" in frame.columns
+         else F.lit(None).cast("string")).alias("diagnosis_code"),
+        (F.col("urgent") if "urgent" in frame.columns else F.lit(None).cast("boolean")).alias("urgent"),
     ]
 
 

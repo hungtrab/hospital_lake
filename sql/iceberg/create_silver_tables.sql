@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS iceberg.silver.encounters (
     discharge_time TIMESTAMP_LTZ,
     status STRING,
     length_of_stay_hours DOUBLE,
+    diagnosis_code STRING,
+    urgent BOOLEAN,
     _bronze_batch_id STRING,
     _processed_at TIMESTAMP_LTZ,
     _source STRING

@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS iceberg.bronze.encounters_raw (
     admission_time TIMESTAMP_LTZ,
     discharge_time TIMESTAMP_LTZ,
     status STRING,
+    diagnosis_code STRING,
+    urgent BOOLEAN,
     _source STRING NOT NULL,
     _ingested_at TIMESTAMP_LTZ NOT NULL,
     _batch_id STRING NOT NULL,

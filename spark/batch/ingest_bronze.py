@@ -18,6 +18,8 @@ from spark.common.iceberg import create_spark_session
 
 LOGGER = logging.getLogger(__name__)
 ENTITIES = ("patients", "encounters", "lab_results", "medications", "vitals", "bed_events")
+# Columns added after the first batches; files written before them are read as NULL.
+OPTIONAL_COLUMNS = {"encounters": {"diagnosis_code": "string", "urgent": "boolean"}}
 METADATA_TYPES = {
     "_source": "string", "_ingested_at": "timestamp", "_batch_id": "string",
     "_event_id": "string", "_schema_version": "int",
@@ -102,6 +104,9 @@ def ingest_bronze(spark, input_dir: Path, batch_id: str, entities=ENTITIES) -> l
             if provider != "iceberg":
                 raise ValueError(f"{table} must be an Iceberg table")
             raw = spark.read.option("mergeSchema", "true").parquet(str(path))
+            for name, kind in OPTIONAL_COLUMNS.get(entity, {}).items():
+                if name not in raw.columns:
+                    raw = raw.withColumn(name, F.lit(None).cast(kind))
             validate_schema(raw.schema, spark.table(table).schema, table)
             sources.append((raw, table))
         except Exception as error:

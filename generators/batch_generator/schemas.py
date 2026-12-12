@@ -96,6 +96,8 @@ ENCOUNTER_SCHEMA = pa.schema(
         pa.field("admission_time", TS),
         pa.field("discharge_time", TS),  # null while the patient is still admitted
         pa.field("status", pa.string()),
+        pa.field("diagnosis_code", pa.string()),  # ICD-10, three characters; null if the source has none
+        pa.field("urgent", pa.bool_()),  # urgent or planned; null if the source does not say
     ]
 )
 

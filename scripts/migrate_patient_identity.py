@@ -1,8 +1,8 @@
-"""Add full_name/national_id to existing patient tables (idempotent).
+"""Add the columns of sql/iceberg/migrations/*.sql to existing tables (idempotent).
 
-Applies sql/iceberg/migrations/2026_12_patient_identity.sql, skipping columns that
+Applies every migration file in name order, skipping columns that
 already exist and tables that do not exist yet (bootstrap creates those with the
-new contract), then backfills NULL identities with generators.identity so existing
+new contract), then backfills patient tables: it fills NULL identities with generators.identity so existing
 rows equal what the generators write today.
 """
 
@@ -14,15 +14,16 @@ from generators.identity import full_name, national_id
 from spark.common.config import SparkConfig
 from spark.common.iceberg import create_spark_session
 
-MIGRATION = Path(__file__).resolve().parents[1] / "sql/iceberg/migrations/2026_12_patient_identity.sql"
-STATEMENT = re.compile(r"ALTER TABLE (\S+) ADD COLUMN (\w+) STRING AFTER (\w+)")
+MIGRATIONS = Path(__file__).resolve().parents[1] / "sql/iceberg/migrations"
+STATEMENT = re.compile(r"ALTER TABLE (\S+) ADD COLUMN (\w+) (?:STRING|BOOLEAN) AFTER (\w+)")
 
 
 def main():
     spark = create_spark_session("migrate-patient-identity", SparkConfig.from_env())
     applied, skipped = [], []
     try:
-        sql = re.sub(r"--[^\n]*", "", MIGRATION.read_text(encoding="utf-8"))
+        sql = re.sub(r"--[^\n]*", "", "\n".join(
+            path.read_text(encoding="utf-8") for path in sorted(MIGRATIONS.glob("*.sql"))))
         for statement in filter(None, (part.strip() for part in sql.split(";"))):
             match = STATEMENT.fullmatch(statement)
             if not match:
