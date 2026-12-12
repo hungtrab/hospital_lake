@@ -1,6 +1,7 @@
 # One hospital model for batch, stream and load tests: design
 
-Draft of 2026-12-12 for TV4's approval. Owner: TV4.
+Second draft of 2026-12-12 for TV4's approval. Owner: TV4. Changed after TV4's answer: trends come from
+real records, from any country, instead of curves that we draw.
 
 ## Why
 
@@ -37,36 +38,76 @@ MLP looks good.
 
 ## Approaches
 
-- **A. Repair the batch generator alone.** Small, but the live labs stay constants and the two
-  halves keep drifting apart.
-- **B. One shared model (proposed).** Batch and stream ask the same functions. More work once.
-- **C. Replay MIMIC-IV.** Real patients, but the open demo has 100 of them, from one US hospital,
-  with shifted dates. It stays a reference for distributions and an external test of the MLP.
+- **A. Curves that we write** (first draft). Easy to steer, but the trends and the link between
+  illness and stay would be our own invention. Rejected by TV4.
+- **B. Real records as templates (proposed).** Every simulated visit copies a real, de-identified one:
+  its date, age, sex, diagnosis, ward and stay. Trends and relations are then those of the source.
+- **C. MIMIC-IV alone.** The open demo has 100 patients, with shifted dates. The full set needs a
+  credentialed account per person. It stays an external test of the MLP.
 
 ## The model (`generators/hospital_model.py`)
 
-Pure functions with a seed. Every number is a named constant with its source, or the word
-*assumption*. Published figures are those in `docs/hospital-profile.md`; their links are checked
-again during the work.
+### Sources, all opened on 2026-12-12
 
-**Arrivals.** Visits per day = 5,315 x growth x month x weekday x public holiday x daily noise, per
-diagnosis group. Each group has its own month curve (for example respiratory and cardiovascular
-peaks in winter, infections in late summer and autumn), its own weekday curve (emergencies are flat,
-clinics are not) and its own yearly growth. Tết empties the clinics and not the emergency room.
-A few outbreaks of some weeks touch single groups.
+| Source | What it has | Used for |
+|---|---|---|
+| SIH/SUS, Brazil's public hospital admissions (DATASUS, "RD" files) | One row per paid admission: admission and discharge date, ICD-10, age, sex, specialty, urgent or planned, ICU days, hospital. São Paulo state: 222,849 rows in the January 2024 file; files exist up to September 2026 | Admissions: volume per day, season, weekday, ward, diagnosis, stay |
+| Yale emergency visits (Hong et al. 2018, PLoS ONE) | 560,486 visits with age, sex, month, weekday, arrival hour band, triage level, vital signs, last known labs, admitted or not (29.7 %) | Emergency visits, hour of arrival, vital signs and labs outside the ICU |
+| PhysioNet Challenge 2012 | ICU stays (4,000 in set A) with labs, vital signs and length of stay. ODC Attribution licence | Labs and vital signs in the ICU, matched on age, sex and stay |
 
-**Patients.** A pool of people with a fixed sex, birth year and chronic conditions. Chronic
-patients come back more often; a patient never has two visits at once.
+### How a visit is made
 
-**A visit.** Age, group and chronic conditions give a hidden severity. Severity drives, each with
-its own noise: admission, ward, first vital signs, first lab values, and the stay (log-normal, by
-ward and group). So the stay is partly predictable from what is known at admission, and partly not.
-Hospital-wide targets: 13.6 % admitted, mean stay 4.89 days. With 4,000 beds this gives about 88 %
-occupancy (721 admissions a day x 4.89 days).
+**Admissions.** A group of the largest general hospitals of São Paulo state, chosen so that they admit
+about 720 people a day together. Their real admission dates are kept, so the season, the weekday
+pattern, public holidays and growth of each ward are the measured ones. Nothing is multiplied: x1 is
+the real volume of these hospitals. Wards follow the source: surgical and clinical specialty, ICD-10
+chapter I for cardiology, ICU days for the ICU.
 
-**Gold bed use** takes the 4,000 real beds of the model instead of beds per 1,000 patients.
+**Emergency visits that go home** are drawn from the Yale records, as many as that hospital's
+admission share gives for the urgent admissions of the day.
+
+**Labs and vital signs** are copied from one real patient of the same sex and age band (ICU: also the
+same stay band), so the values of one person fit each other.
+
+**Dates without data.** A file holds the admissions *billed* in that month, so the latest months are
+incomplete. Days after the last complete month, and the live part, replay the same weekday 52 weeks
+earlier.
+
+**Load tests** at x2 and x5 draw more templates for the same days.
 
 **Bad data** stays: duplicates, department aliases, discharge before admission, as now.
+
+**Gold bed use** takes a fixed number of beds per ward, set from the peak occupancy of the source, instead
+of beds per 1,000 patients.
+
+### What the sources do not have
+
+- Outpatient visits per day. First step of the work: look for the monthly count of the same hospitals in
+  SIA/SUS, the outpatient twin of SIH. Without it the volume is a marked assumption.
+- The hour of admission in SIH (taken from the Yale hour bands) and the hour of discharge (assumption).
+- A patient number across admissions, so how often a patient returns is an assumption.
+- Labs together with the stay outside the ICU. We do not invent this link.
+
+### Privacy
+
+The SIH rows carry a birth date, a postcode and a claim number. The import drops them and keeps age in
+years and the three-character ICD-10 code. Source files and prepared rows are never committed: a script
+downloads and prepares them. Tests use a small made-up sample. The DATASUS terms of use and the Yale
+repository's "other, open" licence are read and cited before anything is published.
+
+### What the MLP can learn
+
+Measured on 146,969 adult surgical and clinical admissions of the January 2024 file, half to learn and
+half to test, with simple group averages; target: stay above 3 days (40.3 %).
+
+| Known at admission | AUC |
+|---|---|
+| ward | 0.625 |
+| ward, age, sex | 0.668 |
+| ward, urgent or planned, age, sex | 0.717 |
+| the same and the diagnosis | 0.795 |
+
+The MLP has no diagnosis today. It gets two new inputs: diagnosis group and urgent or planned.
 
 ## Fast-forward
 
@@ -79,7 +120,8 @@ the wall clock, so Kafka, the windows, the watermark and the "Happening now" pag
 
 ## New data on GKE
 
-1. History from 2025-01-01 to the evening before the switch, about 3.8 million visits.
+1. History from 2025-01-01 to the evening before the switch: about 0.5 million admissions, plus the
+   emergency and outpatient visits. The total is known once the outpatient source is settled.
 2. The visits still open at that moment go to the live simulator (the existing T0 handover).
 3. The live part starts again from the switch: the present one is distorted by fast-forward and its
    hospital clock already stands at February 2027.
@@ -93,7 +135,7 @@ A script starts a temporary second Iceberg catalog with its own storage path and
 the unchanged jobs against it, writes a report and removes everything. The demo tables are never
 touched.
 
-- **Batch:** x1, x2, x5 with the time of each step, rows per second and CPU and memory. x5 is about
+- **Batch:** x1, x2, x5 with the time of each step, rows per second and CPU and memory. At x5 the size is
   19 million visits, more than today's history. x10 does not fit safely on the present 20 GiB disks.
 - **Stream:** raises events per second step by step until Kafka lag keeps growing, and reports the
   highest rate that held, the latency and the resources. The memory of the four machines is not
@@ -101,23 +143,24 @@ touched.
 
 ## Checks before the switch
 
-- Visits per day, admission share, mean stay and occupancy per ward within 10 % of the targets.
-- Monthly trends of two departments no longer move together (correlation below 0.9), and each
-  department shows its own season.
+- Admissions per ward and month, weekday shares, and the stay quartiles per ward equal those of the
+  selected source rows within 5 %.
 - No empty day between history and live; the step between the two is within the normal daily noise.
-- MLP against the baseline on held-out visits, next to the best score that the hidden severity
-  itself allows. Expected AUC 0.70-0.80. It is reported as measured.
-- The same model scored on the MIMIC demo patients, reported as measured, with the size of the sample.
+- MLP against the baseline and against the group averages above, on held-out visits split by time.
+  Reported as measured.
+- The same model scored on the MIMIC demo patients, reported with the size of the sample.
 - Speed tests: the same visit has the same stay at x1 and x200. All present speed tests still pass.
 
 ## Honest limits for the report
 
-The MLP learns rules that this file wrote, so a good score proves that the training pipeline works,
-not that it predicts real patients. Month curves and the link between severity and stay are mostly
-assumptions. After a fast-forward the hospital clock stays ahead of the wall clock.
+The patients are simulated; what is real is the template. Admissions come from Brazil, emergency visits
+and labs from the United States, so one visit joins records of different people matched on age and sex.
+The seasons are those of São Paulo: winter is June to August, and there is no Tết. The demo must not call
+this a Vietnamese hospital. SIH covers only admissions paid by the public system. After a fast-forward
+the hospital clock stays ahead of the wall clock.
 
 ## Open decisions
 
-1. Restart the live part at the switch (proposed), or keep the distorted days.
+1. Decided by TV4: the live part restarts at the switch.
 2. Leave fast-forward visits out of the daily history (proposed), or show them on simulated dates,
    which puts future days on the chart.
