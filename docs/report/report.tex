@@ -540,7 +540,9 @@ multilayer perceptron with layers of 32, 24, 12 and 2 neurons, trained for 120
 iterations. Each period is sampled to about 500{,}000 stays to fit the
 executors' memory. The weights and rates are one small file in MinIO, which the
 dashboard service evaluates without Spark (equal to Spark's scores within
-$4\times10^{-16}$). Training runs on demand, not in the daily fold.
+$4\times10^{-16}$). Today the model is retrained on demand; in a next step it
+will be retrained after each batch run, with the three periods moving forward
+with the newest day in Gold, so that it always learns from the latest history.
 
 \begin{table}[!htb]
 \centering\small
@@ -1232,7 +1234,8 @@ The measurements
 ran on a cluster shared with the live system, so other load may have affected
 single runs, and the limit of the speed layer lies above 400 events per second and
 was not found. The faster Silver step (Lesson~3) is measured but not yet
-deployed on the cluster, and the scheduled maintenance of the batch tables is paused. Other
+deployed on the cluster, the scheduled maintenance of the batch tables is paused,
+and the long-stay model is not yet retrained when the batch updates Silver. Other
 limits follow from the data: Gold lags the speed layer by up to eight days; the
 source has no hours, beds or staff, so the system shows patients per specialty
 rather than free beds; and the event feed is a replay of published records, not a
@@ -1251,8 +1254,8 @@ a machine loss under load lost and duplicated no event. Of the two serving
 stores, ClickHouse answered the overview 86 times faster than MongoDB and MongoDB
 found one stay 880 times faster than ClickHouse, so each is needed for its job. Checking the rows once
 in Silver saved a fifth of the batch at 10$\times$. The main open tasks are to
-shorten the restart of the stream
-and to replicate the serving services.
+shorten the restart of the stream, to replicate the serving services and to
+retrain the long-stay model after each batch run.
 
 \begin{thebibliography}{99}\footnotesize\setlength{\itemsep}{1pt}
 \bibitem{datasus} Ministério da Saúde, DATASUS. Sistema de Informações
