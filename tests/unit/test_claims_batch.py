@@ -91,3 +91,13 @@ def test_an_admission_event_tells_nothing_of_the_discharge(raw):
 def test_source_quality_counts_every_reason_and_every_row(raw):
     rows = {r["reason"]: r["rows"] for r in batch.source_quality(raw).collect()}
     assert rows == {"ALL": 9, "DISCHARGE_BEFORE_ADMISSION": 1, "LONG_STAY_CONTINUATION": 1, "MISSING_HOSPITAL": 1}
+
+
+def test_valid_and_rejected_stays_share_one_check_of_the_rows(raw):
+    """Both Silver outputs read the checked rows from the cache, so Spark reads and checks Bronze only once."""
+    fresh = raw.sparkSession.createDataFrame(raw.rdd, raw.schema)       # not cached itself
+    stays, rejected = batch.silver(fresh, SPLIT)
+    for frame in (stays, rejected):
+        assert "InMemoryRelation" in frame._jdf.queryExecution().withCachedData().toString()
+    assert {r.stay_id for r in rejected.collect()} == {r.stay_id for r in batch.silver(raw, SPLIT)[1].collect()}
+    fresh.sparkSession.catalog.clearCache()
