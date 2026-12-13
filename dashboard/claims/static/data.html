@@ -14,7 +14,7 @@
 <section class="card" id="ask"><h2 data-icon="code"><span data-vi="Truy vấn (chỉ đọc)">Query (read only)</span></h2>
 <div class="chips" id="examples" role="group" aria-label="Examples"></div>
 <form id="form"><textarea id="text" class="code" rows="4" maxlength="4000" spellcheck="false" aria-label="Query" required></textarea>
-<div class="send"><select id="engine" aria-label="Engine"><option value="trino" data-vi="Trino (Iceberg)">Trino (Iceberg)</option><option value="clickhouse" data-vi="ClickHouse">ClickHouse</option><option value="mongodb" data-vi="MongoDB">MongoDB</option></select>
+<div class="send"><span class="tag" id="engine" role="status"></span>
 <button id="run" data-icon="zap"><span data-vi="Chạy">Run</span></button><span id="said" role="status"></span></div></form>
 <div id="result" class="wide"></div></section>
 </main>
