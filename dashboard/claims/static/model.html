@@ -14,7 +14,7 @@
 <section class="card"><h2 data-icon="user"><span data-vi="Người bệnh">Patient</span></h2><form class="form" id="form">
 <label><span data-vi="Tuổi">Age</span><input name="age" type="number" min="0" max="120" value="68" required></label>
 <label><span data-vi="Giới tính">Sex</span><select name="sex"><option value="F" data-vi="Nữ">Female</option><option value="M" data-vi="Nam">Male</option></select></label>
-<label><span data-vi="Bệnh (mã ICD-10)">Disease (ICD-10)</span><input name="diagnosis" list="diseases" value="J18" autocomplete="off" required><datalist id="diseases"></datalist></label>
+<label><span data-vi="Bệnh (mã ICD-10)">Disease (ICD-10)</span><select name="diagnosis" id="diseases"></select></label>
 <label><span data-vi="Chuyên khoa">Ward type</span><select name="specialty" id="specialty"></select></label>
 <label><span data-vi="Kiểu nhập viện">Admission</span><select name="urgent"><option value="true" data-vi="Cấp cứu">Urgent</option><option value="false" data-vi="Theo lịch">Planned</option></select></label>
 <label><span data-vi="Thủ thuật dự kiến">Planned procedure</span><select name="procedure" id="procedure"><option value="" data-vi="Chưa biết">Not known</option></select></label>
