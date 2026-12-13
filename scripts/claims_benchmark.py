@@ -409,10 +409,33 @@ def stream_result(run, load):
                 faults=len(load["faults"]), wrong_faults=wrong, unacknowledged=load["sent"] - load["confirmed"])
 
 
+def recovery(run, broken_at, bucket=20):
+    """How long the stream wrote nothing, and when new events were again as fast as before the failure.
+
+    Results come from ClickHouse alone: the longest pause between two micro-batches after the failure, and the first
+    20 s slice of sent events, after the failure, whose median latency is within 1.5 times the median before it.
+    """
+    name = f"hospital.stay_events_{run} FINAL"
+    gap = clickhouse(f"SELECT toUnixTimestamp64Milli(p) ms, dateDiff('millisecond', q, p) / 1000 d FROM ("
+                     f"SELECT p, lagInFrame(p, 1, p) OVER (ORDER BY p ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) q "
+                     f"FROM (SELECT DISTINCT processed_at p FROM {name})) "
+                     f"WHERE p > fromUnixTimestamp64Milli({int(broken_at * 1000)}) ORDER BY d DESC LIMIT 1")[0]
+    ms = int(broken_at * 1000)
+    base = clickhouse(f"SELECT quantileExact(0.5)(dateDiff('millisecond', sent_at, processed_at) / 1000) m FROM {name} "
+                      f"WHERE sent_at BETWEEN fromUnixTimestamp64Milli({ms - 160000}) AND fromUnixTimestamp64Milli({ms - 10000})")[0]["m"]
+    slices = clickhouse(f"SELECT intDiv(dateDiff('millisecond', fromUnixTimestamp64Milli({ms}), sent_at), {bucket * 1000}) k, "
+                        f"quantileExact(0.5)(dateDiff('millisecond', sent_at, processed_at) / 1000) m FROM {name} "
+                        f"WHERE sent_at >= fromUnixTimestamp64Milli({ms}) GROUP BY k ORDER BY k")
+    normal = next(((r["k"] + 1) * bucket for r in slices if r["m"] <= 1.5 * base), None)
+    return dict(stopped_seconds=round(gap["d"], 1), resumed_after_seconds=round(gap["ms"] / 1000 - broken_at, 1),
+                median_before_seconds=round(base, 1), normal_after_seconds=normal)
+
+
 def latency(run, start=None, end=None):
     """Seconds from the arrival in Kafka to the end of the Iceberg writes, just before ClickHouse; over every event."""
-    where = " AND ".join([f"sent_at >= fromUnixTimestamp64Milli({int(start * 1000)})"] * bool(start)
-                         + [f"sent_at < fromUnixTimestamp64Milli({int(end * 1000)})"] * bool(end)) or "1"
+    parts = [f"sent_at >= fromUnixTimestamp64Milli({int(start * 1000)})"] if start else []
+    parts += [f"sent_at < fromUnixTimestamp64Milli({int(end * 1000)})"] if end else []
+    where = " AND ".join(parts) or "1"                    # the f-strings must not run for a missing bound
     row = clickhouse(f"WITH dateDiff('millisecond', sent_at, processed_at) / 1000 AS s SELECT count() events, "
                      f"quantilesExact(0.5, 0.95, 0.99)(s) q, max(s) top FROM hospital.stay_events_{run} FINAL WHERE {where}")[0]
     if not row["events"]:
@@ -547,7 +570,9 @@ def measure_stream(args):
         report["interrupted"] = dict(after_seconds=round(broken_at - began, 1),
                                      first_result_seconds=round(first["ms"] / 1000 - broken_at, 1),
                                      parts_back_seconds=restored and round(restored - broken_at, 1))
-        report["latency"].update(before=latency(run, end=broken_at - 60), after=latency(run, start=broken_at + 600))
+        report["interrupted"].update(recovery(run, broken_at))
+        report["latency"].update(before=latency(run, start=broken_at - 160, end=broken_at - 10),
+                                 after=latency(run, start=broken_at + (report["interrupted"]["normal_after_seconds"] or 600)))
         if lost:
             report["interrupted"]["deletion_call"] = deletion.wait(timeout=600)
     length = int(time.time() - began)
