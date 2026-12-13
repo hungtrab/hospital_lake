@@ -383,11 +383,20 @@ ClickHouse, Iceberg catalog, stream, daily fold and maintenance. A problem is
 reported when it lasts 3 minutes, so a pod restart is not an alert. The stream
 counts as stuck when events are waiting and no batch finished for 10 minutes.
 Each message says what is broken, what users notice, whether data is lost, and
-offers a button to restart the part.
+offers a button to restart the part (Figure~\ref{fig:shottg}).
 \item \textbf{Data quality.} The website's Bad data page matches every entry of
 the fault ledger with the outcome in ClickHouse by Kafka partition and offset.
 If Spark gives a wrong reason, the check fails.
 \end{itemize}
+
+\begin{figure}[H]
+  \centering\includegraphics[width=0.36\linewidth]{shot-telegram.jpg}
+  \caption{Telegram bot, 13 December 2026 (messages in Vietnamese). Bottom: the
+  answer to \code{/status}, ``all parts running'', with the 13 parts, among them
+  the stream, Kafka, MinIO, the Iceberg catalog, the daily fold and maintenance.
+  Top: the result the benchmark tool sent after each batch run (time and rows).}
+  \label{fig:shottg}
+\end{figure}
 
 Figure~\ref{fig:shotmon} shows the Pipeline Monitoring dashboard while the stream
 benchmark of Section~\ref{sec:streambench} ran next to the live system. The three
