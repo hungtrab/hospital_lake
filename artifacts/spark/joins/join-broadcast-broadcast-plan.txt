@@ -1,0 +1,102 @@
+== Physical Plan ==
+AdaptiveSparkPlan (18)
++- HashAggregate (17)
+   +- Exchange (16)
+      +- HashAggregate (15)
+         +- Project (14)
+            +- BroadcastHashJoin Inner BuildRight (13)
+               :- Filter (5)
+               :  +- InMemoryTableScan (1)
+               :        +- InMemoryRelation (2)
+               :              +- * ColumnarToRow (4)
+               :                 +- Scan parquet  (3)
+               +- BroadcastExchange (12)
+                  +- Filter (11)
+                     +- InMemoryTableScan (6)
+                           +- InMemoryRelation (7)
+                                 +- * Project (10)
+                                    +- * ColumnarToRow (9)
+                                       +- Scan parquet  (8)
+
+
+(1) InMemoryTableScan
+Output [2]: [encounter_id#11, is_abnormal#18]
+Arguments: [encounter_id#11, is_abnormal#18], [isnotnull(encounter_id#11)]
+
+(2) InMemoryRelation
+Arguments: [lab_result_id#9, patient_id#10, encounter_id#11, test_code#12, test_name#13, result_value#14, unit#15, reference_low#16, reference_high#17, is_abnormal#18, measured_at#19], StorageLevel(disk, memory, deserialized, 1 replicas)
+
+(3) Scan parquet 
+Output [11]: [lab_result_id#9, patient_id#10, encounter_id#11, test_code#12, test_name#13, result_value#14, unit#15, reference_low#16, reference_high#17, is_abnormal#18, measured_at#19]
+Batched: true
+Location: InMemoryFileIndex [file:data/generated/200k/lab_results.parquet]
+ReadSchema: struct<lab_result_id:string,patient_id:string,encounter_id:string,test_code:string,test_name:string,result_value:double,unit:string,reference_low:double,reference_high:double,is_abnormal:boolean,measured_at:timestamp>
+
+(4) ColumnarToRow [codegen id : 1]
+Input [11]: [lab_result_id#9, patient_id#10, encounter_id#11, test_code#12, test_name#13, result_value#14, unit#15, reference_low#16, reference_high#17, is_abnormal#18, measured_at#19]
+
+(5) Filter
+Input [2]: [encounter_id#11, is_abnormal#18]
+Condition : isnotnull(encounter_id#11)
+
+(6) InMemoryTableScan
+Output [2]: [encounter_id#0, department#30]
+Arguments: [encounter_id#0, department#30], [isnotnull(department#30), isnotnull(encounter_id#0)]
+
+(7) InMemoryRelation
+Arguments: [encounter_id#0, patient_id#1, encounter_type#2, department#30, admission_time#4, discharge_time#5, status#6, diagnosis_code#7, urgent#8], StorageLevel(disk, memory, deserialized, 1 replicas)
+
+(8) Scan parquet 
+Output [9]: [encounter_id#0, patient_id#1, encounter_type#2, department#3, admission_time#4, discharge_time#5, status#6, diagnosis_code#7, urgent#8]
+Batched: true
+Location: InMemoryFileIndex [file:data/generated/200k/encounters.parquet]
+ReadSchema: struct<encounter_id:string,patient_id:string,encounter_type:string,department:string,admission_time:timestamp,discharge_time:timestamp,status:string,diagnosis_code:string,urgent:boolean>
+
+(9) ColumnarToRow [codegen id : 1]
+Input [9]: [encounter_id#0, patient_id#1, encounter_type#2, department#3, admission_time#4, discharge_time#5, status#6, diagnosis_code#7, urgent#8]
+
+(10) Project [codegen id : 1]
+Output [9]: [encounter_id#0, patient_id#1, encounter_type#2, coalesce(CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = CARDIO) THEN CARDIOLOGY END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = CARDIOLOGY) THEN CARDIOLOGY END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = ED) THEN EMERGENCY END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = EMERGENCY) THEN EMERGENCY END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = EMERGENCY DEPARTMENT) THEN EMERGENCY END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = ER) THEN EMERGENCY END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = GENERAL SURGERY) THEN SURGERY END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = ICU) THEN ICU END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = IM) THEN INTERNAL_MEDICINE END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = INTENSIVE CARE) THEN ICU END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = INTENSIVE CARE UNIT) THEN ICU END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = INTERNAL MEDICINE) THEN INTERNAL_MEDICINE END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = SURG) THEN SURGERY END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = SURGERY) THEN SURGERY END) AS department#30, admission_time#4, discharge_time#5, status#6, diagnosis_code#7, urgent#8]
+Input [9]: [encounter_id#0, patient_id#1, encounter_type#2, department#3, admission_time#4, discharge_time#5, status#6, diagnosis_code#7, urgent#8]
+
+(11) Filter
+Input [2]: [encounter_id#0, department#30]
+Condition : (isnotnull(department#30) AND isnotnull(encounter_id#0))
+
+(12) BroadcastExchange
+Input [2]: [encounter_id#0, department#30]
+Arguments: HashedRelationBroadcastMode(List(input[0, string, false]),false), [plan_id=3420]
+
+(13) BroadcastHashJoin
+Left keys [1]: [encounter_id#11]
+Right keys [1]: [encounter_id#0]
+Join type: Inner
+Join condition: None
+
+(14) Project
+Output [2]: [is_abnormal#18, department#30]
+Input [4]: [encounter_id#11, is_abnormal#18, encounter_id#0, department#30]
+
+(15) HashAggregate
+Input [2]: [is_abnormal#18, department#30]
+Keys [1]: [department#30]
+Functions [2]: [partial_count(1), partial_sum(cast(is_abnormal#18 as int))]
+Aggregate Attributes [2]: [count#8294L, sum#8295L]
+Results [3]: [department#30, count#8296L, sum#8297L]
+
+(16) Exchange
+Input [3]: [department#30, count#8296L, sum#8297L]
+Arguments: hashpartitioning(department#30, 8), ENSURE_REQUIREMENTS, [plan_id=3425]
+
+(17) HashAggregate
+Input [3]: [department#30, count#8296L, sum#8297L]
+Keys [1]: [department#30]
+Functions [2]: [count(1), sum(cast(is_abnormal#18 as int))]
+Aggregate Attributes [2]: [count(1)#7992L, sum(cast(is_abnormal#18 as int))#7993L]
+Results [3]: [department#30, count(1)#7992L AS lab_results#7987L, sum(cast(is_abnormal#18 as int))#7993L AS abnormal_results#7988L]
+
+(18) AdaptiveSparkPlan
+Output [3]: [department#30, lab_results#7987L, abnormal_results#7988L]
+Arguments: isFinalPlan=false
+
+
