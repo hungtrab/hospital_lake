@@ -1,19 +1,27 @@
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Lịch sử – HospitalLake</title>
+<title data-vi="Lịch sử">History</title>
 <link rel="stylesheet" href="style.css">
 <script type="module" src="history.js"></script>
 </head>
 <body>
 <main>
-<div class="hero"><div><h1 id="headline">Đang tải</h1><p class="note">Bang São Paulo, từ 01/2025 đến 03/2026</p></div><dl class="figures" id="figures"></dl></div>
-<section><div class="pick" id="pick" role="group" aria-label="Chỉ số"></div><h2 id="months-title"></h2><div id="months"></div></section>
-<section class="three"><div><h2>Nhóm bệnh</h2><div id="diagnoses"></div></div><div><h2>Chuyên khoa</h2><div id="specialties"></div></div><div><h2>Tuổi</h2><div id="ages"></div></div></section>
-<section class="two"><div><h2>Thủ thuật nhiều nhất</h2><div class="scroll"><table><thead><tr><th></th><th class="n">Số ca</th><th class="n">Ngày nằm</th><th class="n">Tử vong</th></tr></thead><tbody id="procedures"></tbody></table></div></div>
-<div><h2>Bệnh viện đông nhất</h2><div class="scroll"><table><thead><tr><th></th><th class="n">Số ca</th><th class="n">Ngày nằm</th><th class="n">Tử vong</th></tr></thead><tbody id="hospitals"></tbody></table></div></div></section>
+<div class="page-head"><h1 data-vi="Lịch sử">History</h1><p data-vi="01/2025 đến 03/2026">January 2025 to March 2026</p></div>
+<div class="row k4" id="figures"></div>
+<div class="chips" id="pick" role="group" aria-label="Measure"></div>
+<div class="row"><section class="card"><h2 data-icon="chart"><span id="months-title"></span></h2><div id="months"></div></section></div>
+<div class="row c3">
+<section class="card"><h2 data-icon="pulse"><span data-vi="Nhóm bệnh">Disease group</span></h2><div id="diagnoses"></div></section>
+<section class="card"><h2 data-icon="steth"><span data-vi="Chuyên khoa">Ward type</span></h2><div id="specialties"></div></section>
+<section class="card"><h2 data-icon="user"><span data-vi="Tuổi">Age</span></h2><div id="ages"></div></section>
+</div>
+<div class="row c2">
+<section class="card"><h2 data-icon="cut"><span data-vi="Thủ thuật nhiều nhất">Top procedures</span></h2><table><thead id="procedures-head"></thead><tbody id="procedures"></tbody></table></section>
+<section class="card"><h2 data-icon="home"><span data-vi="Bệnh viện đông nhất">Busiest hospitals</span></h2><table><thead id="hospitals-head"></thead><tbody id="hospitals"></tbody></table></section>
+</div>
 </main>
 </body>
 </html>

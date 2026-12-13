@@ -1,6 +1,7 @@
 // Plays the way of the data step by step (flow-steps.js). Blocks keep the colour of their kind; the intensity shows the
 // state: pale = not reached, strong border = done, filled = now. The example is the newest real event of the stream.
 import {$, el, get, live, page} from './common.js';
+import {L} from './lang.js';
 import {COLORS, EDGES, LANES, NODES, SCRIPT, origins, texts} from './flow-steps.js';
 
 page('flow.html');
@@ -31,12 +32,11 @@ for (const [id, d] of Object.entries(EDGES)) {
   halo[id] = draw('path', {d, class: 'halo'}, edges);
   line[id] = draw('path', {d, class: 'edge dim'}, edges);
 }
-for (const [id, {x, y, w, h, text: [title, tech, note]}] of Object.entries(NODES)) {
+for (const [id, {x, y, w, h, text: [title, role]}] of Object.entries(NODES)) {
   const g = block[id] = draw('g', {class: 'node dim', style: `--c:${color(id)}`}, nodes);
-  draw('rect', {x, y, width: w, height: h, rx: 9}, g);
-  draw('text', {x: x + 10, y: y + h / 2 - 12, class: 't'}, g, title);
-  draw('text', {x: x + 10, y: y + h / 2 + 6, class: 'k'}, g, tech);
-  draw('text', {x: x + 10, y: y + h / 2 + 23, class: 's'}, g, note);
+  draw('rect', {x, y, width: w, height: h, rx: 10}, g);
+  draw('text', {x: x + 12, y: y + h / 2 - 4, class: 't'}, g, title);
+  draw('text', {x: x + 12, y: y + h / 2 + 16, class: 'k'}, g, role);
 }
 
 let mode = 'speed', step = 0, playing = true, elapsed = 0, last = null, script = texts(mode, null), waiting = true;
@@ -56,11 +56,9 @@ const box = (title, body, writes, tint) => el('div', {class: 'box', style: tint 
 function panel() {
   const s = SCRIPT[mode][step], text = script[step];
   const outs = s.A ? LETTERS.filter(k => s[k]).map(k => box(text[k].t, text[k].out, text[k].writes, color(s[k].on[0])))
-    : [box('Ra', text.out, text.writes, color(s.on.at(-1)))];
-  $('flow-now').replaceChildren(el('h2', {}, `${step + 1}. ${text.t}`), el('p', {class: 'note'}, text.wait || ''));
-  $('flow-panel').replaceChildren(
-    s.A ? el('div', {class: 'what'}, LETTERS.filter(k => s[k]).map(k => el('p', {}, el('b', {}, text[k].t), ': ' + text[k].what))) : el('p', {class: 'what'}, text.what),
-    el('div', {class: 'io'}, box('Vào', text.inp), el('div', {class: 'outs'}, outs)));
+    : [box(L('Out', 'Ra'), text.out, text.writes, color(s.on.at(-1)))];
+  $('flow-now').textContent = `${step + 1}. ${text.t}`;
+  $('flow-panel').replaceChildren(el('div', {class: 'io'}, box(L('In', 'Vào'), text.inp), el('div', {class: 'outs'}, outs)));
 }
 
 function render() {
@@ -84,7 +82,7 @@ function render() {
     draw('circle', {cx: x + w - 2, cy: y + 2, r: 12, fill: k === step ? '#14252d' : color(id)}, g);
     draw('text', {x: x + w - 2, y: y + 6.5, 'text-anchor': 'middle'}, g, k + 1);
   }
-  $('flow-dots').replaceChildren(...steps.map((_, k) => el('button', {type: 'button', class: k < step && 'done', 'aria-label': `Bước ${k + 1}`, 'aria-current': k === step && 'step', onclick: () => go(k)}, k + 1)));
+  $('flow-dots').replaceChildren(...steps.map((_, k) => el('button', {type: 'button', class: k < step && 'done', 'aria-label': L(`Step ${k + 1}`, `Bước ${k + 1}`), 'aria-current': k === step && 'step', onclick: () => go(k)}, k + 1)));
   if (!playing) svg.pauseAnimations();
   elapsed = 0;
   panel();
@@ -92,8 +90,8 @@ function render() {
 
 let trace = null;
 function showOrigins() {
-  $('origins').replaceChildren(...origins(mode, trace).map(o => el('div', {class: 'box', style: `--c:${COLORS[o.layer]}`}, el('h3', {}, o.t),
-    el('p', {}, 'Từ ', el('b', {}, o.from)), el('p', {class: 'note'}, o.what), el('pre', {}, o.out), el('small', {}, o.writes))));
+  $('origins').replaceChildren(...origins(mode, trace).map(o => el('div', {class: 'box', style: `--c:${COLORS[o.layer]}`}, el('h3', {}, o.t, el('small', {}, o.from)),
+    el('pre', {}, o.out), el('small', {}, o.writes))));
 }
 async function loadTrace() {
   if (!document.hidden) try { trace = await get('/api/trace'); showOrigins(); } catch { /* the last example stays; the next request tries again */ }
@@ -109,7 +107,7 @@ function go(k) {
 
 function play(on) {
   playing = on;
-  $('flow-play').textContent = on ? 'Tạm dừng' : 'Chạy tiếp';
+  $('flow-play').textContent = on ? L('Pause', 'Tạm dừng') : L('Play', 'Chạy tiếp');
   $('flow-panel').setAttribute('aria-live', on ? 'off' : 'polite');    // announce only the steps chosen by hand
   document.querySelector('.flow-page').classList.toggle('paused', !on);
   if (on) svg.unpauseAnimations(); else svg.pauseAnimations();
@@ -138,5 +136,6 @@ const bar = document.querySelector('#flow-progress i');
   bar.style.width = `${Math.min(100, 100 * elapsed / STAY)}%`;
   requestAnimationFrame(tick);
 })(performance.now());
+play(true);
 choose('speed');
 loadTrace();

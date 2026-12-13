@@ -1,18 +1,20 @@
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Trực tiếp – HospitalLake</title>
+<title data-vi="Trực tiếp">Live</title>
 <link rel="stylesheet" href="style.css">
 <script type="module" src="live.js"></script>
 </head>
 <body>
 <main>
-<div class="hero"><h1>Sự kiện trực tiếp</h1><dl class="figures" id="figures"></dl></div>
-<section><h2>Sự kiện mỗi phút</h2><div id="rate"></div></section>
-<section><div class="bar-top"><h2>Mới nhất</h2><form id="find"><input id="stay" aria-label="Mã ca" placeholder="Mã ca, ví dụ RDSP2604-7770" required><button>Tìm</button></form></div>
-<div class="scroll"><table class="rows"><thead><tr><th>Lúc</th><th>Sự kiện</th><th>Người bệnh</th><th>Chuyên khoa</th><th>Nhóm bệnh</th><th>Bệnh viện</th><th>Kiểm tra</th><th>Mã ca</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<div class="page-head"><h1 data-vi="Đang diễn ra">Happening now</h1><form class="find" id="find" data-icon="search"><input id="stay" aria-label="Stay ID" placeholder="Stay ID" data-vi="Mã ca" required></form></div>
+<div class="row k4" id="figures"></div>
+<div class="row">
+<section class="card"><h2 data-icon="chart"><span data-vi="Sự kiện mỗi phút">Events per minute</span></h2><div id="rate"></div></section>
+<section class="card"><h2 data-icon="zap"><span data-vi="Sự kiện mới nhất">Latest events</span></h2><ul class="feed" id="rows"></ul></section>
+</div>
 <dialog id="detail"></dialog>
 </main>
 </body>

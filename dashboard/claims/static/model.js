@@ -1,19 +1,21 @@
 import {$, el, get, num, page, percent, poll} from './common.js';
-import {bars, lines} from './charts.js';
+import {AMBER, TEAL, bars, lines, ring} from './charts.js';
+import {L, LOCALE} from './lang.js';
 import {DISEASES, PROCEDURE, SPECIALTY} from './words.js';
 
 page('model.html');
-const three = value => value.toLocaleString('vi-VN', {minimumFractionDigits: 3, maximumFractionDigits: 3});
+const three = value => value.toLocaleString(LOCALE, {minimumFractionDigits: 3, maximumFractionDigits: 3}), whole = value => percent(value, 1, 0);
 
 async function answer() {
-  const box = $('answer');
+  const box = $('compare');
   try {
-    const result = await get(`/api/predict?${new URLSearchParams(new FormData($('form')))}`);
-    const name = SPECIALTY[$('specialty').value];
-    box.replaceChildren(el('p', {class: 'big'}, percent(result.probability, 1, 0)), el('p', {}, 'khả năng nằm quá 3 ngày'), el('div', {id: 'compare'}),
-      el('p', {class: 'note'}, 'Chỉ để tham khảo, không thay tư vấn y khoa.'));
-    bars($('compare'), [{name: 'Ca này', value: result.probability}, {name: `Trung bình ${name.toLowerCase()}`, value: result.baseline}, result.diagnosis_rate != null && {name: `Trung bình ${DISEASES[result.diagnosis]?.toLowerCase() || 'mã ' + result.diagnosis}`, value: result.diagnosis_rate}].filter(Boolean), {format: v => percent(v, 1, 0)});
-  } catch (error) { box.replaceChildren(el('p', {class: 'alert'}, error.message)); }
+    const result = await get(`/api/predict?${new URLSearchParams(new FormData($('form')))}`), mean = name => L(`All ${name.toLowerCase()}`, `Mọi ca ${name.toLowerCase()}`);
+    ring($('ring'), result.probability, whole(result.probability));
+    bars(box, [{name: mean(SPECIALTY[$('specialty').value]), value: result.baseline}, result.diagnosis_rate != null && {name: mean(DISEASES[result.diagnosis] || result.diagnosis), value: result.diagnosis_rate}].filter(Boolean), {format: whole, most: 1});
+  } catch (error) {
+    $('ring').replaceChildren();
+    box.replaceChildren(error.status === 400 ? L('Check the age and the disease code, for example J18.9', 'Kiểm tra lại tuổi và mã bệnh, ví dụ J18.9') : error.message);
+  }
 }
 
 $('form').addEventListener('submit', event => event.preventDefault());
@@ -27,11 +29,11 @@ poll(async () => {
     $('specialty').replaceChildren(...options.specialties.map(code => el('option', {value: code, selected: code === 'CLINICAL'}, SPECIALTY[code] || code)));
     answer();
   }
-  const row = (name, ours, simple) => el('tr', {}, el('td', {}, name), el('td', {class: 'n'}, ours), el('td', {class: 'n'}, simple));
-  $('metrics').replaceChildren(el('table', {}, el('thead', {}, el('tr', {}, el('th', {}, ''), el('th', {class: 'n'}, 'Mô hình'), el('th', {class: 'n'}, 'Đoán theo khoa'))),
-    el('tbody', {}, row('Đoán đúng', percent(m.accuracy), percent(m.baseline.accuracy)), row('AUC (cao hơn là tốt)', three(m.auc), three(m.baseline.auc)), row('Brier (thấp hơn là tốt)', three(m.brier), three(m.baseline.brier)))),
-    el('p', {class: 'note', style: 'margin-top:12px'}, `Kiểm tra trên ${num(m.test_rows)} ca đầu năm 2026`));
+  const row = (name, ours, simple) => el('tr', {}, el('td', {}, name), el('td', {class: 'n'}, el('b', {}, ours)), el('td', {class: 'n'}, simple));
+  $('metrics').replaceChildren(el('thead', {}, el('tr', {}, el('th'), el('th', {class: 'n'}, L('Model', 'Mô hình')), el('th', {class: 'n'}, L('Guess', 'Đoán')))),
+    el('tbody', {}, row(L('Correct answers', 'Đoán đúng'), percent(m.accuracy), percent(m.baseline.accuracy)), row('AUC', three(m.auc), three(m.baseline.auc)), row(L('Brier score (lower is better)', 'Brier (thấp hơn là tốt)'), three(m.brier), three(m.baseline.brier)),
+      row(L('Test patients', 'Số ca kiểm tra'), num(m.test_rows), num(m.test_rows))));
   const bands = m.calibration;
-  lines($('calibration'), {labels: bands.map(b => percent(b.predicted, 1, 0)), full: bands.map(b => `Dự đoán ${percent(b.predicted, 1, 0)} (${num(b.stays)} ca)`), format: v => percent(v, 1, 0), height: 220, title: 'Dự đoán so với thực tế',
-    series: [{name: 'dự đoán', color: '#257de0', values: bands.map(b => b.predicted)}, {name: 'thực tế', color: '#f47230', values: bands.map(b => b.actual)}]});
+  lines($('calibration'), {labels: bands.map(b => whole(b.predicted)), full: bands.map(b => L(`${num(b.stays)} stays`, `${num(b.stays)} ca`)), format: whole, height: 210, title: L('Predicted and actual', 'Dự đoán và thực tế'),
+    series: [{name: L('Predicted', 'Dự đoán'), color: TEAL, values: bands.map(b => b.predicted)}, {name: L('Actual', 'Thực tế'), color: AMBER, values: bands.map(b => b.actual)}]});
 }, 0);

@@ -1,19 +1,24 @@
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tổng quan – HospitalLake</title>
+<title data-vi="Tổng quan">Overview</title>
 <link rel="stylesheet" href="style.css">
 <script type="module" src="index.js"></script>
 </head>
 <body>
 <main>
-<div class="hero"><div><h1 id="headline">Đang tải</h1><p class="note" id="subline"></p></div><dl class="figures" id="figures"></dl></div>
-<section class="two"><div><h2>Số người đang nằm viện</h2><div id="inside"></div></div>
-<div><h2>Nhập viện và ra viện mỗi ngày</h2><div id="moves"></div></div></section>
-<section class="two"><div><h2>Đang nằm theo chuyên khoa</h2><div id="wards"></div></div>
-<div><h2>Nhập viện theo nhóm bệnh, từ 01/04</h2><div id="groups"></div></div></section>
+<div class="page-head"><h1 data-vi="Bệnh viện bang São Paulo">Hospitals of São Paulo state</h1><p id="today"></p></div>
+<div class="row k4" id="figures"></div>
+<div class="row c2">
+<section class="card"><h2 data-icon="bed"><span data-vi="Số người đang nằm viện">People in hospital</span></h2><div id="inside"></div></section>
+<section class="card"><h2 data-icon="chart"><span data-vi="Nhập viện và ra viện mỗi ngày">Admitted and discharged per day</span></h2><div id="moves"></div></section>
+</div>
+<div class="row c2">
+<section class="card"><h2 data-icon="steth"><span data-vi="Đang nằm theo chuyên khoa">In hospital by ward type</span></h2><div id="wards"></div></section>
+<section class="card"><h2 data-icon="pulse"><span data-vi="Lý do nhập viện từ 01/04">Reasons for admission since 1 April</span></h2><div id="groups"></div></section>
+</div>
 </main>
 </body>
 </html>
