@@ -1,0 +1,19 @@
+% Lesson 5: the new topic had one copy per partition; reassignment gave each partition three.
+\begin{tikzpicture}[font=\scriptsize]
+\tikzset{brk/.style={draw=black!40, fill=cLayer, rounded corners=3pt, minimum width=1.25cm, minimum height=1.45cm, anchor=north},
+  p/.style={draw=cStoreLine, fill=cStore, minimum width=0.95cm, minimum height=0.3cm, inner sep=0pt, font=\tiny},
+  pc/.style={p, fill=cStore!40, dashed}}
+\foreach \side/\x/\t in {0/0/Before: 1 copy, 1/4.6/After: 3 copies}{
+  \node[font=\footnotesize\bfseries, anchor=south] at (\x+1.4,0.2) {\t};
+  \foreach \b in {0,1,2}{
+    \node[brk] at (\x+\b*1.4,0) {};
+    \node[font=\scriptsize\bfseries, anchor=north] at (\x+\b*1.4,-0.05) {Broker \the\numexpr\b+1\relax};
+  }
+}
+% before: partition i only on broker i
+\foreach \b in {0,1,2}{\node[p] at (\b*1.4,-0.65) {Part \the\numexpr\b+1\relax};}
+% after: every partition on every broker
+\foreach \b in {0,1,2}{\foreach \i in {1,2,3}{\node[p] at (4.6+\b*1.4,-0.4-\i*0.33) {Part \i};}}
+\node[align=center, text=cBadLine, anchor=north] at (1.4,-1.6) {a lost broker stops\\one partition};
+\node[align=center, text=cServeLine, anchor=north] at (6.0,-1.6) {a write needs 2 of 3;\\one broker may fail};
+\end{tikzpicture}
