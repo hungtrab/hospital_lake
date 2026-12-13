@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-vi="Dữ liệu và SQL">Data and SQL</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="data.js"></script>
+</head>
+<body>
+<main>
+<div class="page-head"><h1 data-vi="Dữ liệu và SQL">Data and SQL</h1><a class="more" href="/grafana/dashboards" target="_blank" rel="noopener" data-icon="chart">Grafana</a></div>
+<div class="row c4" id="layers"></div>
+<section class="card" id="ask"><h2 data-icon="code"><span data-vi="Truy vấn (chỉ đọc)">Query (read only)</span></h2>
+<div class="chips" id="examples" role="group" aria-label="Examples"></div>
+<form id="form"><textarea id="text" class="code" rows="4" maxlength="4000" spellcheck="false" aria-label="Query" required></textarea>
+<div class="send"><select id="engine" aria-label="Engine"><option value="trino" data-vi="Trino (Iceberg)">Trino (Iceberg)</option><option value="clickhouse" data-vi="ClickHouse">ClickHouse</option><option value="mongodb" data-vi="MongoDB">MongoDB</option></select>
+<button id="run" data-icon="zap"><span data-vi="Chạy">Run</span></button><span id="said" role="status"></span></div></form>
+<div id="result" class="wide"></div></section>
+</main>
+</body>
+</html>

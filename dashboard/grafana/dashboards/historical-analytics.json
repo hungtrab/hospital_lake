@@ -6,18 +6,18 @@
   "editable": false,
   "tags": [
     "HospitalLake",
-    "synthetic-data"
+    "SIH-SUS"
   ],
   "timezone": "utc",
   "time": {
     "from": "2025-01-01T00:00:00Z",
-    "to": "2026-09-01T00:00:00Z"
+    "to": "2026-05-01T00:00:00Z"
   },
   "refresh": "",
   "panels": [
     {
       "id": 1,
-      "title": "Admissions by day",
+      "title": "Stays per month",
       "type": "timeseries",
       "datasource": {
         "type": "trino-datasource",
@@ -27,7 +27,7 @@
         {
           "refId": "A",
           "format": 0,
-          "rawSQL": "SELECT CAST(date AS timestamp) AS time, sum(admissions) AS admissions FROM iceberg.gold.department_daily_metrics GROUP BY date ORDER BY date"
+          "rawSQL": "SELECT CAST(month AS timestamp) AS time, sum(stays) AS stays FROM iceberg.gold.stays_monthly WHERE month < date_trunc('month', (SELECT max(day) FROM iceberg.gold.stays_daily) + INTERVAL '1' DAY) GROUP BY month ORDER BY month"
         }
       ],
       "gridPos": {
@@ -44,7 +44,7 @@
     },
     {
       "id": 2,
-      "title": "Average length of stay (hours)",
+      "title": "Mean length of stay",
       "type": "timeseries",
       "datasource": {
         "type": "trino-datasource",
@@ -54,7 +54,7 @@
         {
           "refId": "A",
           "format": 0,
-          "rawSQL": "SELECT CAST(date AS timestamp) AS time, sum(avg_length_of_stay_hours * discharges) / nullif(sum(discharges), 0) AS hours FROM iceberg.gold.department_daily_metrics GROUP BY date ORDER BY date"
+          "rawSQL": "SELECT CAST(month AS timestamp) AS time, CAST(sum(stay_days) AS double) / nullif(sum(stays), 0) AS days FROM iceberg.gold.stays_monthly WHERE month < date_trunc('month', (SELECT max(day) FROM iceberg.gold.stays_daily) + INTERVAL '1' DAY) GROUP BY month ORDER BY month"
         }
       ],
       "gridPos": {
@@ -71,7 +71,7 @@
     },
     {
       "id": 3,
-      "title": "Bed utilization trend (mean across departments)",
+      "title": "People in hospital per day",
       "type": "timeseries",
       "datasource": {
         "type": "trino-datasource",
@@ -81,7 +81,7 @@
         {
           "refId": "A",
           "format": 0,
-          "rawSQL": "SELECT CAST(date AS timestamp) AS time, avg(bed_utilization) AS utilization FROM iceberg.gold.department_daily_metrics GROUP BY date ORDER BY date"
+          "rawSQL": "SELECT CAST(day AS timestamp) AS time, sum(in_hospital) AS people FROM iceberg.gold.stays_daily GROUP BY day ORDER BY day"
         }
       ],
       "gridPos": {
@@ -98,34 +98,7 @@
     },
     {
       "id": 4,
-      "title": "Top lab tests",
-      "type": "table",
-      "datasource": {
-        "type": "trino-datasource",
-        "uid": "hospital-trino"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "format": 1,
-          "rawSQL": "SELECT test_name, sum(total_tests) AS total_tests FROM iceberg.gold.lab_daily_metrics GROUP BY test_name ORDER BY total_tests DESC LIMIT 10"
-        }
-      ],
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 8
-      },
-      "fieldConfig": {
-        "defaults": {},
-        "overrides": []
-      },
-      "options": {}
-    },
-    {
-      "id": 5,
-      "title": "Abnormal lab rate",
+      "title": "Share of deaths",
       "type": "timeseries",
       "datasource": {
         "type": "trino-datasource",
@@ -135,7 +108,36 @@
         {
           "refId": "A",
           "format": 0,
-          "rawSQL": "SELECT CAST(date AS timestamp) AS time, CAST(sum(abnormal_tests) AS double) / nullif(sum(total_tests), 0) AS abnormal_rate FROM iceberg.gold.lab_daily_metrics GROUP BY date ORDER BY date"
+          "rawSQL": "SELECT CAST(month AS timestamp) AS time, CAST(sum(deaths) AS double) / nullif(sum(stays), 0) AS deaths FROM iceberg.gold.stays_monthly WHERE month < date_trunc('month', (SELECT max(day) FROM iceberg.gold.stays_daily) + INTERVAL '1' DAY) GROUP BY month ORDER BY month"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 5,
+      "title": "Stays by disease group",
+      "type": "table",
+      "datasource": {
+        "type": "trino-datasource",
+        "uid": "hospital-trino"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": 1,
+          "rawSQL": "SELECT diagnosis_group, sum(stays) AS stays, CAST(sum(stay_days) AS double) / nullif(sum(stays), 0) AS mean_days FROM iceberg.gold.stays_by_diagnosis GROUP BY diagnosis_group ORDER BY stays DESC"
         }
       ],
       "gridPos": {
@@ -152,7 +154,7 @@
     },
     {
       "id": 6,
-      "title": "Patients by department (patient-days)",
+      "title": "Source rows set aside, by reason",
       "type": "table",
       "datasource": {
         "type": "trino-datasource",
@@ -162,7 +164,7 @@
         {
           "refId": "A",
           "format": 1,
-          "rawSQL": "SELECT department, sum(unique_patients) AS patient_days FROM iceberg.gold.department_daily_metrics GROUP BY department ORDER BY patient_days DESC"
+          "rawSQL": "SELECT reason, sum(rows) AS found FROM iceberg.gold.claims_quality WHERE reason <> 'ALL' GROUP BY reason ORDER BY found DESC"
         }
       ],
       "gridPos": {

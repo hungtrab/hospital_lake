@@ -6,40 +6,43 @@
   "editable": false,
   "tags": [
     "HospitalLake",
-    "synthetic-data"
+    "SIH-SUS"
   ],
   "timezone": "utc",
   "time": {
-    "from": "2026-08-25T00:00:00Z",
-    "to": "2026-09-01T00:00:00Z"
+    "from": "2026-02-15T00:00:00Z",
+    "to": "2026-05-01T00:00:00Z"
   },
-  "refresh": "1m",
+  "refresh": "5m",
   "panels": [
     {
       "id": 1,
-      "title": "Current patients",
+      "title": "In hospital (last batch day)",
       "type": "stat",
       "datasource": {
-        "type": "grafana-clickhouse-datasource",
-        "uid": "hospital-clickhouse"
+        "type": "trino-datasource",
+        "uid": "hospital-trino"
       },
       "targets": [
         {
           "refId": "A",
           "format": 1,
-          "rawSql": "SELECT current_patients FROM hospital.realtime_hospital_state ORDER BY event_time DESC LIMIT 1",
-          "editorType": "sql",
-          "queryType": "table"
+          "rawSQL": "SELECT sum(in_hospital) AS people FROM iceberg.gold.stays_daily WHERE day = (SELECT max(day) FROM iceberg.gold.stays_daily)"
         }
       ],
       "gridPos": {
         "h": 5,
-        "w": 4,
+        "w": 6,
         "x": 0,
         "y": 0
       },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#4fb3b8"
+          }
+        },
         "overrides": []
       },
       "options": {
@@ -54,29 +57,32 @@
     },
     {
       "id": 2,
-      "title": "ICU occupancy",
+      "title": "Admitted (last batch day)",
       "type": "stat",
       "datasource": {
-        "type": "grafana-clickhouse-datasource",
-        "uid": "hospital-clickhouse"
+        "type": "trino-datasource",
+        "uid": "hospital-trino"
       },
       "targets": [
         {
           "refId": "A",
           "format": 1,
-          "rawSql": "SELECT icu_occupancy FROM hospital.realtime_hospital_state ORDER BY event_time DESC LIMIT 1",
-          "editorType": "sql",
-          "queryType": "table"
+          "rawSQL": "SELECT sum(admissions) AS admissions FROM iceberg.gold.stays_daily WHERE day = (SELECT max(day) FROM iceberg.gold.stays_daily)"
         }
       ],
       "gridPos": {
         "h": 5,
-        "w": 4,
-        "x": 4,
+        "w": 6,
+        "x": 6,
         "y": 0
       },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#4fb3b8"
+          }
+        },
         "overrides": []
       },
       "options": {
@@ -91,7 +97,7 @@
     },
     {
       "id": 3,
-      "title": "Available ICU beds (latest Gold)",
+      "title": "Discharged (last batch day)",
       "type": "stat",
       "datasource": {
         "type": "trino-datasource",
@@ -101,17 +107,22 @@
         {
           "refId": "A",
           "format": 1,
-          "rawSQL": "SELECT available_beds FROM iceberg.gold.icu_occupancy ORDER BY \"timestamp\" DESC LIMIT 1"
+          "rawSQL": "SELECT sum(discharges) AS discharges FROM iceberg.gold.stays_daily WHERE day = (SELECT max(day) FROM iceberg.gold.stays_daily)"
         }
       ],
       "gridPos": {
         "h": 5,
-        "w": 4,
-        "x": 8,
+        "w": 6,
+        "x": 12,
         "y": 0
       },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#4fb3b8"
+          }
+        },
         "overrides": []
       },
       "options": {
@@ -126,7 +137,7 @@
     },
     {
       "id": 4,
-      "title": "Admissions (latest Gold day)",
+      "title": "Deaths (last batch day)",
       "type": "stat",
       "datasource": {
         "type": "trino-datasource",
@@ -136,17 +147,22 @@
         {
           "refId": "A",
           "format": 1,
-          "rawSQL": "SELECT sum(admissions) AS admissions FROM iceberg.gold.department_daily_metrics WHERE date = (SELECT max(date) FROM iceberg.gold.department_daily_metrics)"
+          "rawSQL": "SELECT sum(deaths) AS deaths FROM iceberg.gold.stays_daily WHERE day = (SELECT max(day) FROM iceberg.gold.stays_daily)"
         }
       ],
       "gridPos": {
         "h": 5,
         "w": 6,
-        "x": 12,
+        "x": 18,
         "y": 0
       },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#4fb3b8"
+          }
+        },
         "overrides": []
       },
       "options": {
@@ -161,42 +177,7 @@
     },
     {
       "id": 5,
-      "title": "Discharges (latest Gold day)",
-      "type": "stat",
-      "datasource": {
-        "type": "trino-datasource",
-        "uid": "hospital-trino"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "format": 1,
-          "rawSQL": "SELECT sum(discharges) AS discharges FROM iceberg.gold.department_daily_metrics WHERE date = (SELECT max(date) FROM iceberg.gold.department_daily_metrics)"
-        }
-      ],
-      "gridPos": {
-        "h": 5,
-        "w": 6,
-        "x": 18,
-        "y": 0
-      },
-      "fieldConfig": {
-        "defaults": {},
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      }
-    },
-    {
-      "id": 6,
-      "title": "Admissions by hour",
+      "title": "People in hospital",
       "type": "timeseries",
       "datasource": {
         "type": "trino-datasource",
@@ -206,7 +187,7 @@
         {
           "refId": "A",
           "format": 0,
-          "rawSQL": "SELECT hour AS time, admissions FROM iceberg.gold.hospital_hourly_metrics WHERE hour >= (SELECT max(hour) FROM iceberg.gold.hospital_hourly_metrics) - INTERVAL '7' DAY ORDER BY hour"
+          "rawSQL": "SELECT CAST(day AS timestamp) AS time, sum(in_hospital) AS people FROM iceberg.gold.stays_daily WHERE day >= (SELECT max(day) FROM iceberg.gold.stays_daily) - INTERVAL '44' DAY GROUP BY day ORDER BY day"
         }
       ],
       "gridPos": {
@@ -222,8 +203,35 @@
       "options": {}
     },
     {
+      "id": 6,
+      "title": "Admitted and discharged per day",
+      "type": "timeseries",
+      "datasource": {
+        "type": "trino-datasource",
+        "uid": "hospital-trino"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": 0,
+          "rawSQL": "SELECT CAST(day AS timestamp) AS time, sum(admissions) AS admissions, sum(discharges) AS discharges FROM iceberg.gold.stays_daily WHERE day >= (SELECT max(day) FROM iceberg.gold.stays_daily) - INTERVAL '44' DAY GROUP BY day ORDER BY day"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 5
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
       "id": 7,
-      "title": "Department occupancy",
+      "title": "In hospital by ward type (last batch day)",
       "type": "table",
       "datasource": {
         "type": "trino-datasource",
@@ -233,14 +241,14 @@
         {
           "refId": "A",
           "format": 1,
-          "rawSQL": "SELECT department, unique_patients, bed_utilization FROM iceberg.gold.department_daily_metrics WHERE date = (SELECT max(date) FROM iceberg.gold.department_daily_metrics) ORDER BY department"
+          "rawSQL": "SELECT specialty, in_hospital, admissions, discharges FROM iceberg.gold.stays_daily WHERE day = (SELECT max(day) FROM iceberg.gold.stays_daily) ORDER BY in_hospital DESC"
         }
       ],
       "gridPos": {
         "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 5
+        "w": 24,
+        "x": 0,
+        "y": 13
       },
       "fieldConfig": {
         "defaults": {},

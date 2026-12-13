@@ -4,7 +4,7 @@ import {L, LANG, LOCALE, switchLanguage} from './lang.js';
 import {OUTCOME, REASON, SEX, TONE} from './words.js';
 
 const PAGES = [['index.html', 'grid', L('Overview', 'Tổng quan')], ['live.html', 'zap', L('Live', 'Trực tiếp')], ['flow.html', 'route', L('Data flow', 'Đường dữ liệu')],
-  ['quality.html', 'alert', L('Bad data', 'Dữ liệu lỗi')], ['history.html', 'chart', L('History', 'Lịch sử')], ['model.html', 'spark', L('Prediction', 'Dự đoán')]];
+  ['quality.html', 'alert', L('Bad data', 'Dữ liệu lỗi')], ['history.html', 'chart', L('History', 'Lịch sử')], ['data.html', 'code', L('Data', 'Dữ liệu')], ['model.html', 'spark', L('Prediction', 'Dự đoán')]];
 export const $ = id => document.getElementById(id);
 export const num = value => Math.round(value).toLocaleString(LOCALE);
 export const percent = (part, whole = 1, digits = 1) => whole ? (100 * part / whole).toLocaleString(LOCALE, {maximumFractionDigits: digits, minimumFractionDigits: digits}) + '%' : '–';
@@ -86,7 +86,7 @@ function drawStrip(landed) {
     const x = width * (1 - (now - utc(row.sent_at)) / SPAN), bad = row.outcome !== 'ACCEPTED', fresh = row.number > live.group.after, tenth = row.number % every === 0;
     if (x < 0) continue;
     add('line', {x1: x, x2: x, y1: fresh || bad ? 3 : 8, y2: tenth ? 26 : 22, class: ['mark', tenth && 'tenth', fresh && 'fresh', bad && 'bad', fresh && landed && 'landed'].filter(Boolean).join(' ')});
-    const at = Math.min(x, width - 26);
+    const at = Math.min(x, width - 30);
     if ((i && !tenth) || at < 26 || at > free) continue;
     add('text', {x: at, y: 38, 'text-anchor': 'middle', class: i ? '' : 'newest'}, num(row.number));
     free = at - 58;

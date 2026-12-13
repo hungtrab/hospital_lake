@@ -20,3 +20,16 @@ def test_no_completed_progress_does_not_fabricate_throughput():
     text = render({}, {}, kafka_ok=True, active=False)
     assert 'hospital_stream_active 0' in text
     assert 'processed_rows' not in text
+
+
+def test_a_stream_is_active_only_with_all_its_queries():
+    from types import SimpleNamespace
+
+    from spark.common.stream_metrics import StreamMetrics
+    metrics = StreamMetrics.__new__(StreamMetrics)      # no Kafka here: the probe fails and only says so
+    metrics.progress, metrics.ends, metrics.topics, metrics.jvm = {}, {}, ["t"], None
+    query = SimpleNamespace(name="claims_stream", id=1, lastProgress=None)
+    for queries, active in ((1, 1), (2, 0)):
+        metrics.queries = queries
+        metrics.refresh(SimpleNamespace(streams=SimpleNamespace(active=[query])))
+        assert f"hospital_stream_active {active}" in metrics.text

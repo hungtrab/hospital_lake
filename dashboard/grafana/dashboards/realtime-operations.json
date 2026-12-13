@@ -6,7 +6,7 @@
   "editable": false,
   "tags": [
     "HospitalLake",
-    "synthetic-data"
+    "SIH-SUS"
   ],
   "timezone": "utc",
   "time": {
@@ -17,7 +17,7 @@
   "panels": [
     {
       "id": 1,
-      "title": "Current patients",
+      "title": "Events in the last 5 minutes",
       "type": "stat",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -27,7 +27,7 @@
         {
           "refId": "A",
           "format": 1,
-          "rawSql": "SELECT current_patients FROM hospital.realtime_hospital_state ORDER BY event_time DESC LIMIT 1",
+          "rawSql": "SELECT count() AS events FROM hospital.stay_events FINAL WHERE sent_at >= now() - INTERVAL 5 MINUTE",
           "editorType": "sql",
           "queryType": "table"
         }
@@ -39,7 +39,12 @@
         "y": 0
       },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#4fb3b8"
+          }
+        },
         "overrides": []
       },
       "options": {
@@ -54,7 +59,7 @@
     },
     {
       "id": 2,
-      "title": "Admissions last 5m",
+      "title": "Current day of the stream: admitted",
       "type": "stat",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -64,7 +69,7 @@
         {
           "refId": "A",
           "format": 1,
-          "rawSql": "SELECT admissions_5m FROM hospital.realtime_hospital_state ORDER BY event_time DESC LIMIT 1",
+          "rawSql": "SELECT countIf(event_type = 'ADMISSION') AS admissions FROM hospital.stay_events FINAL WHERE outcome IN ('ACCEPTED', 'LATE') AND event_day = (SELECT max(event_day) FROM hospital.stay_events WHERE outcome = 'ACCEPTED')",
           "editorType": "sql",
           "queryType": "table"
         }
@@ -76,7 +81,12 @@
         "y": 0
       },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#4fb3b8"
+          }
+        },
         "overrides": []
       },
       "options": {
@@ -91,7 +101,7 @@
     },
     {
       "id": 3,
-      "title": "Discharges last 5m",
+      "title": "Bad events caught in the last hour",
       "type": "stat",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -101,7 +111,7 @@
         {
           "refId": "A",
           "format": 1,
-          "rawSql": "SELECT discharges_5m FROM hospital.realtime_hospital_state ORDER BY event_time DESC LIMIT 1",
+          "rawSql": "SELECT count() AS events FROM hospital.stay_events FINAL WHERE outcome != 'ACCEPTED' AND sent_at >= now() - INTERVAL 1 HOUR",
           "editorType": "sql",
           "queryType": "table"
         }
@@ -109,11 +119,16 @@
       "gridPos": {
         "h": 5,
         "w": 6,
-        "x": 0,
-        "y": 5
+        "x": 12,
+        "y": 0
       },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#4fb3b8"
+          }
+        },
         "overrides": []
       },
       "options": {
@@ -128,7 +143,7 @@
     },
     {
       "id": 4,
-      "title": "Abnormal labs last 15m",
+      "title": "Median delay, sender to ClickHouse",
       "type": "stat",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -138,7 +153,7 @@
         {
           "refId": "A",
           "format": 1,
-          "rawSql": "SELECT sum(abnormal_labs) AS abnormal_labs FROM hospital.realtime_lab_metrics WHERE window_start >= now() - INTERVAL 15 MINUTE",
+          "rawSql": "SELECT quantile(0.5)(dateDiff('millisecond', sent_at, processed_at)) / 1000 AS seconds FROM hospital.stay_events FINAL WHERE sent_at >= now() - INTERVAL 10 MINUTE",
           "editorType": "sql",
           "queryType": "table"
         }
@@ -146,48 +161,17 @@
       "gridPos": {
         "h": 5,
         "w": 6,
-        "x": 6,
-        "y": 5
-      },
-      "fieldConfig": {
-        "defaults": {},
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      }
-    },
-    {
-      "id": 6,
-      "title": "Current ICU occupancy",
-      "type": "stat",
-      "datasource": {
-        "type": "grafana-clickhouse-datasource",
-        "uid": "hospital-clickhouse"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "format": 1,
-          "rawSql": "SELECT icu_occupancy FROM hospital.realtime_hospital_state ORDER BY event_time DESC LIMIT 1",
-          "editorType": "sql",
-          "queryType": "table"
-        }
-      ],
-      "gridPos": {
-        "h": 5,
-        "w": 6,
-        "x": 12,
+        "x": 18,
         "y": 0
       },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#4fb3b8"
+          }
+        },
         "overrides": []
       },
       "options": {
@@ -202,7 +186,67 @@
     },
     {
       "id": 5,
-      "title": "Department activity",
+      "title": "Events per minute by outcome",
+      "type": "timeseries",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "hospital-clickhouse"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": 0,
+          "rawSql": "SELECT toStartOfMinute(sent_at) AS time, countIf(outcome = 'ACCEPTED') AS accepted, countIf(outcome = 'LATE') AS late, countIf(outcome = 'DUPLICATE') AS duplicate, countIf(outcome = 'REJECTED') AS rejected FROM hospital.stay_events FINAL WHERE sent_at >= now() - INTERVAL 1 HOUR GROUP BY time ORDER BY time",
+          "editorType": "sql",
+          "queryType": "table"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 5
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 6,
+      "title": "Delay per minute (median)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "hospital-clickhouse"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": 0,
+          "rawSql": "SELECT toStartOfMinute(sent_at) AS time, quantile(0.5)(dateDiff('millisecond', sent_at, processed_at)) / 1000 AS seconds FROM hospital.stay_events FINAL WHERE sent_at >= now() - INTERVAL 1 HOUR GROUP BY time ORDER BY time",
+          "editorType": "sql",
+          "queryType": "table"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 7,
+      "title": "Newest events",
       "type": "table",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -212,7 +256,7 @@
         {
           "refId": "A",
           "format": 1,
-          "rawSql": "SELECT department, admissions_5m, discharges_5m FROM hospital.realtime_department_metrics WHERE window_start = (SELECT max(window_start) FROM hospital.realtime_department_metrics) ORDER BY department",
+          "rawSql": "SELECT sent_at, event_type, stay_id, toString(event_day) AS day, outcome FROM hospital.stay_events FINAL ORDER BY sent_at DESC LIMIT 15",
           "editorType": "sql",
           "queryType": "table"
         }
@@ -221,7 +265,36 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 10
+        "y": 13
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 8,
+      "title": "Why events were rejected",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "hospital-clickhouse"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": 1,
+          "rawSql": "SELECT arrayJoin(reasons) AS reason, count() AS events FROM hospital.stay_events FINAL WHERE outcome = 'REJECTED' GROUP BY reason ORDER BY events DESC",
+          "editorType": "sql",
+          "queryType": "table"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 13
       },
       "fieldConfig": {
         "defaults": {},

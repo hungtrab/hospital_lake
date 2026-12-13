@@ -73,8 +73,9 @@ def _expressions():
     return parsed, fields, reasons
 
 
-def classify(records, accepted, newest: dt.date | None):
-    """Typed events with outcome and reasons. accepted: event ids already counted; newest: newest day counted."""
+def classify(records, accepted, newest: dt.date | None, extra=()):
+    """Typed events with outcome and reasons. accepted: event ids already counted; newest: newest day counted;
+    extra: further typed columns to keep."""
     from pyspark.sql import Window, functions as F
 
     parsed, fields, reasons = _expressions()
@@ -87,7 +88,7 @@ def classify(records, accepted, newest: dt.date | None):
     return (frame.join(known, "event_id", "left").withColumn("outcome",
                 F.when(~F.col("_good"), "REJECTED").when(F.col("_known") | again, "DUPLICATE")
                 .when(late, "LATE").otherwise("ACCEPTED"))
-            .select("topic", "partition", "offset", "sent_at", "value", "raw", "source", *COLUMNS))
+            .select("topic", "partition", "offset", "sent_at", "value", "raw", "source", *COLUMNS, *extra))
 
 
 def ensure_tables(spark):
@@ -249,6 +250,7 @@ def main() -> int:
     from spark.common import mongo as mongo_store
     from spark.common.clickhouse import ClickHouse
     from spark.common.iceberg import create_spark_session
+    from spark.common.stream_metrics import StreamMetrics
     from spark.streaming.kafka_reader import kafka_connector_package, read_kafka_events
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -265,14 +267,18 @@ def main() -> int:
     spark.conf.set("spark.sql.shuffle.partitions", os.environ.get("STREAM_SHUFFLE_PARTITIONS", "4"))
     ensure_tables(spark)
     state: dict = {}
-    records = read_kafka_events(spark, bootstrap_servers=os.environ["KAFKA_BOOTSTRAP_SERVERS"],
-                                topics=os.environ.get("CLAIMS_TOPIC", "hospital.stays"), starting_offsets="earliest")
+    servers, topic = os.environ["KAFKA_BOOTSTRAP_SERVERS"], os.environ.get("CLAIMS_TOPIC", "hospital.stays")
+    records = read_kafka_events(spark, bootstrap_servers=servers, topics=topic, starting_offsets="earliest")
+    metrics = StreamMetrics(spark, servers, topic, int(os.environ.get("STREAM_METRICS_PORT", "8090")), queries=1)
     try:
         (records.writeStream.queryName("claims_stream")
          .foreachBatch(lambda frame, batch: write_microbatch(frame, batch, client=client, mongo=mongo, state=state))
          .option("checkpointLocation", checkpoint)
-         .trigger(processingTime=os.environ.get("STREAM_TRIGGER", "5 seconds")).start().awaitTermination())
+         .trigger(processingTime=os.environ.get("STREAM_TRIGGER", "5 seconds")).start())
+        while not spark.streams.awaitAnyTermination(5):          # raises when the query failed
+            metrics.refresh(spark)
     finally:
+        metrics.close()
         spark.stop()
     return 0
 

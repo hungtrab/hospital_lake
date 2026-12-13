@@ -12,15 +12,18 @@ from dashboard.grafana.build_dashboards import CLICKHOUSE, TRINO, PROMETHEUS, bu
 
 ROOT = Path(__file__).resolve().parents[2]
 DASHBOARDS = ROOT / "dashboard" / "grafana" / "dashboards"
-SQL_WORDS = {"select", "from", "where", "group", "by", "order", "desc", "limit", "as", "cast",
-             "sum", "avg", "max", "nullif", "interval", "day"}
+SQL_WORDS = {"select", "from", "where", "group", "by", "order", "desc", "limit", "as", "cast", "double", "timestamp", "case",
+             "when", "date_trunc", "then", "end", "sum", "avg", "max", "nullif", "interval", "day"}
+FIGURES = {"stays", "stay_days", "long_stays", "deaths", "urgent", "icu_stays", "icu_days", "cost"}
+# What spark/claims/batch.py writes; its own tests (test_claims_batch.py) check these columns.
+GOLD = {"stays_daily": {"day", "specialty", "admissions", "urgent", "discharges", "deaths", "in_hospital"},
+        "stays_monthly": {"month", "specialty"} | FIGURES, "stays_by_diagnosis": {"diagnosis_group", "age_band", "sex"} | FIGURES,
+        "claims_quality": {"source_file", "reason", "rows"}}
 
 
-def gold_columns():
-    ddl = "\n".join((ROOT / "sql" / "iceberg" / name).read_text(encoding="utf-8")
-                    for name in ("create_gold_tables.sql", "create_analytics_tables.sql"))
-    tables = re.findall(r"iceberg\.gold\.(\w+) \((.*?)\) USING", ddl, re.S)
-    return {name: {line.split()[0].strip("`").lower() for line in body.split(",")} for name, body in tables}
+def stay_event_columns():
+    ddl = (ROOT / "sql" / "clickhouse" / "create_stay_events.sql").read_text(encoding="utf-8")
+    return set(re.findall(r"^    (\w+) [A-Z]", ddl, re.M))
 
 
 class GrafanaDashboardTests(unittest.TestCase):
@@ -35,24 +38,14 @@ class GrafanaDashboardTests(unittest.TestCase):
                 self.assertIn(panel["datasource"], (TRINO, CLICKHOUSE, PROMETHEUS))
                 query = panel["targets"][0]
                 if panel['datasource'] == PROMETHEUS:
-                    self.assertIn('hospital_', query['expr'])
+                    self.assertRegex(query['expr'], 'hospital_|container_')
                     continue
                 sql = query.get("rawSQL", query.get("rawSql"))
                 self.assertIn("SELECT", sql)
                 self.assertIn("FROM", sql)
                 self.assertNotIn("SELECT 1", sql)
 
-    def test_historical_queries_reference_existing_gold_tables(self):
-        ddl = (ROOT / "sql" / "iceberg" / "create_gold_tables.sql").read_text(encoding="utf-8")
-        historical = build()["historical-analytics.json"]
-        self.assertEqual(len(historical["panels"]), 6)
-        for panel in historical["panels"]:
-            sql = panel["targets"][0]["rawSQL"]
-            table = sql.split("FROM iceberg.gold.", 1)[1].split()[0]
-            self.assertIn(f"iceberg.gold.{table} (", ddl)
-
     def test_trino_panels_only_reference_gold_columns(self):
-        columns = gold_columns()
         for definition in build().values():
             for panel in definition["panels"]:
                 if panel["datasource"] != TRINO:
@@ -60,7 +53,8 @@ class GrafanaDashboardTests(unittest.TestCase):
                 sql = panel["targets"][0]["rawSQL"]
                 tables = re.findall(r"iceberg\.gold\.(\w+)", sql)
                 self.assertTrue(tables, panel["title"])
-                allowed = set().union(*(columns[table] for table in tables)) | SQL_WORDS
+                allowed = set().union(*(GOLD[table] for table in tables)) | SQL_WORDS
+                self.assertNotIn(" / sum(", sql)            # a division by zero would empty the panel
                 aliases = {alias.lower() for alias in re.findall(r"\bAS (\w+)", sql)}
                 bare = re.sub(r"'[^']*'|iceberg\.gold\.\w+|\bAS \w+", " ", sql)
                 # An alias may only be reused for ordering, so it cannot hide a bad column.
@@ -70,23 +64,29 @@ class GrafanaDashboardTests(unittest.TestCase):
                 for word in re.findall(r"[A-Za-z_]\w*", ordering):
                     self.assertIn(word.lower(), allowed | aliases, f'{panel["title"]}: {sql}')
 
-    def test_abnormal_rate_is_a_double_because_decimals_reach_grafana_as_strings(self):
-        panels = build()["historical-analytics.json"]["panels"]
-        sql = next(panel for panel in panels if panel["title"] == "Abnormal lab rate")["targets"][0]["rawSQL"]
-        self.assertIn("CAST(sum(abnormal_tests) AS double)", sql)
+    def test_rates_are_doubles_because_decimals_reach_grafana_as_strings(self):
+        for definition in build().values():
+            for panel in definition["panels"]:
+                if panel["datasource"] == TRINO and " / " in panel["targets"][0]["rawSQL"]:
+                    self.assertRegex(panel["targets"][0]["rawSQL"], r"AS double\) / |sum\(cost\) / ", panel["title"])
 
-    def test_patient_totals_across_days_are_labelled_patient_days(self):
-        panels = build()["historical-analytics.json"]["panels"]
-        panel = next(panel for panel in panels if panel["title"].startswith("Patients by department"))
-        self.assertIn("patient-days", panel["title"])
-        self.assertIn("AS patient_days", panel["targets"][0]["rawSQL"])
+    def test_clickhouse_panels_use_the_table_of_the_stream(self):
+        known = stay_event_columns()
+        self.assertIn("sent_at", known)
+        for definition in build().values():
+            for panel in definition["panels"]:
+                if panel["datasource"] != CLICKHOUSE:
+                    continue
+                sql = panel["targets"][0]["rawSql"]
+                self.assertIn("FROM hospital.stay_events", sql)
+                used = set(re.findall(r"\b[a-z]+_[a-z_]+\b", re.sub(r"'[^']*'|hospital\.stay_events", " ", sql)))
+                self.assertLessEqual(used, known, panel["title"])
 
-    def test_overview_covers_plan_panels(self):
-        titles = [panel["title"] for panel in build()["hospital-overview.json"]["panels"]]
-        for expected in ("Current patients", "ICU occupancy", "Available ICU beds (latest Gold)",
-                         "Admissions (latest Gold day)", "Discharges (latest Gold day)",
-                         "Admissions by hour", "Department occupancy"):
-            self.assertIn(expected, titles)
+    def test_monitoring_covers_lag_processing_and_resources(self):
+        text = " ".join(p["targets"][0]["expr"] for p in build()["pipeline-monitoring.json"]["panels"])
+        for name in ("hospital_kafka_lag", "hospital_stream_batch_duration_seconds", "hospital_stream_active",
+                     "container_memory_working_set_bytes", "container_cpu_usage_seconds_total"):
+            self.assertIn(name, text)
 
     def test_panel_ids_are_unique_and_layout_fits_grid(self):
         for name, definition in build().items():
@@ -104,13 +104,11 @@ class GrafanaDashboardTests(unittest.TestCase):
                 expected = 0 if panel["type"] == "timeseries" else 1
                 self.assertEqual(panel["targets"][0]["format"], expected, panel["title"])
 
-    def test_batch_dashboards_cover_the_generated_data_window(self):
-        config = yaml.safe_load((ROOT / "generators" / "batch_generator" / "config.yaml").read_text(encoding="utf-8"))
+    def test_history_covers_the_published_months(self):
+        from spark.claims import batch
         dashboards = build()
-        historical = dashboards["historical-analytics.json"]["time"]
-        self.assertEqual(historical["from"], f'{config["start_date"]}T00:00:00Z')
-        self.assertEqual(historical["to"], f'{config["end_date"]}T00:00:00Z')
-        self.assertEqual(dashboards["hospital-overview.json"]["time"]["to"], historical["to"])
+        self.assertEqual(dashboards["historical-analytics.json"]["time"]["from"], f"{batch.FIRST_DAY}T00:00:00Z")
+        self.assertEqual(dashboards["hospital-overview.json"]["time"]["to"], dashboards["historical-analytics.json"]["time"]["to"])
 
     def test_datasource_uids_match_provisioning(self):
         provisioned = yaml.safe_load(

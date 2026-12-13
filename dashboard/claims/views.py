@@ -2,12 +2,18 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import re
 from collections.abc import Iterable
 
 PATIENCE = 120                     # seconds a fault may take from Kafka to ClickHouse before it counts as missed
 _STAY = re.compile(r"RD[A-Z]{2}[0-9]{4}-[0-9]{1,9}(-fault[0-9]{1,9})?")
 
+
+# The Iceberg tables of this system, in the order the data passes them. MongoDB and ClickHouse have one each.
+TABLES = ("bronze.claims_raw", "bronze.stay_events_raw", "silver.stays", "silver.stays_rejected", "silver.stay_events",
+          "silver.stay_events_rejected", "gold.stays_daily", "gold.stays_monthly", "gold.stays_by_diagnosis",
+          "gold.stays_by_procedure", "gold.stays_by_hospital", "gold.claims_quality", "gold.code_names")
 
 # The columns that show best what cleaning does to a stay.
 TRACE_SOURCE = ("ESPEC", "SEXO", "COD_IDADE", "IDADE", "DT_INTER", "DT_SAIDA", "DIAG_PRINC", "MORTE")
@@ -55,6 +61,49 @@ def in_hospital(baseline: Iterable[dict], moves: Iterable[dict]) -> dict[str, in
     for row in moves:
         sign = 1 if row["event_type"] == "ADMISSION" else -1
         result[row["specialty"]] = result.get(row["specialty"], 0) + sign * int(row["events"])
+    return result
+
+
+def batch_state(rows: Iterable[dict]) -> dict:
+    """The newest days of gold.stays_daily: last day, people in hospital then, and how far batch read the stream."""
+    rows, days, sums = list(rows), {}, ("admissions", "discharges", "deaths", "in_hospital")
+    for row in rows:
+        total = days.setdefault(row["day"], dict.fromkeys(sums, 0))
+        for name in sums:
+            total[name] += int(row[name])
+    last = max(days)
+    newest = [row for row in rows if row["day"] == last]
+    return dict(day=last, offsets=json.loads(newest[0]["offsets"] or "null"),
+                in_hospital=[dict(specialty=row["specialty"], in_hospital=int(row["in_hospital"])) for row in newest],
+                days=[dict(day=name, **days[name]) for name in sorted(days)])
+
+
+def not_folded(day: str, offsets: dict | None) -> str:
+    """ClickHouse condition: the events batch has not counted. A late event of a folded day lies behind the offsets."""
+    if not offsets:
+        return "1"
+    read = " OR ".join(f"(kafka_partition = {int(p)} AND kafka_offset <= {int(o)})" for p, o in sorted(offsets.items()))
+    return f"(event_day > '{dt.date.fromisoformat(day)}' OR NOT ({read}))"
+
+
+def joined_days(history: Iterable[dict], stream: Iterable[dict]) -> list[dict]:
+    """One row per day, from batch and then from the stream. A late event also corrects the batch day it belongs to."""
+    result, late, moved = [], {row["day"]: row for row in stream}, 0
+    history = list(history)
+    for day in sorted(set(late) - {row["day"] for row in history}):
+        if day < history[0]["day"]:                                  # before the days shown: only the level changes
+            row = late.pop(day)
+            moved += row["admissions"] - row["discharges"]
+    for row in history:
+        more = late.pop(row["day"], None)
+        if more:
+            moved += more["admissions"] - more["discharges"]
+            row = dict(row, **{name: row[name] + more[name] for name in ("admissions", "discharges", "deaths")})
+        result.append(dict(row, in_hospital=row["in_hospital"] + moved, live=False))
+    inside = result[-1]["in_hospital"]
+    for day in sorted(late):
+        inside += late[day]["admissions"] - late[day]["discharges"]
+        result.append(dict(late[day], in_hospital=inside, live=True))
     return result
 
 

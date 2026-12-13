@@ -98,14 +98,14 @@ function speed(r, live) {
     {t: live?.delay_seconds ? L(`On the website after about ${number(live.delay_seconds)} s`, `Lên website sau khoảng ${number(live.delay_seconds)} giây`) : L('On the website', 'Lên website'),
       inp: 'ClickHouse, MongoDB', out: r ? `${time(r.sent_at)} ${kind}\n${person(r)}\n${nice(r.hospital_name)}` : none, writes: ''},
     {t: L('Gold (from batch) + live changes = in hospital now', 'Gold (từ batch) + thay đổi trực tiếp = đang nằm viện'),
-      inp: L('Gold: in hospital on 31 March\nClickHouse: admitted and discharged since', 'Gold: số người nằm viện ngày 31/03\nClickHouse: nhập và ra từ đó'), out: L('In hospital now (Overview)', 'Đang nằm viện (Tổng quan)'), writes: ''}];
+      inp: L('Gold: in hospital on the last batch day\nClickHouse: admitted and discharged since', 'Gold: số người nằm viện ngày batch cuối\nClickHouse: nhập và ra từ đó'), out: L('In hospital now (Overview)', 'Đang nằm viện (Tổng quan)'), writes: ''}];
 }
 
 const BATCH = [
   {t: L('Public hospital records', 'Hồ sơ bệnh viện đã công bố'), inp: 'DATASUS, Brazil', out: L('21 monthly files\n5,200,350 records', '21 file tháng\n5.200.350 hồ sơ'), writes: ''},
   {t: L('Source to Bronze: exact copy', 'Nguồn → Bronze: chép nguyên văn'), inp: L('21 files', '21 file'), out: L('5,200,350 rows, all text', '5.200.350 dòng, toàn bộ là chữ'), writes: 'bronze.claims_raw'},
   {t: L('Bronze to Silver: clean', 'Bronze → Silver: làm sạch'), inp: 'bronze.claims_raw',
-    A: {t: L('Silver: usable stays', 'Silver: ca dùng được'), out: L('3,709,227 stays before 1 April\n(later ones go to the stream)', '3.709.227 ca trước 01/04\n(các ca sau để cho stream)'), writes: 'silver.stays'},
+    A: {t: L('Silver: usable stays', 'Silver: ca dùng được'), out: L('3.7 million stays\n(the newest days stay with the stream)', '3,7 triệu ca\n(những ngày mới nhất để cho stream)'), writes: 'silver.stays'},
     B: {t: L('Quarantine: with reason', 'Cách ly: kèm lý do'), out: L('92,819 continue a long stay\n53 wrong sex code\n15 impossible age', '92.819 nối tiếp ca nằm dài\n53 giới tính sai\n15 tuổi vô lý'), writes: 'silver.stays_rejected'}},
   {t: L('Silver to Gold: count', 'Silver → Gold: đếm sẵn'), inp: 'silver.stays', out: L('per day, month, disease,\nprocedure and hospital (636)', 'theo ngày, tháng, bệnh,\nthủ thuật và bệnh viện (636)'), writes: 'gold.stays_daily, gold.stays_monthly, …'},
   {t: L('Trino reads Gold for the website', 'Trino đọc Gold cho website'), inp: 'SQL', out: L('History page', 'trang Lịch sử'), writes: ''},

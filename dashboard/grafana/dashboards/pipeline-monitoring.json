@@ -6,7 +6,7 @@
   "editable": false,
   "tags": [
     "HospitalLake",
-    "synthetic-data"
+    "SIH-SUS"
   ],
   "timezone": "utc",
   "time": {
@@ -17,7 +17,7 @@
   "panels": [
     {
       "id": 1,
-      "title": "Kafka backlog by query",
+      "title": "Kafka lag (events not processed yet)",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -26,8 +26,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (query) (hospital_kafka_lag)",
-          "legendFormat": "{{query}}",
+          "expr": "sum by (partition) (hospital_kafka_lag)",
+          "legendFormat": "partition {{partition}}",
           "range": true
         }
       ],
@@ -45,7 +45,7 @@
     },
     {
       "id": 2,
-      "title": "Spark scanned rows/s (includes rereads)",
+      "title": "Events arriving in Kafka per minute",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -54,8 +54,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "hospital_stream_processed_rows_per_second",
-          "legendFormat": "{{query}}",
+          "expr": "60 * sum(rate(hospital_kafka_end_offset[5m]))",
+          "legendFormat": "events",
           "range": true
         }
       ],
@@ -69,12 +69,11 @@
         "defaults": {},
         "overrides": []
       },
-      "options": {},
-      "description": "Spark can read the same micro-batch several times inside foreachBatch. This is scanned rows/s, not distinct Kafka events/s. Use the benchmark offset-based measurements for event throughput."
+      "options": {}
     },
     {
       "id": 3,
-      "title": "Micro-batch duration (seconds)",
+      "title": "Micro-batch duration",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -95,14 +94,16 @@
         "y": 8
       },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "unit": "s"
+        },
         "overrides": []
       },
       "options": {}
     },
     {
       "id": 4,
-      "title": "Rows dropped as late (last batch)",
+      "title": "Rows read by Spark per second",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -111,7 +112,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "hospital_stream_batch_late_events",
+          "expr": "hospital_stream_processed_rows_per_second",
           "legendFormat": "{{query}}",
           "range": true
         }
@@ -126,11 +127,12 @@
         "defaults": {},
         "overrides": []
       },
-      "options": {}
+      "options": {},
+      "description": "Spark can read one micro-batch several times inside foreachBatch, so this is not the number of events."
     },
     {
       "id": 5,
-      "title": "Duplicate events (last batch)",
+      "title": "Stream running",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -139,8 +141,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "hospital_stream_batch_duplicate_events",
-          "legendFormat": "{{query}}",
+          "expr": "up{job=\"hospital-stream\"} * hospital_stream_active",
+          "legendFormat": "1 = running",
           "range": true
         }
       ],
@@ -158,7 +160,7 @@
     },
     {
       "id": 6,
-      "title": "Streaming processes available",
+      "title": "Kafka answers the monitor",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -167,8 +169,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "up{job=\"hospital-stream\"} * hospital_stream_active",
-          "legendFormat": "{{query}}",
+          "expr": "hospital_kafka_probe_success",
+          "legendFormat": "1 = yes",
           "range": true
         }
       ],
@@ -177,6 +179,64 @@
         "w": 12,
         "x": 12,
         "y": 16
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 7,
+      "title": "Stream memory by pod",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "hospital-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (pod) (container_memory_working_set_bytes{namespace=\"hospital-lake\",pod=~\"claims-?stream-.*\",container!=\"\",container!=\"POD\"})",
+          "legendFormat": "{{pod}}",
+          "range": true
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 24
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 8,
+      "title": "Stream CPU cores by pod",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "hospital-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (pod) (rate(container_cpu_usage_seconds_total{namespace=\"hospital-lake\",pod=~\"claims-?stream-.*\",container!=\"\",container!=\"POD\"}[5m]))",
+          "legendFormat": "{{pod}}",
+          "range": true
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 24
       },
       "fieldConfig": {
         "defaults": {},

@@ -13,9 +13,10 @@ BATCH   landing -> bronze.claims_raw -> silver.stays, silver.stays_rejected -> g
 STREAM  replay source -> generators/stay_replay -> Kafka hospital.stays -> spark/claims/stream.py
           -> bronze.stay_events_raw, silver.stay_events, silver.stay_events_rejected (Iceberg)
           -> ClickHouse hospital.stay_events -> website;  MongoDB stay_events
+FOLD    bronze.claims_raw + bronze.stay_events_raw, every evening -> silver.stays, gold.stays_* (finished stream days)
 ```
 
-Batch holds the stays admitted before 2026-04-01. The stream replays the real admissions and discharges from that
+At first batch holds the stays admitted before 2026-04-01; the daily fold moves this boundary forward. The stream replays the real admissions and discharges from that
 day on and also closes the stays that were still open. Both use the same rules (`spark/claims/rules.py`).
 
 - **Only the timing is generated.** The source gives dates without hours. `event_time` is the real date; the sender
@@ -24,6 +25,20 @@ day on and also closes the stays that were still open. Both use the same rules (
 - **Privacy.** Birth date, postcode, claim and tax numbers, home town and skin colour are never read. Source files and
   prepared rows are never committed.
 - Admissions after June 2026 are incomplete, because hospitals bill late, and are not used.
+
+## The boundary between batch and stream
+
+`spark/claims/fold.py` runs every day at 13:00 UTC (20:00 in Vietnam). It reads both raw Bronze tables again, applies
+the batch rules, and replaces `silver.stays` and Gold. The newest seven finished days and the running day stay with the
+stream; every earlier day belongs to batch afterwards. These are days of the records: at 8 events a minute the replay
+needs almost two real days for one weekday, so on many evenings the boundary does not move.
+
+- **Nothing is counted twice.** `gold.stays_daily` carries, in the same commit, the last Kafka offset that batch read
+  (`stream_offsets`). The website adds an event of the stream if its day is newer than batch **or** its offset is. A late
+  event of a folded day is therefore counted at once, and batch takes it in on the next run.
+- **Safe to repeat.** Every run starts from Bronze. `stays_daily` is written last, so a failed run leaves the totals as
+  they were. `--suffix _check` writes to separate tables for a comparison.
+- The model is not trained again by the fold.
 
 ## Bad data
 
@@ -44,13 +59,19 @@ make gke-claims STEP=land     # download inside the cluster, 21 files
 make gke-claims STEP=batch    # Bronze, Silver, Gold and the replay source
 make gke-claims STEP=model    # long-stay network
 make gke-claims STEP=stream   # topic and streaming job; the checkpoint survives a restart
+make gke-claims STEP=fold     # take the finished stream days into batch now
+make gke-claims-schedule      # ... and every evening
 ```
 
 `IMAGE=<reference>` picks another Spark image. `make gke-up` deploys the website and the API with the sender; the steps
 above are separate. Do not start `hospital-stream` or `nightly-recompute` beside them: they belong to the earlier
 synthetic hospital, and the cluster has no memory for both.
 
-## Measured on GKE, 2026-12-12
+The page **Data** lists the tables with rows and size and has a read-only query box for Trino, ClickHouse and MongoDB.
+Prometheus reads Kafka lag and batch times from the stream (`claims-stream-metrics:8090`); Grafana is at `/grafana/`
+([dashboards](../dashboard/grafana/README.md)).
+
+## Measured on GKE, 2026-12-12 and 13
 
 | What | Result |
 |---|---|
@@ -60,6 +81,7 @@ synthetic hospital, and the cluster has no memory for both.
 | Stream, warm-up | 228,000 events, about 25 s per batch of 20,000 |
 | Stream, steady | 8 to 9 events in each of 39 minutes checked; a batch takes about 10 s, an event is on the site about 17 s after it was sent (median) |
 | Counts after five restarts | Kafka 228,519 = Bronze 228,519 = ClickHouse 228,519; Silver 228,492 = accepted + late; no event twice |
+| Fold of 1 to 7 April, trial on separate tables | 400 s; 55,851 admissions and 53,527 discharges, on each day the same as counted by the stream; none of the 455 earlier days changed |
 | Injected faults | 40 of 40 caught, all nine kinds; one press of the button is answered in about 25 s |
 
 A batch of two events costs as much as one of hundreds: the time goes into planning and commits, not data. Building the
@@ -89,4 +111,3 @@ The website shows figures, not caveats; these belong in the report:
 - The main diagnosis comes from the billing record, so it can be more exact than the diagnosis on arrival. The model may do worse in real use.
 - The live part replays published stays from 2026-04-01 at a steady rate. The source has dates but no times of day.
 - 92,819 source records continue a long stay. They are kept apart so that a stay is not counted twice; they are not errors.
-- An "impossible age" fault copied from a newborn was a valid age until 2026-12-13 (250 days, not years): two such faults were accepted by the stream, correctly, and are listed as missed.

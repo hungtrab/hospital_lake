@@ -9,15 +9,20 @@ TRINO = {"type": "trino-datasource", "uid": "hospital-trino"}
 CLICKHOUSE = {"type": "grafana-clickhouse-datasource", "uid": "hospital-clickhouse"}
 PROMETHEUS = {"type": "prometheus", "uid": "hospital-prometheus"}
 
-# Default synthetic batch window (generators/batch_generator/config.yaml). Gold
-# holds nothing after it, so relative "now-30d" ranges would render empty.
-HISTORY_FROM = "2025-01-01T00:00:00Z"
-HISTORY_TO = "2026-09-01T00:00:00Z"
-RECENT_FROM = "2026-08-25T00:00:00Z"
-LATEST_DAY = "(SELECT max(date) FROM iceberg.gold.department_daily_metrics)"
+# The published stays cover January 2025 to June 2026 (docs/stays.md). These are days of the records, not today's
+# clock, so relative "now-30d" ranges would render empty.
+HISTORY_FROM, HISTORY_TO = "2025-01-01T00:00:00Z", "2026-05-01T00:00:00Z"    # the replay is in April 2026
+RECENT_FROM = "2026-02-15T00:00:00Z"
+LAST_DAY = "(SELECT max(day) FROM iceberg.gold.stays_daily)"
+EVENTS = "hospital.stay_events FINAL"
+COUNTED = "outcome IN ('ACCEPTED', 'LATE')"
+# As in spark/claims/batch.py, age_band.
+AGE_BANDS = {"0-19": "0_19", "20-39": "20_39", "40-59": "40_59", "60-79": "60_79", "80+": "80_up"}
+DAYS = "SELECT CAST(day AS timestamp) AS time"
+MONTHS = "SELECT CAST(month AS timestamp) AS time"
 
 
-def panel(number, title, source, sql, *, kind="timeseries", y=0, x=0, width=12):
+def panel(number, title, source, sql, *, kind="timeseries", y=0, x=0, width=12, unit=None):
     # Both plugins read numeric formats (0=time series, 1=table); left unset,
     # the backend treats stat and table queries as time series.
     target = {"refId": "A", "format": 0 if kind == "timeseries" else 1}
@@ -28,103 +33,124 @@ def panel(number, title, source, sql, *, kind="timeseries", y=0, x=0, width=12):
     result = {
         "id": number, "title": title, "type": kind, "datasource": source,
         "targets": [target], "gridPos": {"h": 8, "w": width, "x": x, "y": y},
-        "fieldConfig": {"defaults": {}, "overrides": []},
+        "fieldConfig": {"defaults": {"unit": unit} if unit else {}, "overrides": []},
         "options": {},
     }
     if kind == "stat":
         result["options"] = {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False}}
         result["gridPos"]["h"] = 5
+        # Grafana paints every value over 80 red unless told otherwise; these numbers are neither good nor bad.
+        result["fieldConfig"]["defaults"]["color"] = {"mode": "fixed", "fixedColor": "#4fb3b8"}
     return result
 
 
 def dashboard(uid, title, panels, *, refresh="", from_time="now-30d", to_time="now"):
     return {
         "uid": uid, "title": title, "schemaVersion": 39, "version": 1,
-        "editable": False, "tags": ["HospitalLake", "synthetic-data"],
+        "editable": False, "tags": ["HospitalLake", "SIH-SUS"],
         "timezone": "utc", "time": {"from": from_time, "to": to_time},
         "refresh": refresh, "panels": panels, "templating": {"list": []},
     }
 
 
-def build():
-    # Serving views are defined in sql/clickhouse/live_schema.sql.
-    overview = dashboard("hospital-overview", "Hospital Overview", [
-        panel(1, "Current patients", CLICKHOUSE,
-              "SELECT current_patients FROM hospital.realtime_hospital_state ORDER BY event_time DESC LIMIT 1", kind="stat", width=4),
-        panel(2, "ICU occupancy", CLICKHOUSE,
-              "SELECT icu_occupancy FROM hospital.realtime_hospital_state ORDER BY event_time DESC LIMIT 1", kind="stat", x=4, width=4),
-        panel(3, "Available ICU beds (latest Gold)", TRINO,
-              'SELECT available_beds FROM iceberg.gold.icu_occupancy ORDER BY "timestamp" DESC LIMIT 1', kind="stat", x=8, width=4),
-        panel(4, "Admissions (latest Gold day)", TRINO,
-              f"SELECT sum(admissions) AS admissions FROM iceberg.gold.department_daily_metrics WHERE date = {LATEST_DAY}", kind="stat", x=12, width=6),
-        panel(5, "Discharges (latest Gold day)", TRINO,
-              f"SELECT sum(discharges) AS discharges FROM iceberg.gold.department_daily_metrics WHERE date = {LATEST_DAY}", kind="stat", x=18, width=6),
-        panel(6, "Admissions by hour", TRINO,
-              "SELECT hour AS time, admissions FROM iceberg.gold.hospital_hourly_metrics WHERE hour >= (SELECT max(hour) FROM iceberg.gold.hospital_hourly_metrics) - INTERVAL '7' DAY ORDER BY hour", y=5),
-        panel(7, "Department occupancy", TRINO,
-              f"SELECT department, unique_patients, bed_utilization FROM iceberg.gold.department_daily_metrics WHERE date = {LATEST_DAY} ORDER BY department", kind="table", y=5, x=12),
-    ], refresh="1m", from_time=RECENT_FROM, to_time=HISTORY_TO)
+def metric(number, title, expr, *, legend="", y=0, x=0, unit=None, about=None):
+    """A Prometheus panel."""
+    result = panel(number, title, PROMETHEUS, "", y=y, x=x, unit=unit)
+    result["targets"] = [dict(refId="A", expr=expr, legendFormat=legend, range=True)]
+    if about:
+        result["description"] = about
+    return result
 
+
+def build():
+    """Gold comes from spark/claims/batch.py and fold.py, hospital.stay_events from spark/claims/stream.py."""
+    last = f"FROM iceberg.gold.stays_daily WHERE day = {LAST_DAY}"
+    recent = f"FROM iceberg.gold.stays_daily WHERE day >= {LAST_DAY} - INTERVAL '44' DAY GROUP BY day ORDER BY day"
+    overview = dashboard("hospital-overview", "Hospital Overview", [
+        panel(1, "In hospital (last batch day)", TRINO, f"SELECT sum(in_hospital) AS people {last}", kind="stat", width=6),
+        panel(2, "Admitted (last batch day)", TRINO, f"SELECT sum(admissions) AS admissions {last}", kind="stat", x=6, width=6),
+        panel(3, "Discharged (last batch day)", TRINO, f"SELECT sum(discharges) AS discharges {last}", kind="stat", x=12, width=6),
+        panel(4, "Deaths (last batch day)", TRINO, f"SELECT sum(deaths) AS deaths {last}", kind="stat", x=18, width=6),
+        panel(5, "People in hospital", TRINO, f"{DAYS}, sum(in_hospital) AS people {recent}", y=5),
+        panel(6, "Admitted and discharged per day", TRINO,
+              f"{DAYS}, sum(admissions) AS admissions, sum(discharges) AS discharges {recent}", y=5, x=12),
+        panel(7, "In hospital by ward type (last batch day)", TRINO,
+              f"SELECT specialty, in_hospital, admissions, discharges {last} ORDER BY in_hospital DESC", kind="table", y=13, width=24),
+    ], refresh="5m", from_time=RECENT_FROM, to_time=HISTORY_TO)
+
+    minutes = "sent_at >= now() - INTERVAL 1 HOUR GROUP BY time ORDER BY time"
     realtime = dashboard("realtime-operations", "Realtime Operations", [
-        panel(1, "Current patients", CLICKHOUSE,
-              "SELECT current_patients FROM hospital.realtime_hospital_state ORDER BY event_time DESC LIMIT 1", kind="stat", width=6),
-        panel(2, "Admissions last 5m", CLICKHOUSE,
-              "SELECT admissions_5m FROM hospital.realtime_hospital_state ORDER BY event_time DESC LIMIT 1", kind="stat", x=6, width=6),
-        panel(3, "Discharges last 5m", CLICKHOUSE,
-              "SELECT discharges_5m FROM hospital.realtime_hospital_state ORDER BY event_time DESC LIMIT 1", kind="stat", y=5, width=6),
-        panel(4, "Abnormal labs last 15m", CLICKHOUSE,
-              "SELECT sum(abnormal_labs) AS abnormal_labs FROM hospital.realtime_lab_metrics WHERE window_start >= now() - INTERVAL 15 MINUTE", kind="stat", y=5, x=6, width=6),
-        panel(6, "Current ICU occupancy", CLICKHOUSE,
-              "SELECT icu_occupancy FROM hospital.realtime_hospital_state ORDER BY event_time DESC LIMIT 1", kind="stat", x=12, width=6),
-        panel(5, "Department activity", CLICKHOUSE,
-              "SELECT department, admissions_5m, discharges_5m FROM hospital.realtime_department_metrics WHERE window_start = (SELECT max(window_start) FROM hospital.realtime_department_metrics) ORDER BY department", kind="table", y=10),
+        panel(1, "Events in the last 5 minutes", CLICKHOUSE,
+              f"SELECT count() AS events FROM {EVENTS} WHERE sent_at >= now() - INTERVAL 5 MINUTE", kind="stat", width=6),
+        panel(2, "Current day of the stream: admitted", CLICKHOUSE,
+              f"SELECT countIf(event_type = 'ADMISSION') AS admissions FROM {EVENTS} WHERE {COUNTED} AND event_day = "
+              "(SELECT max(event_day) FROM hospital.stay_events WHERE outcome = 'ACCEPTED')", kind="stat", x=6, width=6),
+        panel(3, "Bad events caught in the last hour", CLICKHOUSE,
+              f"SELECT count() AS events FROM {EVENTS} WHERE outcome != 'ACCEPTED' AND sent_at >= now() - INTERVAL 1 HOUR",
+              kind="stat", x=12, width=6),
+        panel(4, "Median delay, sender to ClickHouse", CLICKHOUSE,
+              "SELECT quantile(0.5)(dateDiff('millisecond', sent_at, processed_at)) / 1000 AS seconds "
+              f"FROM {EVENTS} WHERE sent_at >= now() - INTERVAL 10 MINUTE", kind="stat", x=18, width=6, unit="s"),
+        panel(5, "Events per minute by outcome", CLICKHOUSE,
+              "SELECT toStartOfMinute(sent_at) AS time, countIf(outcome = 'ACCEPTED') AS accepted, countIf(outcome = 'LATE') AS late, "
+              f"countIf(outcome = 'DUPLICATE') AS duplicate, countIf(outcome = 'REJECTED') AS rejected FROM {EVENTS} WHERE {minutes}", y=5),
+        panel(6, "Delay per minute (median)", CLICKHOUSE,
+              "SELECT toStartOfMinute(sent_at) AS time, quantile(0.5)(dateDiff('millisecond', sent_at, processed_at)) / 1000 AS seconds "
+              f"FROM {EVENTS} WHERE {minutes}", y=5, x=12, unit="s"),
+        panel(7, "Newest events", CLICKHOUSE,
+              f"SELECT sent_at, event_type, stay_id, toString(event_day) AS day, outcome FROM {EVENTS} ORDER BY sent_at DESC LIMIT 15",
+              kind="table", y=13),
+        panel(8, "Why events were rejected", CLICKHOUSE,
+              f"SELECT arrayJoin(reasons) AS reason, count() AS events FROM {EVENTS} WHERE outcome = 'REJECTED' "
+              "GROUP BY reason ORDER BY events DESC", kind="table", y=13, x=12),
     ], refresh="5s", from_time="now-1h")
 
+    # Whole months only: the running one would look like a collapse.
+    months = (f"FROM iceberg.gold.stays_monthly WHERE month < date_trunc('month', {LAST_DAY} + INTERVAL '1' DAY) "
+              "GROUP BY month ORDER BY month")
     historical = dashboard("historical-analytics", "Historical Analytics", [
-        panel(1, "Admissions by day", TRINO,
-              "SELECT CAST(date AS timestamp) AS time, sum(admissions) AS admissions FROM iceberg.gold.department_daily_metrics GROUP BY date ORDER BY date"),
-        panel(2, "Average length of stay (hours)", TRINO,
-              "SELECT CAST(date AS timestamp) AS time, sum(avg_length_of_stay_hours * discharges) / nullif(sum(discharges), 0) AS hours FROM iceberg.gold.department_daily_metrics GROUP BY date ORDER BY date", x=12),
-        panel(3, "Bed utilization trend (mean across departments)", TRINO,
-              "SELECT CAST(date AS timestamp) AS time, avg(bed_utilization) AS utilization FROM iceberg.gold.department_daily_metrics GROUP BY date ORDER BY date", y=8),
-        panel(4, "Top lab tests", TRINO,
-              "SELECT test_name, sum(total_tests) AS total_tests FROM iceberg.gold.lab_daily_metrics GROUP BY test_name ORDER BY total_tests DESC LIMIT 10", kind="table", y=8, x=12),
-        panel(5, "Abnormal lab rate", TRINO,
-              "SELECT CAST(date AS timestamp) AS time, CAST(sum(abnormal_tests) AS double) / nullif(sum(total_tests), 0) AS abnormal_rate FROM iceberg.gold.lab_daily_metrics GROUP BY date ORDER BY date", y=16),
-        panel(6, "Patients by department (patient-days)", TRINO,
-              "SELECT department, sum(unique_patients) AS patient_days FROM iceberg.gold.department_daily_metrics GROUP BY department ORDER BY patient_days DESC", kind="table", y=16, x=12),
+        panel(1, "Stays per month", TRINO, f"{MONTHS}, sum(stays) AS stays {months}"),
+        panel(2, "Mean length of stay", TRINO,
+              f"{MONTHS}, CAST(sum(stay_days) AS double) / nullif(sum(stays), 0) AS days {months}", x=12),
+        panel(3, "People in hospital per day", TRINO,
+              f"{DAYS}, sum(in_hospital) AS people FROM iceberg.gold.stays_daily GROUP BY day ORDER BY day", y=8),
+        panel(4, "Share of deaths", TRINO,
+              f"{MONTHS}, CAST(sum(deaths) AS double) / nullif(sum(stays), 0) AS deaths {months}", y=8, x=12, unit="percentunit"),
+        panel(5, "Stays by disease group", TRINO,
+              "SELECT diagnosis_group, sum(stays) AS stays, CAST(sum(stay_days) AS double) / nullif(sum(stays), 0) AS mean_days "
+              "FROM iceberg.gold.stays_by_diagnosis GROUP BY diagnosis_group ORDER BY stays DESC", kind="table", y=16),
+        panel(6, "Source rows set aside, by reason", TRINO,
+              "SELECT reason, sum(rows) AS found FROM iceberg.gold.claims_quality WHERE reason <> 'ALL' GROUP BY reason ORDER BY found DESC",
+              kind="table", y=16, x=12),
     ], from_time=HISTORY_FROM, to_time=HISTORY_TO)
-    # Written by spark/analytics/advanced_gold.py (make spark-advanced). Kept out of
-    # the three plan dashboards so their smoke check does not depend on that job.
-    hours = ", ".join(f"h{hour:02d}" for hour in range(24))
+
+    bands = ", ".join(f"CAST(sum(CASE WHEN age_band = '{band}' THEN long_stays END) AS double) / "
+                      f"nullif(sum(CASE WHEN age_band = '{band}' THEN stays END), 0) AS age_{name}"
+                      for band, name in AGE_BANDS.items())
     advanced = dashboard("advanced-analytics", "Advanced Analytics", [
-        panel(1, "Admissions by department and local hour of day (Spark pivot)", TRINO,
-              f"SELECT department, {hours}, total FROM iceberg.gold.department_hourly_admissions ORDER BY total DESC",
-              kind="table", width=24),
-        panel(2, "Length of stay percentiles by department (pandas UDAF vs percentile_approx)", TRINO,
-              "SELECT department, discharged_encounters, mean_los_hours, p50_los_hours, p90_los_hours, "
-              "p90_los_hours_approx FROM iceberg.gold.department_los_percentiles ORDER BY p90_los_hours DESC",
-              kind="table", y=8, width=24),
+        panel(1, "Share of stays over 3 days, by disease group and age", TRINO,
+              f"SELECT diagnosis_group, {bands} FROM iceberg.gold.stays_by_diagnosis GROUP BY diagnosis_group ORDER BY diagnosis_group",
+              kind="table", width=24, unit="percentunit"),
+        panel(2, "Mean stay and cost by ward type", TRINO,
+              "SELECT specialty, sum(stays) AS stays, CAST(sum(stay_days) AS double) / nullif(sum(stays), 0) AS mean_days, "
+              "sum(cost) / nullif(sum(stays), 0) AS mean_cost, CAST(sum(icu_stays) AS double) / nullif(sum(stays), 0) AS icu_share "
+              "FROM iceberg.gold.stays_monthly GROUP BY specialty ORDER BY stays DESC", kind="table", y=8, width=24),
     ], from_time=HISTORY_FROM, to_time=HISTORY_TO)
-    metrics = [
-        ('Kafka backlog by query', 'sum by (query) (hospital_kafka_lag)'),
-        ('Spark scanned rows/s (includes rereads)', 'hospital_stream_processed_rows_per_second'),
-        ('Micro-batch duration (seconds)', 'hospital_stream_batch_duration_seconds'),
-        ('Rows dropped as late (last batch)', 'hospital_stream_batch_late_events'),
-        ('Duplicate events (last batch)', 'hospital_stream_batch_duplicate_events'),
-        ('Streaming processes available', 'up{job="hospital-stream"} * hospital_stream_active'),
-    ]
-    monitoring_panels = []
-    for i, (title, expr) in enumerate(metrics):
-        value = panel(i+1, title, PROMETHEUS, '', y=(i//2)*8, x=(i%2)*12)
-        value['targets'] = [dict(refId='A', expr=expr, legendFormat='{{query}}', range=True)]
-        if expr == 'hospital_stream_processed_rows_per_second':
-            value['description'] = ('Spark can read the same micro-batch several times inside foreachBatch. '
-                                    'This is scanned rows/s, not distinct Kafka events/s. '
-                                    'Use the benchmark offset-based measurements for event throughput.')
-        monitoring_panels.append(value)
-    monitoring = dashboard('pipeline-monitoring', 'Pipeline Monitoring', monitoring_panels,
-                           refresh='10s', from_time='now-30m')
+
+    driver_and_executors = 'namespace="hospital-lake",pod=~"claims-?stream-.*",container!="",container!="POD"'
+    monitoring = dashboard("pipeline-monitoring", "Pipeline Monitoring", [
+        metric(1, "Kafka lag (events not processed yet)", "sum by (partition) (hospital_kafka_lag)", legend="partition {{partition}}"),
+        metric(2, "Events arriving in Kafka per minute", "60 * sum(rate(hospital_kafka_end_offset[5m]))", legend="events", x=12),
+        metric(3, "Micro-batch duration", "hospital_stream_batch_duration_seconds", legend="{{query}}", y=8, unit="s"),
+        metric(4, "Rows read by Spark per second", "hospital_stream_processed_rows_per_second", legend="{{query}}", y=8, x=12,
+               about="Spark can read one micro-batch several times inside foreachBatch, so this is not the number of events."),
+        metric(5, "Stream running", 'up{job="hospital-stream"} * hospital_stream_active', legend="1 = running", y=16),
+        metric(6, "Kafka answers the monitor", "hospital_kafka_probe_success", legend="1 = yes", y=16, x=12),
+        metric(7, "Stream memory by pod", f"sum by (pod) (container_memory_working_set_bytes{{{driver_and_executors}}})",
+               legend="{{pod}}", y=24, unit="bytes"),
+        metric(8, "Stream CPU cores by pod", f"sum by (pod) (rate(container_cpu_usage_seconds_total{{{driver_and_executors}}}[5m]))",
+               legend="{{pod}}", y=24, x=12),
+    ], refresh="10s", from_time="now-30m")
     return {
         "hospital-overview.json": overview,
         "realtime-operations.json": realtime,
