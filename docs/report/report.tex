@@ -151,33 +151,21 @@ The remaining terms are summarised in Table~\ref{tab:terms}.
 \centering\small
 \begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}p{1.9cm}X@{}}
 \toprule
-Term & Meaning in this report \\ \midrule
-Event & A JSON message for one admission or one discharge, with an envelope
-(identifier, type, event time, source, schema version) and a payload. \\
-Topic, partition & A Kafka topic is a named log of events, split into
-partitions that are written and read in parallel~\cite{kreps2011kafka}. \\
-Offset & The position of an event in its partition; partition and offset
-together identify an event uniquely. \\
-Replica & A copy of a partition on another Kafka broker. \\
-Consumer lag & Events written to Kafka but not yet processed. \\
-Micro-batch & The unit of work of Spark Structured Streaming: all events that
-arrived since the previous one, processed together every 5\,s (the
-\emph{trigger}). \\
-Checkpoint & The offsets and state that let a restarted stream continue where it
-stopped. \\
-Driver, executor & The coordinating process of a Spark job and the worker
-processes that run its tasks. \\
-Outcome & The single classification the speed layer gives every record:
-\term{Accepted}, \term{Late}, \term{Duplicate} or \term{Rejected}
-(Section~\ref{sec:speed}). \\
-Quarantine & Tables that keep rejected records with their reasons and original
-bytes. \\
-Split & The day on which the speed layer takes over from the batch history. \\
-Fold & The daily batch job that moves finished days of the speed layer into the
-batch history and advances the split. \\
-Fault ledger & The list of deliberately broken events, with their partition,
-offset and expected outcome. \\
-p50, p95 & The median and the 95th percentile of a latency distribution. \\
+Term & Meaning \\ \midrule
+Event & JSON message for one admission or discharge: envelope (id, type, time, source, version) and payload \\ \midrule
+Topic, partition & Named Kafka log of events, split into partitions read in parallel~\cite{kreps2011kafka} \\ \midrule
+Offset & Position of an event in its partition; partition and offset identify it \\ \midrule
+Replica & Copy of a partition on another broker \\ \midrule
+Consumer lag & Events in Kafka not yet processed \\ \midrule
+Micro-batch & Events since the last batch, processed together every 5\,s \\ \midrule
+Checkpoint & Saved offsets and state; a restarted stream continues from it \\ \midrule
+Driver, executor & Spark's coordinating process; its worker processes \\ \midrule
+Outcome & \term{Accepted}, \term{Late}, \term{Duplicate} or \term{Rejected}; one per record (Section~\ref{sec:speed}) \\ \midrule
+Quarantine & Tables of rejected records, with reasons and original bytes \\ \midrule
+Split & Day on which the speed layer takes over from the history \\ \midrule
+Fold & Daily batch job: moves finished days into the history, advances the split \\ \midrule
+Fault ledger & Deliberately broken events, with partition, offset and expected outcome \\ \midrule
+p50, p95 & Median and 95th percentile latency \\
 \bottomrule
 \end{tabularx}
 \caption{Terms used in this report.}\label{tab:terms}
@@ -289,19 +277,19 @@ Table~\ref{tab:components} lists the components and the reason for each choice.
 
 \begin{table*}[t]
 \centering\small
-\begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}p{5.4cm}X@{}}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.2cm}>{\raggedright\arraybackslash}p{6.2cm}X@{}}
 \toprule
-Role & Component & Reason \\ \midrule
-Object storage & MinIO, four drives in one erasure set & S3 interface on our own cluster; survives the loss of one drive \\
-Table format & Apache Iceberg~\cite{icebergspec} with a REST catalog & Atomic commits, snapshots and schema evolution over Parquet files \\
-Batch and stream processing & Apache Spark and Structured Streaming~\cite{zaharia2016spark,armbrust2018structured} & One engine and one set of validation rules for both layers \\
-Event transport & Apache Kafka~\cite{kreps2011kafka}, three brokers, three partitions, three replicas & A durable, replayable log; a restarted stream continues from its checkpoint \\
-Historical queries & Trino~\cite{sethi2019presto} & SQL over Iceberg without copying data \\
-Live counts & ClickHouse~\cite{schulze2024clickhouse} & Column store that counts events per day and specialty in milliseconds \\
-Single-stay lookup & MongoDB & One document per event, indexed by stay \\
-Long-stay prediction & Spark MLlib (multilayer perceptron) & Trained on Silver with the same engine; the model is a small file the dashboard service reads \\
-Presentation & Website with a dashboard service; Grafana & Pages and dashboards defined as code \\
-Platform & Google Kubernetes Engine with the Strimzi and Spark operators; Prometheus & Scheduling, restart of failed services, persistent volumes, metrics \\
+Role & Component & Why \\ \midrule
+Object storage & MinIO, 4 drives & S3 storage on our cluster; survives one lost drive \\ \midrule
+Table format & Apache Iceberg~\cite{icebergspec}, REST catalog & Atomic commits and snapshots over Parquet \\ \midrule
+Batch and stream & Apache Spark, Structured Streaming~\cite{zaharia2016spark,armbrust2018structured} & One engine and one rule set for both layers \\ \midrule
+Event transport & Apache Kafka~\cite{kreps2011kafka}: 3 brokers, 3 partitions, 3 replicas & Durable log that can be replayed \\ \midrule
+Historical queries & Trino~\cite{sethi2019presto} & SQL on Iceberg without copying data \\ \midrule
+Live counts & ClickHouse~\cite{schulze2024clickhouse} & Adds up all events in milliseconds \\ \midrule
+One-stay lookup & MongoDB & Finds one stay through an index \\ \midrule
+Long-stay prediction & Spark MLlib (multilayer perceptron) & Trained on Silver; the model is one small file \\ \midrule
+Presentation & Website, dashboard service, Grafana & Pages and dashboards defined as code \\ \midrule
+Platform & Google Kubernetes Engine, Strimzi, Spark Operator, Prometheus & Scheduling, restarts, volumes, metrics \\
 \bottomrule
 \end{tabularx}
 \caption{Components of HospitalLake and their roles.}\label{tab:components}
@@ -397,17 +385,16 @@ rerun gives the same result and a reader never sees half a run.
 \caption{Gold tables, all counted from Silver stays admitted before 1 April 2026.}
 \label{tab:gold}
 \small
-\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.2cm}>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{3.3cm}r@{}}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.2cm}>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{3.0cm}r@{}}
 \toprule
-Table & One row per & How it is counted & Read by & Rows \\
-\midrule
-\texttt{stays\_daily} & day $\times$ ward type & admissions, urgent admissions, discharges and deaths of the day; patients in hospital as the running sum above; the Kafka offsets the last fold has read & overview page (baseline $G(s)$ of Section~\ref{sec:arch}), Grafana & 4{,}620 \\
-\texttt{stays\_monthly} & discharge month $\times$ ward type & stay sums of the stays that ended in the month & history page, Grafana & 160 \\
-\texttt{stays\_by\_diagnosis} & disease group $\times$ age band $\times$ sex & stay sums of the stays that ended from 1 January 2025 & history page, Grafana & 160 \\
-\texttt{stays\_by\_procedure} & performed procedure & the same & data page & 1{,}687 \\
-\texttt{stays\_by\_hospital} & hospital & the same & history page (busiest hospitals) & 636 \\
-\texttt{claims\_quality} & source file $\times$ reason & rows of each file, and rows breaking each rule & bad-data page, Grafana & 58 \\
-\texttt{code\_names} & code & names of hospitals, diagnoses and procedures from the DATASUS reference tables & every page that shows a name & 21{,}385 \\
+Table & One row per & Holds & Read by & Rows \\ \midrule
+\texttt{stays\_daily} & day $\times$ ward type & admissions, discharges, deaths, patients in hospital; offsets of the last fold & overview, Grafana & 4{,}620 \\ \midrule
+\texttt{stays\_monthly} & discharge month $\times$ ward type & sums over the stays that ended & history, Grafana & 160 \\ \midrule
+\texttt{stays\_by\_diagnosis} & disease group $\times$ age band $\times$ sex & the same, from January 2025 & history, Grafana & 160 \\ \midrule
+\texttt{stays\_by\_procedure} & procedure & the same & data page & 1{,}687 \\ \midrule
+\texttt{stays\_by\_hospital} & hospital & the same & history & 636 \\ \midrule
+\texttt{claims\_quality} & source file $\times$ reason & rows per file and per broken rule & bad-data page, Grafana & 58 \\ \midrule
+\texttt{code\_names} & code & names of hospitals, diagnoses, procedures & every page & 21{,}385 \\
 \bottomrule
 \end{tabularx}
 \end{table*}
@@ -488,18 +475,16 @@ component is responsible at each step.
 
 \begin{table}[t]
 \centering\small
-\begin{tabularx}{\columnwidth}{@{}c>{\raggedright\arraybackslash}p{1.55cm}X@{}}
+\begin{tabularx}{\columnwidth}{@{}c>{\raggedright\arraybackslash}p{1.75cm}X@{}}
 \toprule
 & Component & Action \\ \midrule
-1 & Sender & Sends the admission of a stay dated 2 April. \\
-2 & Kafka & Appends it to a partition; the in-sync replicas acknowledge. \\
-3 & Speed layer & Accepts it; writes Bronze, Silver, MongoDB, then ClickHouse. \\
-4 & Website & Patients in hospital = Gold baseline + this admission. \\
-5 & Speed layer & On 6 April accepts the discharge; the count falls by one. \\
-6 & Fold & Once 6 April leaves the newest seven days, joins both events into a
-stay of four days and rebuilds Gold. \\
-7 & Website & History and length of stay include the stay; ClickHouse no longer
-adds its events. \\
+1 & Sender & Sends the admission (2 April) \\ \midrule
+2 & Kafka & Stores it on three brokers \\ \midrule
+3 & Speed layer & Accepts it; writes Bronze, Silver, MongoDB, ClickHouse \\ \midrule
+4 & Website & In hospital = Gold baseline + 1 \\ \midrule
+5 & Speed layer & Discharge on 6 April: count falls by 1 \\ \midrule
+6 & Fold & A week later: joins both into one stay of four days; rebuilds Gold \\ \midrule
+7 & Website & History includes the stay; ClickHouse no longer adds its events \\
 \bottomrule
 \end{tabularx}
 \caption{One stay through the system (an example stay).}\label{tab:trace}
@@ -517,46 +502,18 @@ two versions of the same record are never written concurrently.
 
 \begin{table*}[t]
 \centering\small
-\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.3cm}>{\raggedright\arraybackslash}p{3.0cm}X@{}}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{5.0cm}>{\raggedright\arraybackslash}p{3.3cm}X@{}}
 \toprule
-Technique & Origin & Use in HospitalLake \\ \midrule
-Partitioned append-only log; consumers pull and keep their own offsets &
-Kafka~\cite{kreps2011kafka} & Admission and discharge events are appended to the
-stays topic; Spark pulls one micro-batch every 5\,s; the fold stores the offsets
-it has read as the boundary between the layers (Section~\ref{sec:fold}). \\
-At-least-once delivery with deduplication by the consumer &
-Kafka~\cite{kreps2011kafka} & A restarted stream may repeat a micro-batch; rows
-already written for it are skipped by partition and offset, and a repeated event
-receives the outcome \term{Duplicate}. \\
-Partitioning by a hash of the key & Dynamo~\cite{decandia2007dynamo},
-Cassandra~\cite{lakshman2009cassandra} & Events are keyed by the stay identifier,
-so the admission and the discharge of a stay land in the same partition, in order.
-Kafka maps the hash to a fixed number of partitions rather than to a ring of
-nodes. \\
-Replication with a write quorum ($N=3$, $W=2$) & Dynamo~\cite{decandia2007dynamo},
-Cassandra~\cite{lakshman2009cassandra} & Every partition is stored on three
-brokers; the sender waits until all in-sync replicas, at least two, hold an event
-(Lesson~5). \\
-Immutable files merged by background compaction & Bigtable~\cite{chang2006bigtable},
-Cassandra~\cite{lakshman2009cassandra} & Iceberg writes immutable Parquet files;
-the stream merges the files of the last days every 40 micro-batches
-(Lesson~2). \\
-Recovery by replaying a durable log & Bigtable~\cite{chang2006bigtable},
-Cassandra~\cite{lakshman2009cassandra} & A restarted stream continues from its
-checkpoint and rereads Kafka; the batch layer rebuilds Silver and Gold from the
-raw records in Bronze. \\
-Multiple versions, readers see one consistent version &
-Bigtable~\cite{chang2006bigtable} & Every Iceberg commit creates a snapshot; the
-fold reads the stream Bronze table at one snapshot, and readers never see half a
-batch run. \\
-Column-oriented layout; reading only the columns needed &
-Bigtable~\cite{chang2006bigtable} (locality groups) & Parquet stores columns
-separately, so each Gold aggregate reads only its columns (13 to 25\,s per table
-at 52 million rows). \\
-Failure detection that tolerates short outages &
-Cassandra~\cite{lakshman2009cassandra}, Dynamo~\cite{decandia2007dynamo} & The
-alerting bot reports a part only after it has been down for three minutes, so a
-service that Kubernetes restarts does not raise an alert. \\
+Technique & From & Use in HospitalLake \\ \midrule
+Append-only log; consumers keep their offsets & Kafka~\cite{kreps2011kafka} & The fold stores the offsets it read as the layer boundary (Section~\ref{sec:fold}) \\ \midrule
+At-least-once delivery, deduplicated by the consumer & Kafka~\cite{kreps2011kafka} & Repeated micro-batch: rows already written are skipped; a repeated event is a \term{Duplicate} \\ \midrule
+Partitioning by a hash of the key & Dynamo~\cite{decandia2007dynamo}, Cassandra~\cite{lakshman2009cassandra} & Key is the stay id, so admission and discharge share a partition, in order \\ \midrule
+Write quorum ($N=3$, $W=2$) & Dynamo~\cite{decandia2007dynamo}, Cassandra~\cite{lakshman2009cassandra} & Three replicas per partition; a write waits for at least two (Lesson~5) \\ \midrule
+Immutable files merged by compaction & Bigtable~\cite{chang2006bigtable}, Cassandra~\cite{lakshman2009cassandra} & The stream merges recent Iceberg files every 40 micro-batches (Lesson~2) \\ \midrule
+Recovery by replaying a log & Bigtable~\cite{chang2006bigtable}, Cassandra~\cite{lakshman2009cassandra} & Stream rereads Kafka from its checkpoint; batch rebuilds from Bronze \\ \midrule
+Snapshots; readers see one version & Bigtable~\cite{chang2006bigtable} & Every Iceberg commit is a snapshot; the fold reads one snapshot \\ \midrule
+Column layout; read only needed columns & Bigtable~\cite{chang2006bigtable} (locality groups) & Parquet: each Gold table reads only its columns (13--25\,s at 52\,M rows) \\ \midrule
+Failure detection that tolerates short outages & Cassandra~\cite{lakshman2009cassandra}, Dynamo~\cite{decandia2007dynamo} & The bot alerts only after three minutes down \\
 \bottomrule
 \end{tabularx}
 \caption{Techniques of earlier systems used in HospitalLake.}\label{tab:techniques}
@@ -584,15 +541,15 @@ persistent volumes; the stream resumes from its checkpoint in object storage.
 
 \begin{table}[t]
 \centering\small
-\begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}p{1.7cm}X@{}}
+\begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}p{1.9cm}X@{}}
 \toprule
 Part & Deployment \\ \midrule
-Cluster & 4--6 virtual machines with 2 vCPU and 8\,GB each, autoscaled; quota of 12 vCPU \\
-Kafka & Strimzi operator; 3 brokers on 3 machines; every topic has 3 replicas, and a write needs 2 \\
-Spark & Spark Operator; batch jobs on demand; the stream as a long-running application (driver and 2 executors of 2 cores); the fold scheduled daily \\
-Lakehouse & MinIO with 4 volumes; Iceberg REST catalog \\
-Serving & Trino, ClickHouse and MongoDB with persistent volumes \\
-Presentation & Website, dashboard service, Grafana and Prometheus behind a login over HTTPS \\
+Cluster & 4--6 machines (2 vCPU, 8\,GB), autoscaled; quota 12 vCPU \\ \midrule
+Kafka & Strimzi; 3 brokers; 3 replicas per topic \\ \midrule
+Spark & Spark Operator; stream: driver and 2 executors of 2 cores; fold daily \\ \midrule
+Lakehouse & MinIO (4 volumes); Iceberg REST catalog \\ \midrule
+Serving & Trino, ClickHouse, MongoDB on persistent volumes \\ \midrule
+Presentation & Website, Grafana, Prometheus behind an HTTPS login \\
 \bottomrule
 \end{tabularx}
 \caption{Deployment on Google Kubernetes Engine.}\label{tab:deploy}
