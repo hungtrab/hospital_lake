@@ -50,6 +50,10 @@ def broken(event: dict, kind: str, number: int) -> tuple[str, str]:
     return json.dumps(copy), kind
 
 
+class ReplayNotReady(RuntimeError):
+    """The replay source does not exist yet (claims batch has not run); nothing may move the position."""
+
+
 class Sender:
     def __init__(self, path: str | Path, load: Callable[[dt.date], Sequence[tuple[str, str, str]]],
                  send: Callable[[list[Message]], list[tuple[int, int]]], *, first: dt.date, last: dt.date,

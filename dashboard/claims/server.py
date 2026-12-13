@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from dashboard.claims import views
 from dashboard.hospital import demo_api as stores
-from generators.stay_replay.sender import FAULTS, Sender
+from generators.stay_replay.sender import FAULTS, ReplayNotReady, Sender
 from spark.claims import predict
 from spark.common import mongo as mongo_store
 from spark.common.clickhouse import ClickHouse
@@ -51,7 +51,12 @@ def replay_days(uri: str):
     from generators.hospital_model import object_store
 
     def load(day: dt.date):
-        store, path = object_store(), f"{uri.split('://', 1)[1].rstrip('/')}/day={day}"
+        root = uri.split('://', 1)[1].rstrip('/')
+        store, path = object_store(), f"{root}/day={day}"
+        # Ready only once Spark's commit marker exists: the root alone appears as soon as the batch job starts
+        # (_temporary), and an overwrite deletes the marker first. Treating missing days as empty would skip them.
+        if store.get_file_info(f"{root}/_SUCCESS").type == fs.FileType.NotFound:
+            raise ReplayNotReady(uri)
         if store.get_file_info(path).type == fs.FileType.NotFound:
             return []
         table = pq.read_table(path, filesystem=store, columns=["event_type", "stay_id", "payload"], partitioning=None)
@@ -88,6 +93,10 @@ class Application:
                     self.sender.tick(time.monotonic())
                     self.sender_error = None
                     time.sleep(0.5)
+            except ReplayNotReady:
+                self.sender_error = "ReplayNotReady"     # claims batch has not written the replay source yet
+                LOG.info("job=stay_replay waiting for the replay source")
+                time.sleep(30)
             except Exception as error:
                 self.sender_error = type(error).__name__
                 LOG.exception("job=stay_replay sending failed; trying again")
