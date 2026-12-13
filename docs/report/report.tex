@@ -268,7 +268,9 @@ availability of the serving services.
 processing. The batch layer (bottom left) and the speed layer (top left) write
 to one lakehouse; the daily fold (dashed) moves finished days of the speed layer
 into Gold. The serving layer combines Gold, read through Trino, with live counts
-from ClickHouse and single stays from MongoDB.}
+from ClickHouse and single stays from MongoDB; a Spark ML job trains the
+long-stay model on Silver, and the dashboard service answers the prediction page
+with it.}
 \label{fig:arch}
 \end{figure*}
 
@@ -311,6 +313,7 @@ Event transport & Apache Kafka~\cite{kreps2011kafka}, three brokers, three parti
 Historical queries & Trino~\cite{sethi2019presto} & SQL over Iceberg without copying data \\
 Live counts & ClickHouse~\cite{schulze2024clickhouse} & Column store that counts events per day and specialty in milliseconds \\
 Single-stay lookup & MongoDB & One document per event, indexed by stay \\
+Long-stay prediction & Spark MLlib (multilayer perceptron) & Trained on Silver with the same engine; the model is a small file the dashboard service reads \\
 Presentation & Website with a dashboard service; Grafana & Pages and dashboards defined as code \\
 Platform & Google Kubernetes Engine with the Strimzi and Spark operators; Prometheus & Scheduling, restart of failed services, persistent volumes, metrics \\
 \bottomrule
@@ -702,7 +705,8 @@ with Spark MLlib on 501{,}052 stays from July to December 2025 and tested on
 499{,}986 stays from January to March 2026, of which 35\,\% were long. On the test
 months it reaches an ROC AUC of 0.866, an accuracy of 0.787 and a Brier score of
 0.142, against 0.701, 0.677 and 0.199 for the long-stay rate of the specialty
-alone. The dashboard service evaluates the stored network without Spark, and its scores agree
+alone. The Spark job stores the trained network as a small file in MinIO; the
+dashboard service loads it and evaluates it without Spark, and its scores agree
 with Spark's within $4\times10^{-16}$. Because the diagnosis is written on the
 bill and may be more precise than at admission, the page presents the model as
 an illustration, not as a clinical tool.
