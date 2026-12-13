@@ -186,5 +186,8 @@ def test_the_runner_in_the_cluster_may_only_touch_its_namespace():
     cluster = kinds["ClusterRole"]["rules"]
     assert cluster == [dict(apiGroups=[""], resources=["nodes"], verbs=["get", "list"])]
     assert not any("secrets" in r["resources"] for r in kinds["Role"]["rules"])
+    mounts = {m["mountPath"] for m in kinds["Job"]["spec"]["template"]["spec"]["containers"][0]["volumeMounts"]}
+    assert str(bench.CLAIMS) in mounts                               # the Spark image has no infra folder
+    assert dict(apiGroups=["apps"], resources=["deployments"], verbs=["get"]) in kinds["Role"]["rules"]
     command = kinds["Job"]["spec"]["template"]["spec"]["containers"][0]["command"]
     assert "plan" in command and command[command.index("--kill-at") + 1] == "2"

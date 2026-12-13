@@ -35,6 +35,7 @@ IN_CLUSTER = os.environ.get("BENCH_IN_CLUSTER") == "1"   # the runner Job: kubec
 RESULTS = "claims-benchmark-results"                      # ConfigMap with the result of every run
 RUNNER = "claims-benchmark"
 COPY = "claims-copy-bench"
+MANIFESTS = "claims-benchmark-manifests"                  # the job descriptions, which the Spark image does not hold
 NAMESPACE = "hospital-lake"
 STREAM, BATCH, LOAD, CLEAN = "claims-stream-bench", "claims-batch-bench", "stay-load", "stay-load-clean"
 LAKE = "s3a://warehouse/claims"
@@ -141,6 +142,7 @@ def runner_objects(*, spark_image, api_image, stop_new_at, kill_at, seeds=3, ext
     """The Job that runs the plan inside the cluster, and the rights it needs: only in this namespace, no Secrets."""
     meta = dict(name=RUNNER, namespace=NAMESPACE)
     rules = [dict(apiGroups=[""], resources=["pods", "pods/log"], verbs=["get", "list", "watch", "delete"]),
+             dict(apiGroups=["apps"], resources=["deployments"], verbs=["get"]),      # kubectl exec deploy/trino
              dict(apiGroups=[""], resources=["pods/exec"], verbs=["create", "get"]),
              dict(apiGroups=[""], resources=["pods/proxy", "services/proxy"], verbs=["get"]),
              dict(apiGroups=[""], resources=["configmaps"], verbs=["get", "create", "patch"]),
@@ -153,14 +155,16 @@ def runner_objects(*, spark_image, api_image, stop_new_at, kill_at, seeds=3, ext
     command = ["python3", "-m", "scripts.claims_benchmark", "plan", "--run", "bp", "--spark-image", spark_image,
                "--api-image", api_image, "--stop-new-at", str(stop_new_at), "--kill-at", str(kill_at),
                "--seeds", str(seeds), *extra]
-    pod = dict(serviceAccountName=RUNNER, restartPolicy="Never", volumes=[dict(name="tools", emptyDir={})],
+    pod = dict(serviceAccountName=RUNNER, restartPolicy="Never",
+               volumes=[dict(name="tools", emptyDir={}), dict(name="manifests", configMap=dict(name=MANIFESTS))],
                initContainers=[dict(name="kubectl", image="bitnami/kubectl:latest",
                                     command=["cp", "/opt/bitnami/kubectl/bin/kubectl", "/tools/kubectl"],
                                     volumeMounts=[dict(name="tools", mountPath="/tools")])],
                containers=[dict(name="plan", image=spark_image, command=command, workingDir="/opt/hospital-lake",
                                 env=[dict(name=k, value=v) for k, v in (("KUBECTL", "/tools/kubectl"), ("BENCH_IN_CLUSTER", "1"),
                                                                        ("BENCH_OUTPUT", "/tmp/results"), ("PYTHONUNBUFFERED", "1"))],
-                                volumeMounts=[dict(name="tools", mountPath="/tools")],
+                                volumeMounts=[dict(name="tools", mountPath="/tools"),
+                                              dict(name="manifests", mountPath=str(CLAIMS), readOnly=True)],
                                 envFrom=[dict(secretRef=dict(name="ops-bot-telegram", optional=True))],
                                 resources=dict(requests=dict(cpu="100m", memory="256Mi"), limits=dict(memory="1Gi")))])
     return [dict(apiVersion="v1", kind="ServiceAccount", metadata=meta),
@@ -745,6 +749,8 @@ def save(run, report):
 def launch(args):
     extra = ["--run", args.run, "--sizes", *map(str, args.sizes), "--rates", *map(str, args.rates),
              "--seconds", str(args.seconds), "--batch-executors", str(args.batch_executors)]
+    apply(dict(apiVersion="v1", kind="ConfigMap", metadata=dict(name=MANIFESTS, namespace=NAMESPACE),
+               data={name: (CLAIMS / name).read_text(encoding="utf-8") for name in ("stream.yaml", "batch.yaml")}))
     *rights, job = runner_objects(spark_image=args.spark_image, api_image=args.api_image, stop_new_at=args.stop_new_at,
                                   kill_at=args.kill_at, seeds=args.seeds, extra=extra)
     apply(*rights)
