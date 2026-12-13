@@ -330,27 +330,108 @@ the Spark model reads Silver.}
 
 Figure~\ref{fig:batch} shows the batch layer. Spark executors download the 21
 monthly files inside the cluster and store them in object storage as Parquet.
-\emph{Bronze} keeps the columns we use exactly as published, as text, together
-with the file name and row number: 5{,}200{,}350 rows. The identifier of a stay
-is derived from these two values, so it is the same in every run.
+\paragraph{Bronze: the records as published.} Bronze keeps the 26 published
+columns the system uses (hospital, ward type, admission type, sex, age, dates,
+diagnoses, procedures, ICU days, cost, how the stay ended and whether the patient
+died) exactly as published, as text, and adds the file name, the row number, the
+time of loading and the schema version: 5{,}200{,}350 rows. Nothing is removed or
+corrected here, so Silver and Gold can always be rebuilt from Bronze. The
+identifier of a stay is made from the file name and the row number, so it is the
+same in every run.
 
-\emph{Silver} applies one set of rules, which the speed layer shares. The rules
-type every column, decode the codes with the reference tables and record every
-problem of a row as a list of reasons. Rows with at least one reason go to the
-quarantine table with their original text. Of the 92{,}887 rows set aside,
-92{,}819 are \emph{long-stay continuations}: a stay longer than a billing month
-is billed again each month, and counting those rows would count the patient
-twice. The others are 53 rows with an invalid sex and 15 with an impossible age.
-Silver holds the stays admitted before the split, 3{,}765{,}078 stays after the
-fold of 13 December. A stay still open at the split keeps no discharge date,
-because the discharge belongs to the speed layer.
+\paragraph{Silver: one row per usable stay.} Silver applies one set of rules,
+which the speed layer shares (Table~\ref{tab:rules}). Every rule is checked on
+every row and every problem is recorded, so a row may have several reasons. A row
+with at least one reason is not deleted: it goes to the quarantine table
+\texttt{silver.stays\_rejected} with its reasons and its original text. The
+other rows become \texttt{silver.stays}, typed and decoded into 19 columns:
+\begin{itemize}[nosep,leftmargin=*]
+\item \emph{who and where}: stay identifier, hospital, ward type (one of nine,
+decoded from the code), urgent or planned, sex, age in years (the source gives
+age in days, months or years);
+\item \emph{why}: main diagnosis (ICD-10), its disease group (the ICD-10
+chapter), up to nine other diagnoses, requested and performed procedure;
+\item \emph{how it went}: admission and discharge date, days in hospital
+(discharge minus admission), ICU days, total and ICU cost, how the stay ended
+(home, transfer, death, \dots) and whether the patient died.
+\end{itemize}
+Silver also leaves out the stays admitted from 1 April 2026: they reach the
+system as live events through the speed layer instead. A stay admitted before
+that day but still open on it keeps no discharge data, because its discharge
+also comes through the speed layer. After the fold of 13 December Silver held
+3{,}765{,}078 stays.
 
-\emph{Gold} holds seven tables that the website and Grafana read: admissions,
-discharges, deaths and patients in hospital per day and specialty; stays, mean
-length and cost per month; the same per diagnosis, procedure and hospital; the
-quality of the source per month; and the names of the codes. Each table is
-replaced in one Iceberg commit, so a rerun gives the same result and a reader
-never sees half of a run.
+\begin{table}[t]
+\centering
+\caption{Silver rules. A row breaking any rule goes to quarantine with all its
+reasons. The last column gives the rows of the 5.2 million in Bronze that broke
+the rule; the speed layer applies the same rules to every event.}
+\label{tab:rules}
+\small
+\begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}Xr@{}}
+\toprule
+A row is set aside when & Rows \\
+\midrule
+it bills a stay again in a later month & 92{,}819 \\
+sex is not the male or female code & 53 \\
+age is missing or over 120 years & 15 \\
+hospital is missing or not 7 digits & 0 \\
+diagnosis is missing or not ICD-10 & 0 \\
+a date is missing or not a date & 0 \\
+discharge is before admission & 0 \\
+cost is missing or negative & 0 \\
+death flag is neither 0 nor 1 & 0 \\
+\midrule
+Total set aside & 92{,}887 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The long-stay continuations are not errors of the source: a stay longer than a
+billing month is billed again each month, and counting those rows would count the
+patient twice. They are the batch counterpart of removing duplicates. The rules
+that find nothing in the published files do find the broken events the sender
+inserts into the stream (Section~\ref{sec:speed}).
+
+\paragraph{Gold: the answers, counted in advance.} Gold holds seven small tables
+that the website and Grafana read (Table~\ref{tab:gold}). They are counted from
+Silver with one rule about time:
+\begin{itemize}[nosep,leftmargin=*]
+\item \emph{flows} are counted on the day they happen: admissions on the
+admission day, discharges and deaths on the discharge day. The patients in
+hospital at the end of day $d$ are
+$\text{in}(d) = \sum_{d' \le d} \big(\text{adm}(d') - \text{dis}(d')\big)$ per
+ward type, a running sum that starts before the first day, so stays admitted in
+2024 and still open in 2025 are counted;
+\item \emph{stay figures} (length, deaths, ICU, cost) are counted when the stay
+has ended, in the month of discharge, because only then are they known.
+\end{itemize}
+The stay tables store sums, not averages: stays, days in hospital, stays over
+three days, deaths, urgent stays, stays with ICU, ICU days and cost. The website
+divides at the end, for example mean length $=\sum \text{days} / \sum
+\text{stays}$, so figures can be added up over any selection of rows and still
+give the right average. Each table is replaced in one Iceberg commit, so a rerun
+gives the same result and a reader never sees half of a run.
+
+\begin{table*}[t]
+\centering
+\caption{Gold tables, all counted from Silver stays admitted before 1 April 2026.}
+\label{tab:gold}
+\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.2cm}>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{3.3cm}r@{}}
+\toprule
+Table & One row per & How it is counted & Read by & Rows \\
+\midrule
+\texttt{stays\_daily} & day $\times$ ward type & admissions, urgent admissions, discharges and deaths of the day; patients in hospital as the running sum above; the Kafka offsets the last fold has read & overview page (baseline $G(s)$ of Section~\ref{sec:arch}), Grafana & 4{,}620 \\
+\texttt{stays\_monthly} & discharge month $\times$ ward type & stay sums of the stays that ended in the month & history page, Grafana & 160 \\
+\texttt{stays\_by\_diagnosis} & disease group $\times$ age band $\times$ sex & stay sums of the stays that ended from 1 January 2025 & history page, Grafana & 160 \\
+\texttt{stays\_by\_procedure} & performed procedure & the same & data page & 1{,}687 \\
+\texttt{stays\_by\_hospital} & hospital & the same & history page (busiest hospitals) & 636 \\
+\texttt{claims\_quality} & source file $\times$ reason & rows of each file, and rows breaking each rule & bad-data page, Grafana & 58 \\
+\texttt{code\_names} & code & names of hospitals, diagnoses and procedures from the DATASUS reference tables & every page that shows a name & 21{,}385 \\
+\bottomrule
+\end{tabularx}
+\end{table*}
 
 \subsection{Speed layer}\label{sec:speed}
 \begin{figure*}[t]
