@@ -522,6 +522,40 @@ A fold run on 13 December moved the split to 8 April, took 55{,}851 admissions
 and 53{,}527 discharges into the history and ran for 346\,s.
 
 
+\subsection{Long-stay prediction with Spark MLlib}\label{sec:ml}
+\emph{What:} estimate, at admission, whether a stay will last more than three
+days.
+\emph{Why:} a ward that expects long stays can plan its beds earlier; Spark
+trains the model on Silver with the same engine, without copying data.
+\emph{Result:} on 499{,}986 test stays, of which 35\,\% were long, the model
+reaches an ROC AUC of 0.866, an accuracy of 78.7\,\% and a Brier score of 0.142,
+against 0.701, 67.7\,\% and 0.199 for the long-stay rate of the specialty alone.
+Training took 8 minutes on two executors.
+\emph{Setup:} the job splits \texttt{silver.stays} by date of admission
+(Table~\ref{tab:ml}), so that the model is always judged on months after those it
+learned from. Its 32 inputs are known at admission: age, sex, urgency, ward type,
+disease group and the long-stay rates of the diagnosis, the requested procedure
+and the hospital; ICU days, cost and the ending are left out. The network is a
+multilayer perceptron with layers of 32, 24, 12 and 2 neurons, trained for 120
+iterations. Each period is sampled to about 500{,}000 stays to fit the
+executors' memory. The weights and rates are one small file in MinIO, which the
+dashboard service evaluates without Spark (equal to Spark's scores within
+$4\times10^{-16}$). Training runs on demand, not in the daily fold.
+
+\begin{table}[!htb]
+\centering\small
+\begin{tabular}{@{}llr@{}}
+\toprule
+Admitted & Used for & Stays \\ \midrule
+Jan--Jun 2025 & long-stay rates (inputs) & all \\
+Jul--Dec 2025 & training & 501{,}052 \\
+Jan--Mar 2026 & test & 499{,}986 \\
+\bottomrule
+\end{tabular}
+\caption{Three periods of the long-stay model; training and test are random
+samples of their period.}\label{tab:ml}
+\end{table}
+
 \subsection{Interaction of the components}
 Table~\ref{tab:trace} follows one example stay through the system and shows which
 component is responsible at each step.
@@ -674,19 +708,10 @@ estimate. Grafana provides dashboards for the speed layer and the batch layer
 
 
 
-The long-stay page estimates whether a stay will last more than three days from
-what is known at admission: specialty, urgency, age, sex, diagnosis group and the
-long-stay rates of the diagnosis, the requested procedure and the hospital,
-measured on January to June 2025. The model is a multilayer perceptron trained
-with Spark MLlib on 501{,}052 stays from July to December 2025 and tested on
-499{,}986 stays from January to March 2026, of which 35\,\% were long. On the test
-months it reaches an ROC AUC of 0.866, an accuracy of 0.787 and a Brier score of
-0.142, against 0.701, 0.677 and 0.199 for the long-stay rate of the specialty
-alone. The Spark job stores the trained network as a small file in MinIO; the
-dashboard service loads it and evaluates it without Spark, and its scores agree
-with Spark's within $4\times10^{-16}$. Because the diagnosis is written on the
-bill and may be more precise than at admission, the page presents the model as
-an illustration, not as a clinical tool.
+The long-stay page asks for a patient at admission and shows the estimate of the
+model of Section~\ref{sec:ml}. Because the diagnosis is written on the bill and
+may be more precise than at admission, the page presents the model as an
+illustration, not as a clinical tool.
 
 %======================================================================
 \section{Evaluation}\label{sec:eval}
@@ -1229,7 +1254,7 @@ in Silver saved a fifth of the batch at 10$\times$. The main open tasks are to
 shorten the restart of the stream
 and to replicate the serving services.
 
-\begin{thebibliography}{99}\small
+\begin{thebibliography}{99}\footnotesize\setlength{\itemsep}{1pt}
 \bibitem{datasus} Ministério da Saúde, DATASUS. Sistema de Informações
 Hospitalares do SUS (SIH/SUS), reduced AIH files (RD).
 \url{https://datasus.saude.gov.br/transferencia-de-arquivos/}
