@@ -237,7 +237,7 @@ show what it set aside.
 We simulate a state-wide information system that starts on 1 April 2026, the
 initial split. Stays admitted before that day are history and are loaded by the
 batch layer. Admissions and discharges from April to June 2026 arrive as events,
-in date order, through the speed layer. A patient admitted on 30 March is still
+in date order, through the speed layer. For example, a patient admitted on 30 March is still
 in hospital when the system starts: the batch layer does not know the discharge
 date, and the discharge event on 5 April closes the stay. Admissions after June
 2026 are not used, because billing delays leave those months incomplete. The
@@ -276,8 +276,8 @@ $A(s,t)$ and $D(s,t)$ the admissions and discharges counted by the speed layer
 after the stored offsets, $G_A(d)$ the admissions of day $d$ in Gold and
 $A_{\text{late}}(d)$ late admissions of day $d$.
 
-Both layers process the same stays for different purposes. For a patient
-admitted on 2 April and discharged on 6 April, the speed layer adds one patient
+Both layers process the same stays for different purposes. For example, for
+a patient admitted on 2 April and discharged on 6 April, the speed layer adds one patient
 on 2 April and removes one on 6 April. The batch layer later joins the two events
 into one stay of four days, which is what length-of-stay and cost analyses need.
 A stream processor could perform this join as well, but it would have to keep
@@ -483,7 +483,7 @@ A fold run on 13 December moved the split to 8 April, took 55{,}851 admissions
 and 53{,}527 discharges into the history and ran for 346\,s.
 
 \subsection{Interaction of the components}
-Table~\ref{tab:trace} follows one stay through the system and shows which
+Table~\ref{tab:trace} follows one example stay through the system and shows which
 component is responsible at each step.
 
 \begin{table}[t]
@@ -502,7 +502,7 @@ stay of four days and rebuilds Gold. \\
 adds its events. \\
 \bottomrule
 \end{tabularx}
-\caption{One stay through the system.}\label{tab:trace}
+\caption{One stay through the system (an example stay).}\label{tab:trace}
 \end{table}
 
 \subsection{Techniques from earlier systems}\label{sec:techniques}
@@ -950,7 +950,8 @@ After the fold has moved a day into Gold, its events are still in ClickHouse, so
 naive sum counts them twice. And when the stream restarts, Spark may repeat a
 micro-batch that was partly written before the crash. Without a clear boundary,
 an event is counted twice or not at all, and the page shows a wrong number with no
-visible error. Figure~\ref{fig:lcount} shows the first case with ten admissions.
+visible error. Figure~\ref{fig:lcount} shows the first case with an example of
+ten admissions.
 
 \begin{figure}[t]
 \centering
@@ -958,7 +959,7 @@ visible error. Figure~\ref{fig:lcount} shows the first case with ten admissions.
 \includegraphics[width=0.92\columnwidth]{slide-count-problem.pdf}\\[6pt]
 {\footnotesize\textbf{Fix}}\\[2pt]
 \includegraphics[width=0.92\columnwidth]{slide-count-fix.pdf}
-\caption{Why folded events were counted twice. The fold copies ten events into Gold while ClickHouse still holds them, so Gold plus ClickHouse counts them twice. With the offset of the last folded event stored in Gold, the serving layer skips them and adds only newer events.}\label{fig:lcount}
+\caption{Why folded events were counted twice, shown with ten example events. The fold copies ten events into Gold while ClickHouse still holds them, so Gold plus ClickHouse counts them twice. With the offset of the last folded event stored in Gold, the serving layer skips them and adds only newer events.}\label{fig:lcount}
 \end{figure}
 
 \lpart{Approaches Tried}
