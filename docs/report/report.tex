@@ -98,7 +98,7 @@ each event once. Everything runs on a small Kubernetes cluster in the cloud.
 On 5.2 million real stays, the speed layer kept up with 400 events per second,
 2{,}000 times the real rate, and half of the events were counted within about
 10\,s. The batch layer handled ten times the real data, 52 million records, in
-34 minutes. All 1{,}460 deliberately broken events got the expected outcome, and
+34 minutes. All 1{,}460 deliberately broken events received the expected outcome, and
 neither a crash of the stream nor the loss of a whole machine lost or doubled an
 event.
 
@@ -918,7 +918,7 @@ ten admissions.
 \centering
 {\footnotesize\textbf{Problem}}\\[2pt]
 \includegraphics[width=0.92\columnwidth]{slide-count-problem.pdf}\\[6pt]
-{\footnotesize\textbf{Fix}}\\[2pt]
+{\footnotesize\textbf{Our solution}}\\[2pt]
 \includegraphics[width=0.92\columnwidth]{slide-count-fix.pdf}
 \caption{Why folded events were counted twice, shown with ten example events. The fold copies ten events into Gold while ClickHouse still holds them, so Gold plus ClickHouse counts them twice. With the offset of the last folded event stored in Gold, the serving layer skips them and adds only newer events.}\label{fig:lcount}
 \end{figure}
@@ -966,7 +966,7 @@ its own. Figure~\ref{fig:lfiles} shows the effect.
 \centering
 {\footnotesize\textbf{Problem}}\\[2pt]
 \includegraphics[width=0.92\columnwidth]{slide-files-problem.pdf}\\[6pt]
-{\footnotesize\textbf{Fix}}\\[2pt]
+{\footnotesize\textbf{Our solution}}\\[2pt]
 \includegraphics[width=0.92\columnwidth]{slide-files-fix.pdf}
 \caption{Each commit of the stream adds small files, and a query opens every one of them. In an earlier test, merging 1{,}821 files into one cut the same scan from 10.98\,s to 0.48\,s.}\label{fig:lfiles}
 \end{figure}
@@ -1010,7 +1010,7 @@ see. Figure~\ref{fig:lcache} shows where the time goes.
 \centering
 {\footnotesize\textbf{Problem}}\\[2pt]
 \includegraphics[width=0.92\columnwidth]{slide-cache-problem.pdf}\\[6pt]
-{\footnotesize\textbf{Fix}}\\[2pt]
+{\footnotesize\textbf{Our solution}}\\[2pt]
 \includegraphics[width=0.92\columnwidth]{slide-cache-fix.pdf}
 \caption{Valid and rejected rows come from the same checked rows. Spark does not keep them, so each output reads and checks all rows again. Keeping the checked rows (caching) lets both outputs read them once: at 10$\times$ the quarantine step fell from 420\,s to 33\,s with the same rows.}\label{fig:lcache}
 \end{figure}
