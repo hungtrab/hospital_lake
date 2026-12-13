@@ -1,0 +1,11 @@
+% Lesson 2: one small file per stream commit, merged into one file.
+\begin{tikzpicture}[font=\scriptsize]
+\tikzset{f/.style={draw=cStoreLine, fill=cStore, minimum width=0.2cm, minimum height=0.26cm, inner sep=0pt}}
+\foreach \r in {0,...,5}{\foreach \c in {0,...,10}{\node[f] at (\c*0.3,-\r*0.36) {};}}
+\node[font=\footnotesize\bfseries, anchor=south] at (1.5,0.25) {Before: one file per 5\,s commit};
+\node[align=center, anchor=north] at (1.5,-2.0) {1{,}821 small files\\ \textbf{scan 10.98\,s}};
+\draw[->, very thick, cServeLine] (3.5,-0.9) -- node[above, font=\scriptsize\bfseries, text=cServeLine] {merge, 8.3\,s} (5.0,-0.9);
+\node[draw=cStoreLine, fill=cStore, minimum width=1.1cm, minimum height=2.0cm] (big) at (6.0,-0.9) {};
+\node[font=\footnotesize\bfseries, anchor=south] at (6.0,0.25) {After};
+\node[align=center, anchor=north] at (6.0,-2.0) {1 file, same rows\\ \textbf{scan 0.48\,s}};
+\end{tikzpicture}

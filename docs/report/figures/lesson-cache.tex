@@ -1,0 +1,24 @@
+% Lesson 3: both outputs re-read and re-check all rows, unless the checked rows are cached.
+\begin{tikzpicture}[font=\scriptsize, node distance=0.5cm]
+\tikzset{sm/.style={db, minimum width=1.3cm, minimum height=0.8cm},
+  chk/.style={proc, minimum width=2.2cm, minimum height=0.55cm}}
+\node[font=\footnotesize\bfseries, text=cBadLine, anchor=west] at (-0.8,1.15) {Now: every row is checked twice};
+\node[sm] (b1) at (0,0) {Bronze\\52\,M rows};
+\node[chk] (c1) at (2.9,0.45) {read + check};
+\node[chk, draw=cBadLine, fill=cBad] (c2) at (2.9,-0.45) {read + check again};
+\node[sm] (s1) at (5.7,0.45) {Silver};
+\node[sm, bad] (q1) at (5.7,-0.6) {Quarantine};
+\node[font=\scriptsize\bfseries, text=cBadLine, anchor=west] at (6.55,-0.6) {419\,s};
+\draw[flow] (b1.east) -- ++(0.25,0) |- (c1.west);
+\draw[flow] (b1.east) -- ++(0.25,0) |- (c2.west);
+\draw[flow] (c1) -- (s1);
+\draw[flow, cBadLine] (c2.east) -- (q1.west);
+\node[font=\footnotesize\bfseries, text=cServeLine, anchor=west] at (-0.8,-1.65) {Proposed: check once, write twice};
+\node[sm] (b2) at (0,-2.8) {Bronze\\52\,M rows};
+\node[chk] (c3) at (2.9,-2.8) {check once,\\keep in memory};
+\node[sm] (s2) at (5.7,-2.35) {Silver};
+\node[sm, bad] (q2) at (5.7,-3.4) {Quarantine};
+\draw[flow] (b2) -- (c3);
+\draw[flow] (c3.east) -- ++(0.3,0) |- (s2.west);
+\draw[flow] (c3.east) -- ++(0.3,0) |- (q2.west);
+\end{tikzpicture}

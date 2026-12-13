@@ -755,7 +755,13 @@ After the fold has moved a day into Gold, its events are still in ClickHouse, so
 naive sum counts them twice. And when the stream restarts, Spark may repeat a
 micro-batch that was partly written before the crash. Without a clear boundary,
 an event is counted twice or not at all, and the page shows a wrong number with no
-visible error.
+visible error. Figure~\ref{fig:lcount} shows the first case with ten admissions.
+
+\begin{figure}[t]
+\centering
+\resizebox{\columnwidth}{!}{\input{figures/lesson-count}}
+\caption{Why folded events were counted twice. The fold copies ten events into Gold while ClickHouse still holds them, so Gold plus ClickHouse counts them twice. With the offset of the last folded event stored in Gold, the serving layer skips them.}\label{fig:lcount}
+\end{figure}
 
 \lpart{Approaches Tried}
 We first let the stream also write Gold, so that Gold would always be fresh. This
@@ -794,7 +800,13 @@ accumulate. In an earlier version of the system, a scan of a Bronze table with
 1{,}821 files took 10.98\,s. Bigtable faces the same problem with its immutable
 files and solves it with periodic compactions~\cite{chang2006bigtable}; in a
 lakehouse the merge has to be scheduled by the user, and it costs CPU and time of
-its own.
+its own. Figure~\ref{fig:lfiles} shows the effect.
+
+\begin{figure}[t]
+\centering
+\resizebox{\columnwidth}{!}{\input{figures/lesson-files}}
+\caption{Each commit of the stream adds small files, and a query opens every one of them. In an earlier test, merging 1{,}821 files into one cut the same scan from 10.98\,s to 0.48\,s.}\label{fig:lfiles}
+\end{figure}
 
 \lpart{Approaches Tried}
 Longer micro-batches would produce fewer files, but numbers would reach the
@@ -829,7 +841,13 @@ The batch layer must handle more data than one state produces in 21 months. The
 usual answer to a slow Spark job is more executors, but our cluster has a quota
 of 12 vCPU shared with the live stream, the serving services and the website.
 Executors that do not shorten the job only take CPU from the parts that users
-see.
+see. Figure~\ref{fig:lcache} shows where the time goes.
+
+\begin{figure}[t]
+\centering
+\resizebox{\columnwidth}{!}{\input{figures/lesson-cache}}
+\caption{Valid and rejected rows come from the same checked rows. Spark does not keep them, so each output reads and checks all rows again. Keeping the checked rows in memory (caching) is the proposed fix; its gain is not yet measured.}\label{fig:lcache}
+\end{figure}
 
 \lpart{Approaches Tried}
 We first ran the batch with two and with four executors on small data. On
@@ -891,7 +909,13 @@ Kafka runs three brokers, and the topics of the earlier version had three
 replicas. The topic of the new pipeline was created with a single replica.
 Nothing failed, so nothing showed it. Had the machine holding a partition been
 lost, that part of the stream would have stopped until the machine returned, and
-the events stored on it would have been at risk.
+the events stored on it would have been at risk. Figure~\ref{fig:lreplicas} shows the two layouts.
+
+\begin{figure}[t]
+\centering
+\resizebox{\columnwidth}{!}{\input{figures/lesson-replicas}}
+\caption{Before the change each partition of the new topic lived on one broker; afterwards each lives on all three, and a write is acknowledged once two of them hold it.}\label{fig:lreplicas}
+\end{figure}
 
 \lpart{Approaches Tried}
 Recreating the topic with three replicas is simple, but it deletes the events in
