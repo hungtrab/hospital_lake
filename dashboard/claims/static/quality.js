@@ -17,10 +17,8 @@ async function load() {
   newest = data.faults[0]?.number ?? 0;
   const {ALL: all = 0, LONG_STAY_CONTINUATION: _, ...wrong} = data.source;
   $('source-rows').textContent = L(`${num(all)} records`, `${num(all)} hồ sơ`);
-  for (const [id, errors] of [['source', wrong], ['natural', data.stream_source_errors]]) {
-    const rows = Object.entries(errors).sort((a, b) => b[1] - a[1]).map(([code, value]) => ({name: REASON[code] || code, value}));
-    if (rows.length) bars($(id), rows); else $(id).replaceChildren(L('None', 'Chưa có'));
-  }
+  const rows = Object.entries(wrong).sort((a, b) => b[1] - a[1]).map(([code, value]) => ({name: REASON[code] || code, value}));
+  if (rows.length) bars($('source'), rows); else $('source').replaceChildren(L('None', 'Chưa có'));
 }
 
 $('send').addEventListener('click', async () => {
