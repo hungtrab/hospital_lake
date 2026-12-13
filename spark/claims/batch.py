@@ -61,7 +61,7 @@ def silver(raw, split):
     rows = rules.typed(_with_id(raw))
     needed = dict.fromkeys(["stay_id", "reasons", "_source_file", *STAY_COLUMNS])
     rows = rows.select(*needed, F.when(F.size("reasons") > 0, _raw_json()).alias("_raw")
-                       ).persist(StorageLevel.MEMORY_AND_DISK)
+                       ).persist(StorageLevel.DISK_ONLY)
     rejected = rows.where(F.size("reasons") > 0).select("stay_id", "reasons", F.col("_raw").alias("raw"), "_source_file")
     stays = rows.where((F.size("reasons") == 0) & (F.col("admitted_on") < F.lit(split)))
     known = F.col("discharged_on") < F.lit(split)
