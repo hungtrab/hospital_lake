@@ -8,7 +8,7 @@ metadata:
     strimzi.io/cluster: hospital
 spec:
   partitions: 3
-  replicas: 1
+  replicas: 3                      # writes need two of them (min.insync.replicas of the cluster)
   config:
     retention.ms: 604800000
 ---
