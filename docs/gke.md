@@ -37,7 +37,7 @@ system:
 
 ```bash
 make gke-env PROJECT=<project-id> WEB_IP=<static-ip> PYTHON=.venv/bin/python   # results/gke/gke.env, random secrets, mode 600
-make gke-setup K8S_PATIENTS=10000 PYTHON=.venv/bin/python
+make gke-setup PYTHON=.venv/bin/python
 ```
 
 `gke-env` never overwrites an existing file. `gke-setup` runs, in order:
@@ -45,9 +45,12 @@ make gke-setup K8S_PATIENTS=10000 PYTHON=.venv/bin/python
 [stays.md](stays.md): `land` (downloads the DATASUS files inside the cluster),
 `batch` (Bronze, Silver, Gold and the replay source), `model` (long-stay
 network), `stream` (topic and streaming job), the evening fold schedule, and the
-Telegram ops bot when `results/gke/telegram.env` exists. Each step is also its
-own `make gke-claims STEP=...` target, so after a failure the remaining steps can
-be run one by one. The earlier synthetic hospital (`gke-stream`,
+Telegram ops bot when `results/gke/telegram.env` exists. After a failure the
+remaining steps can be run one by one: `make gke-up`, `make gke-claims STEP=land`
+(and `batch`, `model`, `stream`), `make gke-claims-schedule`, `make gke-ops-bot`.
+Rerunning `STEP=stream` resubmits the streaming job; its checkpoint survives.
+The website's event sender waits until `batch` has written the replay source
+(its status shows `ReplayNotReady` meanwhile), then sends the first days. The earlier synthetic hospital (`gke-stream`,
 `gke-schedule-nightly`) is not started: the cluster has no memory for both.
 
 ## Deploy

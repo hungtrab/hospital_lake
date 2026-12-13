@@ -176,3 +176,25 @@ def test_an_impossible_age_is_impossible_also_for_a_newborn(unit):
     event = sender.envelope("ADMISSION", dt.date(2026, 4, 10), {"stay_id": "RDSP2604-1"} | STAY | {"COD_IDADE": unit, "IDADE": "7"})
     payload = json.loads(sender.broken(event, "INVALID_AGE", 1)[0])["payload"]
     assert (payload["COD_IDADE"], payload["IDADE"]) == ("4", "250")
+
+
+def test_a_missing_replay_source_moves_nothing_until_batch_writes_it(tmp_path):
+    source, ready = days(), {"yes": False}
+
+    def load(day):
+        if not ready["yes"]:
+            raise sender.ReplayNotReady("s3a://warehouse/claims/_replay/events")
+        return source.get(day, [])
+
+    broker = Broker()
+    replay = sender.Sender(tmp_path / "replay.sqlite", load, broker, first=dt.date(2026, 4, 1), last=max(source),
+                           per_minute=8, fault_every=0, hold=0)
+    for n in range(3):                                   # the API retries while batch runs
+        with pytest.raises(sender.ReplayNotReady):
+            replay.warm_up(dt.date(2026, 4, 3))
+        with pytest.raises(sender.ReplayNotReady):
+            replay.tick(1000.0 + 60 * n)
+    assert replay._position() == (dt.date(2026, 4, 1), 0, 0) and broker.messages == []
+    ready["yes"] = True
+    replay.warm_up(dt.date(2026, 4, 3))
+    assert {e["event_time"][:10] for e in broker.events()} == {"2026-04-01", "2026-04-02"}
