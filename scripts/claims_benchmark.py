@@ -162,11 +162,25 @@ def problems(r: dict) -> list[str]:
 # cluster ----------------------------------------------------------------------------------------------
 
 
-def kubectl(*args, body=None, check=True, timeout=120):
+NETWORK = re.compile(r"connection|forcibly closed|i/o timeout|TLS handshake|EOF|unable to connect|"
+                     r"Unable to connect|context deadline|http2|reset by peer|no route", re.I)
+
+
+def kubectl(*args, body=None, check=True, timeout=120, tries=6):
+    """kubectl; a dropped connection between this computer and the cluster is tried again."""
     tool = os.environ.get("KUBECTL") or str(BIN / "kubectl")
     config = os.environ.get("KUBECONFIG") or str(ROOT / "results/gke/kubeconfig")
-    done = subprocess.run([tool, "--kubeconfig", config, "-n", NAMESPACE, *args], input=body, capture_output=True,
-                          encoding="utf-8", errors="replace", timeout=timeout)
+    for attempt in range(tries):
+        try:
+            done = subprocess.run([tool, "--kubeconfig", config, "-n", NAMESPACE, *args], input=body,
+                                  capture_output=True, encoding="utf-8", errors="replace", timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if attempt + 1 == tries:
+                raise
+            continue
+        if not (done.returncode and NETWORK.search(done.stderr)) or attempt + 1 == tries:
+            break
+        time.sleep(5 * (attempt + 1))
     if check and done.returncode:
         raise RuntimeError(f"kubectl {args[0]} {args[1] if len(args) > 1 else ''}: {done.stderr.strip()[-600:]}")
     return done.stdout
@@ -294,7 +308,9 @@ def latency(run, start=None, end=None):
 
 
 def start_stream(run, described, app):
-    clickhouse(f"CREATE TABLE hospital.stay_events_{run} AS hospital.stay_events")   # fails when the name was used
+    if clickhouse(f"EXISTS TABLE hospital.stay_events_{run}")[0]["result"]:
+        raise RuntimeError(f"run {run} was used before: clean it or pick another name")
+    clickhouse(f"CREATE TABLE IF NOT EXISTS hospital.stay_events_{run} AS hospital.stay_events")
     apply(described)
     wait("topic", lambda: any(c["type"] == "Ready" and c["status"] == "True" for c in
                               get("kafkatopic", topic(run))["status"]["conditions"]), 120)
