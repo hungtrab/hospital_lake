@@ -155,13 +155,31 @@ class SparkJoins(unittest.TestCase):
         # Session settings are left as they were.
         self.assertNotEqual(self.spark.conf.get("spark.sql.autoBroadcastJoinThreshold", None), "-1")
 
-    def test_load_tables_reads_generator_parquet(self):
+    def test_load_tables_reads_generator_parquet_and_repairs_departments(self):
+        raw = self.spark.createDataFrame([("e1", "ICU"), ("e5", "Emergency Department"), ("e6", "Cardio")],
+                                         "encounter_id string, department string")
         with tempfile.TemporaryDirectory() as tmp:
-            for name, frame in self.tables.items():
+            for name, frame in dict(self.tables, encounters=raw).items():
                 frame.write.parquet(str(Path(tmp)/f"{name}.parquet"))
             loaded = job.load_tables(self.spark, tmp)
             self.assertEqual({name: frame.count() for name, frame in loaded.items()},
-                             dict(encounters=4, lab_results=6, vitals=6))
+                             dict(encounters=3, lab_results=6, vitals=6))
+            departments = {row["encounter_id"]: row["department"] for row in loaded["encounters"].collect()}
+        self.assertEqual(departments, dict(e1="ICU", e5="EMERGENCY", e6="CARDIOLOGY"))
+
+    def test_measure_builds_a_new_frame_for_each_run(self):
+        labs, _, encounters = self.frames()
+        built = []
+
+        def build():
+            built.append(1)
+            return job.labs_per_department(labs, encounters)
+
+        result, plan = job.measure(build, 2)
+        self.assertEqual(len(built), 4)                 # plan + warm-up + 2 timed runs
+        self.assertEqual(len(result["seconds"]), 2)
+        self.assertEqual(result["best_seconds"], min(result["seconds"]))
+        self.assertIn("Physical Plan", plan)
 
 
 if __name__ == "__main__":

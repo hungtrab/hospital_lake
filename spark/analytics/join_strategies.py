@@ -61,11 +61,21 @@ def plan_summary(plan):
 
 
 def load_tables(spark, parquet_dir=None):
-    """The three inputs as DataFrames, from Iceberg Silver or from generator Parquet."""
+    """The three inputs as DataFrames, from Iceberg Silver or from generator Parquet.
+
+    Generator encounters carry raw department spellings (ED, Cardio, ...); they
+    are mapped with the Silver rule so departments match the Silver tables.
+    """
     if parquet_dir is None:
         return {name: spark.table(f"iceberg.silver.{name}") for name in TABLES}
+    from pyspark.sql import functions as F
+
+    from spark.common.normalization import canonical_department
+
     base = Path(parquet_dir)
-    return {name: spark.read.parquet(str(base/f"{name}.parquet")) for name in TABLES}
+    tables = {name: spark.read.parquet(str(base/f"{name}.parquet")) for name in TABLES}
+    tables["encounters"] = tables["encounters"].withColumn("department", canonical_department(F.col("department")))
+    return tables
 
 
 def labs_per_department(labs, encounters, broadcast=False):
@@ -141,12 +151,19 @@ def normalise(rows):
                   key=lambda row: json.dumps(row, sort_keys=True, default=str))
 
 
-def measure(frame, repeats):
-    """Plan summary, wall times of `repeats` collects and the (normalised) answer."""
-    plan = formatted_plan(frame)
+def measure(build, repeats):
+    """Plan summary, wall times of `repeats` runs and the (normalised) answer.
+
+    `build` returns a new DataFrame each time: collecting the same DataFrame
+    twice reuses its shuffle files, so later runs would skip the shuffle that
+    is being measured. One extra run before the timed ones warms up the JVM.
+    """
+    plan = formatted_plan(build())
+    build().collect()
     seconds = []
     answer = None
     for _ in range(repeats):
+        frame = build()
         started = time.monotonic()
         answer = normalise(frame.collect())
         seconds.append(round(time.monotonic() - started, 3))
@@ -196,16 +213,19 @@ def run(spark, tables, *, repeats=3, department=None, output_dir=None):
     broadcast = {}
     # With the default threshold Spark decides by itself; for the other two it is off,
     # so the hint (not the size estimate) is what makes the difference.
-    broadcast["automatic"], plans["broadcast-automatic"] = measure(labs_per_department(labs, encounters), repeats)
+    broadcast["automatic"], plans["broadcast-automatic"] = measure(
+        lambda: labs_per_department(labs, encounters), repeats)
     order = {}
     with spark_conf(spark, BROADCAST_OFF):
         for name, hinted in (("sort_merge", False), ("broadcast", True)):
             broadcast[name], plans[f"broadcast-{name}"] = measure(
-                labs_per_department(labs, encounters, broadcast=hinted), repeats)
+                lambda hinted=hinted: labs_per_department(labs, encounters, broadcast=hinted), repeats)
         for name, build in ORDER_VARIANTS.items():
-            first, totals = build(labs, vitals, encounters, department)
+            def totals(build=build):
+                return build(labs, vitals, encounters, department)[1]
+
             order[name], plans[f"order-{name}"] = measure(totals, repeats)
-            order[name]["first_join_rows"] = first.count()
+            order[name]["first_join_rows"] = build(labs, vitals, encounters, department)[0].count()
     check_same("broadcast", broadcast)
     check_same("join_order", order)
     report = dict(job=JOB, status="PASS", rows=rows, repeats=repeats, department=department,
@@ -244,6 +264,7 @@ def local_session(app_name):
     return (SparkSession.builder.master("local[*]").appName(app_name)
             .config("spark.sql.session.timeZone", "UTC")
             .config("spark.sql.shuffle.partitions", "8")
+            .config("spark.ui.showConsoleProgress", "false")
             .config("spark.ui.enabled", "false").getOrCreate())
 
 
