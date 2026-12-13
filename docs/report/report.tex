@@ -286,7 +286,7 @@ Event transport & Apache Kafka~\cite{kreps2011kafka}, three brokers, three parti
 Historical queries & Trino~\cite{sethi2019presto} & SQL over Iceberg without copying data \\
 Live counts & ClickHouse~\cite{schulze2024clickhouse} & Column store that counts events per day and specialty in milliseconds \\
 Single-stay lookup & MongoDB & One document per event, indexed by stay \\
-Presentation & Website with an API; Grafana & Pages and dashboards defined as code \\
+Presentation & Website with a dashboard service; Grafana & Pages and dashboards defined as code \\
 Platform & Google Kubernetes Engine with the Strimzi and Spark operators; Prometheus & Scheduling, restart of failed services, persistent volumes, metrics \\
 \bottomrule
 \end{tabularx}
@@ -481,7 +481,7 @@ service that Kubernetes restarts does not raise an alert. \\
 
 \subsection{Code organisation and configuration}
 The code is organised by layer: data landing and the replay sender, the Spark
-jobs of both layers (which share one module of validation rules), the API and
+jobs of both layers (which share one module of validation rules), the dashboard service and
 the website, the dashboards, the Kubernetes manifests, the alerting bot, the
 benchmark tool and the tests. Every address, credential and resource size is
 supplied through environment variables. On Kubernetes, non-secret values come
@@ -510,7 +510,7 @@ Kafka & Strimzi operator; 3 brokers on 3 machines; every topic has 3 replicas, a
 Spark & Spark Operator; batch jobs on demand; the stream as a long-running application (driver and 2 executors of 2 cores); the fold scheduled daily \\
 Lakehouse & MinIO with 4 volumes; Iceberg REST catalog \\
 Serving & Trino, ClickHouse and MongoDB with persistent volumes \\
-Presentation & Website, API, Grafana and Prometheus behind a login over HTTPS \\
+Presentation & Website, dashboard service, Grafana and Prometheus behind a login over HTTPS \\
 \bottomrule
 \end{tabularx}
 \caption{Deployment on Google Kubernetes Engine.}\label{tab:deploy}
@@ -537,7 +537,7 @@ health of the stream and of Kafka, and memory and CPU of every stream process.}
 
 Dashboards help only when someone looks at them, so a Telegram bot sends alerts
 (Figure~\ref{fig:shottg}). It checks thirteen parts of the system every few
-seconds: the website, the API, Trino, Grafana, Prometheus, Kafka, MinIO, MongoDB,
+seconds: the website, the dashboard service, Trino, Grafana, Prometheus, Kafka, MinIO, MongoDB,
 ClickHouse, the Iceberg catalog, the stream, the fold and the maintenance job. A
 problem is reported only when it lasts three minutes, so a service that restarts
 on its own does not raise an alert, and the stream counts as stuck when events
@@ -559,7 +559,7 @@ broken event that received the wrong reason would therefore appear there.
 
 \subsection{Testing}
 Eighty-five unit tests cover the validation rules, the batch and stream jobs,
-the fold, the API, the replay sender and the alerting bot, with a local Spark
+the fold, the dashboard service, the replay sender and the alerting bot, with a local Spark
 session for the transformations; twenty-three more cover the benchmark tool.
 Integration is tested on the cluster: after every benchmark run, the counts of
 Kafka, Bronze, Silver, ClickHouse and the fault ledger are compared
@@ -602,7 +602,7 @@ with Spark MLlib on 501{,}052 stays from July to December 2025 and tested on
 499{,}986 stays from January to March 2026, of which 35\,\% were long. On the test
 months it reaches an ROC AUC of 0.866, an accuracy of 0.787 and a Brier score of
 0.142, against 0.701, 0.677 and 0.199 for the long-stay rate of the specialty
-alone. The API evaluates the stored network without Spark, and its scores agree
+alone. The dashboard service evaluates the stored network without Spark, and its scores agree
 with Spark's within $4\times10^{-16}$. Because the diagnosis is written on the
 bill and may be more precise than at admission, the page presents the model as
 an illustration, not as a clinical tool.

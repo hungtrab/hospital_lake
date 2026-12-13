@@ -1,11 +1,10 @@
 % Figure: overall Lambda architecture of HospitalLake.
 \begin{tikzpicture}[node distance=0.6cm]
 % speed layer
-\node[src]  (sender) at (0,4.2) {Replay sender\\(events from\\1 April 2026)};
+\node[src]  (src)    at (0,2.1) {Hospital stays\\(one public\\dataset)};
 \node[log]  (kafka)  at (3.1,4.2) {Kafka\\stays topic\\(3 partitions)};
 \node[proc] (sss)    at (6.3,4.2) {Spark Structured\\Streaming\\(5\,s micro-batches)};
 % batch layer
-\node[src]  (files)  at (0,0) {Monthly SIH/SUS\\files (DATASUS)};
 \node[proc] (batch)  at (3.1,0) {Spark batch\\jobs};
 % lakehouse
 \node[db] (bz)  at (5.9,0)   {Bronze\\raw rows};
@@ -17,13 +16,13 @@
 % serving
 \node[serve] (ch) at (13.9,4.2) {ClickHouse\\live counts};
 \node[serve] (mg) at (13.9,2.3) {MongoDB\\one stay};
-\node[app] (trino) at (13.9,0) {Trino\\SQL engine};
-\node[app] (api)   at (16.6,2.3) {API};
+\node[app] (trino) at (13.9,0) {Trino\\query engine};
+\node[app] (api)   at (16.6,2.3) {Dashboard\\service};
 \node[app] (web)   at (19.2,2.3) {Website and\\Grafana};
 % flows
-\draw[flow] (sender) -- (kafka);
+\draw[flow] (src.north) |- node[lab, pos=0.25, left] {from 1 Apr 2026} (kafka.west);
 \draw[flow] (kafka) -- (sss);
-\draw[flow] (files) -- (batch);
+\draw[flow] (src.south) |- node[lab, pos=0.25, left] {until 31 Mar 2026} (batch.west);
 \draw[flow] (batch) -- (bz);
 \draw[flow] (bz) -- (sv);
 \draw[flow] (sv) -- (gd);
@@ -40,9 +39,9 @@
 \draw[flow] (api) -- (web);
 % layers
 \begin{scope}[on background layer]
-  \node[layer, fit=(sender)(kafka)(sss)] (L1) {};
+  \node[layer, fit=(kafka)(sss)] (L1) {};
   \node[layername, anchor=south west] at (L1.north west) {Speed layer};
-  \node[layer, fit=(files)(batch)] (L2) {};
+  \node[layer, fit=(batch)] (L2) {};
   \node[layername, anchor=north west] at (L2.south west) {Batch layer};
   \node[layer, fit=(bz)(gd)(sbz)(q), fill=cStore!35] (L3) {};
   \node[layername, anchor=north west] at (L3.south west) {Lakehouse: Iceberg tables on MinIO};
