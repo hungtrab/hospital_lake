@@ -11,7 +11,7 @@
   "timezone": "utc",
   "time": {
     "from": "2026-02-15T00:00:00Z",
-    "to": "2026-07-01T00:00:00Z"
+    "to": "2026-05-01T00:00:00Z"
   },
   "refresh": "5m",
   "panels": [
@@ -37,7 +37,12 @@
         "y": 0
       },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#4fb3b8"
+          }
+        },
         "overrides": []
       },
       "options": {
@@ -72,7 +77,12 @@
         "y": 0
       },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#4fb3b8"
+          }
+        },
         "overrides": []
       },
       "options": {
@@ -107,7 +117,12 @@
         "y": 0
       },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#4fb3b8"
+          }
+        },
         "overrides": []
       },
       "options": {
@@ -142,7 +157,12 @@
         "y": 0
       },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#4fb3b8"
+          }
+        },
         "overrides": []
       },
       "options": {

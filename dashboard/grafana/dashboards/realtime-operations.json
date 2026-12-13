@@ -39,7 +39,12 @@
         "y": 0
       },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#4fb3b8"
+          }
+        },
         "overrides": []
       },
       "options": {
@@ -76,7 +81,12 @@
         "y": 0
       },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#4fb3b8"
+          }
+        },
         "overrides": []
       },
       "options": {
@@ -113,7 +123,12 @@
         "y": 0
       },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#4fb3b8"
+          }
+        },
         "overrides": []
       },
       "options": {
@@ -151,7 +166,11 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "s"
+          "unit": "s",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#4fb3b8"
+          }
         },
         "overrides": []
       },
@@ -237,7 +256,7 @@
         {
           "refId": "A",
           "format": 1,
-          "rawSql": "SELECT sent_at, event_type, event_day, specialty, stay_id, outcome FROM hospital.stay_events FINAL ORDER BY sent_at DESC LIMIT 15",
+          "rawSql": "SELECT sent_at, event_type, stay_id, toString(event_day) AS day, outcome FROM hospital.stay_events FINAL ORDER BY sent_at DESC LIMIT 15",
           "editorType": "sql",
           "queryType": "table"
         }

@@ -2,7 +2,7 @@
 import {L, LOCALE} from './lang.js';
 
 export const EXAMPLES = [
-  [L('Stays per month', 'Số ca theo tháng'), 'trino', `SELECT month, sum(stays) AS stays, round(sum(stay_days) * 1.0 / sum(stays), 1) AS mean_days
+  [L('Stays per month', 'Số ca theo tháng'), 'trino', `SELECT month, sum(stays) AS stays, round(CAST(sum(stay_days) AS double) / sum(stays), 1) AS mean_days
 FROM lakehouse.gold.stays_monthly
 GROUP BY month ORDER BY month`],
   [L('Last batch day', 'Ngày batch cuối'), 'trino', `SELECT day, specialty, admissions, discharges, in_hospital

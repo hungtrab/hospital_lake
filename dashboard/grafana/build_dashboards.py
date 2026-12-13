@@ -11,7 +11,7 @@ PROMETHEUS = {"type": "prometheus", "uid": "hospital-prometheus"}
 
 # The published stays cover January 2025 to June 2026 (docs/stays.md). These are days of the records, not today's
 # clock, so relative "now-30d" ranges would render empty.
-HISTORY_FROM, HISTORY_TO = "2025-01-01T00:00:00Z", "2026-07-01T00:00:00Z"
+HISTORY_FROM, HISTORY_TO = "2025-01-01T00:00:00Z", "2026-05-01T00:00:00Z"    # the replay is in April 2026
 RECENT_FROM = "2026-02-15T00:00:00Z"
 LAST_DAY = "(SELECT max(day) FROM iceberg.gold.stays_daily)"
 EVENTS = "hospital.stay_events FINAL"
@@ -39,6 +39,8 @@ def panel(number, title, source, sql, *, kind="timeseries", y=0, x=0, width=12, 
     if kind == "stat":
         result["options"] = {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False}}
         result["gridPos"]["h"] = 5
+        # Grafana paints every value over 80 red unless told otherwise; these numbers are neither good nor bad.
+        result["fieldConfig"]["defaults"]["color"] = {"mode": "fixed", "fixedColor": "#4fb3b8"}
     return result
 
 
@@ -96,14 +98,16 @@ def build():
               "SELECT toStartOfMinute(sent_at) AS time, quantile(0.5)(dateDiff('millisecond', sent_at, processed_at)) / 1000 AS seconds "
               f"FROM {EVENTS} WHERE {minutes}", y=5, x=12, unit="s"),
         panel(7, "Newest events", CLICKHOUSE,
-              f"SELECT sent_at, event_type, event_day, specialty, stay_id, outcome FROM {EVENTS} ORDER BY sent_at DESC LIMIT 15",
+              f"SELECT sent_at, event_type, stay_id, toString(event_day) AS day, outcome FROM {EVENTS} ORDER BY sent_at DESC LIMIT 15",
               kind="table", y=13),
         panel(8, "Why events were rejected", CLICKHOUSE,
               f"SELECT arrayJoin(reasons) AS reason, count() AS events FROM {EVENTS} WHERE outcome = 'REJECTED' "
               "GROUP BY reason ORDER BY events DESC", kind="table", y=13, x=12),
     ], refresh="5s", from_time="now-1h")
 
-    months = "FROM iceberg.gold.stays_monthly GROUP BY month ORDER BY month"
+    # Whole months only: the running one would look like a collapse.
+    months = (f"FROM iceberg.gold.stays_monthly WHERE month < date_trunc('month', {LAST_DAY} + INTERVAL '1' DAY) "
+              "GROUP BY month ORDER BY month")
     historical = dashboard("historical-analytics", "Historical Analytics", [
         panel(1, "Stays per month", TRINO, f"{MONTHS}, sum(stays) AS stays {months}"),
         panel(2, "Mean length of stay", TRINO,

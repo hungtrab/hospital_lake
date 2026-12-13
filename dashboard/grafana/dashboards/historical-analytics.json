@@ -11,7 +11,7 @@
   "timezone": "utc",
   "time": {
     "from": "2025-01-01T00:00:00Z",
-    "to": "2026-07-01T00:00:00Z"
+    "to": "2026-05-01T00:00:00Z"
   },
   "refresh": "",
   "panels": [
@@ -27,7 +27,7 @@
         {
           "refId": "A",
           "format": 0,
-          "rawSQL": "SELECT CAST(month AS timestamp) AS time, sum(stays) AS stays FROM iceberg.gold.stays_monthly GROUP BY month ORDER BY month"
+          "rawSQL": "SELECT CAST(month AS timestamp) AS time, sum(stays) AS stays FROM iceberg.gold.stays_monthly WHERE month < date_trunc('month', (SELECT max(day) FROM iceberg.gold.stays_daily) + INTERVAL '1' DAY) GROUP BY month ORDER BY month"
         }
       ],
       "gridPos": {
@@ -54,7 +54,7 @@
         {
           "refId": "A",
           "format": 0,
-          "rawSQL": "SELECT CAST(month AS timestamp) AS time, CAST(sum(stay_days) AS double) / nullif(sum(stays), 0) AS days FROM iceberg.gold.stays_monthly GROUP BY month ORDER BY month"
+          "rawSQL": "SELECT CAST(month AS timestamp) AS time, CAST(sum(stay_days) AS double) / nullif(sum(stays), 0) AS days FROM iceberg.gold.stays_monthly WHERE month < date_trunc('month', (SELECT max(day) FROM iceberg.gold.stays_daily) + INTERVAL '1' DAY) GROUP BY month ORDER BY month"
         }
       ],
       "gridPos": {
@@ -108,7 +108,7 @@
         {
           "refId": "A",
           "format": 0,
-          "rawSQL": "SELECT CAST(month AS timestamp) AS time, CAST(sum(deaths) AS double) / nullif(sum(stays), 0) AS deaths FROM iceberg.gold.stays_monthly GROUP BY month ORDER BY month"
+          "rawSQL": "SELECT CAST(month AS timestamp) AS time, CAST(sum(deaths) AS double) / nullif(sum(stays), 0) AS deaths FROM iceberg.gold.stays_monthly WHERE month < date_trunc('month', (SELECT max(day) FROM iceberg.gold.stays_daily) + INTERVAL '1' DAY) GROUP BY month ORDER BY month"
         }
       ],
       "gridPos": {

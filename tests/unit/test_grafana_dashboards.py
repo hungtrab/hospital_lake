@@ -13,7 +13,7 @@ from dashboard.grafana.build_dashboards import CLICKHOUSE, TRINO, PROMETHEUS, bu
 ROOT = Path(__file__).resolve().parents[2]
 DASHBOARDS = ROOT / "dashboard" / "grafana" / "dashboards"
 SQL_WORDS = {"select", "from", "where", "group", "by", "order", "desc", "limit", "as", "cast", "double", "timestamp", "case",
-             "when", "then", "end", "sum", "avg", "max", "nullif", "interval", "day"}
+             "when", "date_trunc", "then", "end", "sum", "avg", "max", "nullif", "interval", "day"}
 FIGURES = {"stays", "stay_days", "long_stays", "deaths", "urgent", "icu_stays", "icu_days", "cost"}
 # What spark/claims/batch.py writes; its own tests (test_claims_batch.py) check these columns.
 GOLD = {"stays_daily": {"day", "specialty", "admissions", "urgent", "discharges", "deaths", "in_hospital"},

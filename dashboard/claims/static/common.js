@@ -86,7 +86,7 @@ function drawStrip(landed) {
     const x = width * (1 - (now - utc(row.sent_at)) / SPAN), bad = row.outcome !== 'ACCEPTED', fresh = row.number > live.group.after, tenth = row.number % every === 0;
     if (x < 0) continue;
     add('line', {x1: x, x2: x, y1: fresh || bad ? 3 : 8, y2: tenth ? 26 : 22, class: ['mark', tenth && 'tenth', fresh && 'fresh', bad && 'bad', fresh && landed && 'landed'].filter(Boolean).join(' ')});
-    const at = Math.min(x, width - 26);
+    const at = Math.min(x, width - 30);
     if ((i && !tenth) || at < 26 || at > free) continue;
     add('text', {x: at, y: 38, 'text-anchor': 'middle', class: i ? '' : 'newest'}, num(row.number));
     free = at - 58;
