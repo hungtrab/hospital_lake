@@ -1,0 +1,52 @@
+% Figure: overall Lambda architecture of HospitalLake.
+\begin{tikzpicture}[node distance=0.6cm]
+% speed layer
+\node[src]  (sender) at (0,4.2) {Replay sender\\(events from\\1 April 2026)};
+\node[log]  (kafka)  at (3.1,4.2) {Kafka\\stays topic\\(3 partitions)};
+\node[proc] (sss)    at (6.3,4.2) {Spark Structured\\Streaming\\(5\,s micro-batches)};
+% batch layer
+\node[src]  (files)  at (0,0) {Monthly SIH/SUS\\files (DATASUS)};
+\node[proc] (batch)  at (3.1,0) {Spark batch\\jobs};
+% lakehouse
+\node[db] (bz)  at (5.9,0)   {Bronze\\raw rows};
+\node[db] (sv)  at (8.2,0)   {Silver\\stays};
+\node[db] (gd)  at (10.5,0)  {Gold\\aggregates};
+\node[db] (sbz) at (5.9,1.9) {Stream\\Bronze};
+\node[db] (ssv) at (8.2,1.9) {Stream\\Silver};
+\node[bad] (q)  at (10.5,1.9) {Quarantine\\(rejected)};
+% serving
+\node[serve] (ch) at (13.9,4.2) {ClickHouse\\live counts};
+\node[serve] (mg) at (13.9,2.3) {MongoDB\\one stay};
+\node[app] (trino) at (13.9,0) {Trino\\SQL engine};
+\node[app] (api)   at (16.6,2.3) {API};
+\node[app] (web)   at (19.2,2.3) {Website and\\Grafana};
+% flows
+\draw[flow] (sender) -- (kafka);
+\draw[flow] (kafka) -- (sss);
+\draw[flow] (files) -- (batch);
+\draw[flow] (batch) -- (bz);
+\draw[flow] (bz) -- (sv);
+\draw[flow] (sv) -- (gd);
+\draw[flow] (sss.south) -- ++(0,-0.55) -| (sbz.north);
+\draw[flow] (sss.south) -- ++(0,-0.55) -| (ssv.north);
+\draw[flow] (sss.south) -- ++(0,-0.55) -| (q.north);
+\draw[flow] (sss.east) -- (ch.west);
+\draw[flow] (12.25,4.2) |- (mg.west);
+\draw[fold] (sbz.south east) -- node[lab, below, sloped, pos=0.5] {daily fold} (gd.north west);
+\draw[flow] (gd) -- (trino);
+\draw[flow] (trino.east) -| (api.south);
+\draw[flow] (mg.east) -- (api.west);
+\draw[flow] (ch.east) -| (api.north);
+\draw[flow] (api) -- (web);
+% layers
+\begin{scope}[on background layer]
+  \node[layer, fit=(sender)(kafka)(sss)] (L1) {};
+  \node[layername, anchor=south west] at (L1.north west) {Speed layer};
+  \node[layer, fit=(files)(batch)] (L2) {};
+  \node[layername, anchor=north west] at (L2.south west) {Batch layer};
+  \node[layer, fit=(bz)(gd)(sbz)(q), fill=cStore!35] (L3) {};
+  \node[layername, anchor=north west] at (L3.south west) {Lakehouse: Iceberg tables on MinIO};
+  \node[layer, fit=(ch)(mg)(trino)(api)(web), fill=cServe!40] (L4) {};
+  \node[layername, anchor=south east] at (L4.north east) {Serving layer};
+\end{scope}
+\end{tikzpicture}
