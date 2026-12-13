@@ -503,7 +503,7 @@ def measure_stream(args):
         if at and broken_at is None and elapsed >= at:
             broken_at = time.time()
             if args.restart_at:
-                kubectl("delete", "pod", STREAM + "-driver", "--wait=false")
+                kubectl("delete", "pod", STREAM + "-driver", "--grace-period=0", "--force", "--wait=false")  # a crash, not a stop
             else:
                 report["pods_lost"] = layout(get("pods")["items"])[lost]["pods"]
                 deletion = subprocess.Popen([os.environ.get("GCLOUD", "gcloud"), "compute", "instances", "delete", lost,
