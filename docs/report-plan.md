@@ -230,139 +230,129 @@ Cần kiểm tra trước khi làm:
 
 # 4. Learned? New knowledge?
 
-### Problems during implementation?
+Ba bài học, mỗi bài có nguyên tắc chung và minh chứng đo được. Số đo lấy trên cụm GKE
+(4–6 máy e2-standard-2: 2 CPU, 8 GB mỗi máy) với dữ liệu thật SIH/SUS của São Paulo
+(5,2 triệu ca nằm viện, 01/2025–09/2026), ngày 13/12/2026, trừ chỗ ghi "phiên bản trước"
+(dữ liệu mô phỏng). Công cụ đo: `scripts/claims_benchmark.py`; kết quả lấy về bằng
+`python -m scripts.claims_benchmark fetch` (file `results/gke/claims-benchmark/bp.json`).
 
-- Catalog Iceberg (SQLite) bị lock khi ghi đồng thời; sau khi sửa, kiểm chứng
-  207.295 offset, mỗi offset có đúng một lần (`artifacts/stream/catalog-recovery.json`).
-- Stream sinh nhiều file nhỏ; compaction gộp 1.821 file thành 1, checksum không
-  đổi (`artifacts/stream/compaction-live.json`).
-- Stress test thất bại 3 lần trước khi đạt (`artifacts/stream/failed-runs/`).
-- Trang timeline gọi Trino dồn dập làm Trino hết bộ nhớ (OOM).
-- Batch 1 triệu bệnh nhân lặp lại không vào được Silver: Bronze 5,7 triệu,
-  Silver 4,7 triệu (`artifacts/gke/large-batch/iceberg-snapshots.csv`).
-- Mất node trên GKE: phục hồi sau 302 s, mỗi sự kiện vẫn được ghi đúng một lần
-  (`artifacts/gke/node-failure.json`).
+### Bài học 1. Đếm đúng một lần khi batch và stream cùng tạo một con số
 
-### Ba bài học về hiệu năng
-
-Viết theo nguyên tắc chung; ví dụ của project chỉ là minh chứng và có thể đổi chỗ
-khi code thay đổi. Mọi số đo trên cụm GKE 4 node (2 CPU, 8 GB mỗi node).
-
-#### Bài học 1. Truy vấn cho màn hình: đọc đúng phần cần, đừng bắt người xem chờ
-
-**Vấn đề chung.** Màn hình tổng quan làm mới liên tục, còn dữ liệu chỉ tăng. Truy
-vấn nào đọc lại toàn bộ lịch sử ở mỗi lần làm mới sẽ chậm dần theo thời gian, dù
-kết quả trả về luôn nhỏ.
+**Vấn đề chung.** Số người đang nằm viện = số cuối cùng của batch (Gold) + sự kiện
+stream đến sau. Nếu ranh giới giữa hai phần không rõ, một sự kiện bị đếm hai lần (trong
+Gold và trong ClickHouse) hoặc bị bỏ sót.
 
 **Nguyên tắc.**
 
-1. *Lọc trên chính cột phân vùng hoặc cột có index.* Bọc cột đó trong một hàm (đổi
-   múi giờ, cắt lấy ngày) có thể làm engine không bỏ qua được phân vùng nào. Hãy đổi
-   mốc thời gian cần tìm sang kiểu của cột, rồi lọc bằng khoảng `>= … AND < …`.
-2. *Sắp xếp theo đúng index đang có.* Thêm một cột phụ vào `ORDER BY` để phân định
-   thứ tự là đủ để mất index và phải đọc cả bảng.
-3. *Tìm tập nhỏ trước, lấy chi tiết sau.* Muốn biết "đang có gì" thì tìm mã các bản
-   ghi còn mở trước, rồi chỉ đọc chi tiết của chúng.
-4. *Gộp truy vấn.* Con số tổng và biểu đồ của cùng một tập dữ liệu nên lấy từ một
-   truy vấn.
-5. *Tách thời gian tính khỏi thời gian chờ.* Trả ngay kết quả cũ, kèm giờ của số
-   liệu, và tính lại ở nền (stale-while-revalidate). Chỉ làm nóng cache khi có
-   người xem, để hệ thống nghỉ khi không ai dùng.
+1. *Mỗi bảng chỉ có một job ghi.* Stream ghi Bronze/Silver của sự kiện, ClickHouse và
+   MongoDB; chỉ batch và job gộp lúc 20:00 ghi Gold. Không có hai job tranh nhau một bảng.
+2. *Ghi ranh giới cùng lúc với dữ liệu.* `gold.stays_daily` lưu offset Kafka đã đọc
+   (`stream_offsets`) trong cùng commit; web chỉ cộng các sự kiện có offset sau mốc đó.
+3. *Batch tính lại từ dữ liệu gốc.* Job gộp đọc lại Bronze và chấm lại từng sự kiện,
+   không chép kết quả của stream, nên lỗi của stream không lọt vào lịch sử.
+4. *Kiểm bằng lỗi đã biết trước.* Bộ gửi chèn lỗi có chủ ý (cứ 100 sự kiện thật thì một
+   lỗi), ghi lại partition, offset và lý do mong đợi, rồi so với kết quả thật.
+
+**Minh chứng.** Ba lần chạy (seed 1–3), mỗi lần khoảng 165.000 bản ghi qua Kafka ở tốc
+độ 50–400 sự kiện/giây. Kết quả giống nhau ở cả ba lần:
+
+| Kiểm tra | Kết quả mỗi lần |
+|---|---|
+| Bản ghi Kafka = Bronze = ClickHouse, theo từng partition | bằng nhau, offset liên tục |
+| Sự kiện được đếm trong Silver | 163.546 |
+| Lỗi chèn có chủ ý được phân loại đúng lý do | 1.460 / 1.460 |
+| Bản trùng bỏ qua / bản ghi bị từ chối / sự kiện trễ vẫn đếm | 181 / 1.273 / 7 |
+
+**Giới hạn.** Đây là kiểm chứng trên các lần chạy này, không phải chứng minh
+exactly-once tổng quát. Job gộp chạy lần đầu trên hệ thống mới tối 13/12/2026
+[ghi kết quả sau khi chạy].
+
+### Bài học 2. Gộp file nhỏ là cần thiết, nhưng có giá: đo cả hai phía
+
+**Vấn đề chung.** Stream ghi lô 5 giây để số liệu mới nhanh, nên sinh nhiều file nhỏ và
+làm chậm việc đọc. Gộp file thì đọc nhanh hơn, nhưng việc gộp tốn tài nguyên; nếu chạy
+ngay trong luồng ghi, nó làm luồng chậm lại.
+
+**Nguyên tắc.**
+
+1. *Đo cả hai phía:* tốc độ đọc trước và sau khi gộp, và độ trễ của luồng ghi trong
+   lúc gộp.
+2. *Gộp không được đổi dữ liệu.* So số dòng và checksum trước và sau.
+3. *Dùng một engine cho bảo trì.* Lệnh OPTIMIZE của Trino ghi ra file mà Spark không
+   đọc được (12/12/2026), nên chỉ dùng Spark để gộp.
+4. *Biết lúc nào việc gộp chạy khi so sánh hiệu năng*, nếu không số đo trộn hai hiệu ứng.
 
 **Minh chứng.**
 
-| Truy vấn | Trước | Sau | Nguyên tắc |
-|---|---|---|---|
-| Số liệu hôm nay và lịch sử trên Tổng quan (Trino) | Người xem chờ 17–25 s | Trả từ cache; truy vấn chạy ở nền | 1, 4, 5 |
-| Người bệnh đang ở phòng/giường nào (MongoDB) | 9,4 s, đọc 273 nghìn sự kiện; lúc máy bận 22–25 s, quá giới hạn 20 s nên phải chuyển sang Trino | 1,4–2,0 s lúc máy bận; chỉ đọc chi tiết của lượt khám còn mở. Kết quả giống hệt cách cũ | 3 |
-| 40 sự kiện mới nhất (MongoDB) | 0,93 s, đọc 539 nghìn sự kiện | dưới 0,01 s, đọc 40 sự kiện | 2 |
+- Phiên bản trước: 1.821 file gộp thành 1, cùng một lần đọc từ 10,98 s còn 0,48 s, số
+  dòng (452.410) và checksum giữ nguyên.
+- Hệ thống hiện tại tự gộp file mỗi 40 lô (khoảng 5 phút, `TIDY_EVERY` trong
+  `spark/claims/stream.py`). Trong benchmark, lần gộp đầu tiên luôn rơi vào bậc 100 sự
+  kiện/giây:
 
-**Giới hạn.** Cache đổi độ tươi lấy tốc độ: số hiển thị có thể cũ hơn một chu kỳ
-làm mới. Số cần tức thời (số bệnh nhân hiện tại) vẫn đọc thẳng từ kho phục vụ realtime.
-
-#### Bài học 2. Gộp file cuối ngày: ghi nhanh và đọc nhanh cần hai cách xếp file khác nhau
-
-**Vấn đề chung.** Luồng realtime ghi từng lô nhỏ để số liệu mới nhanh, nên sinh rất
-nhiều file nhỏ. Engine phân tích tốn thời gian mở file và đọc metadata hơn là đọc dữ
-liệu. Kéo dài chu kỳ ghi thì ít file hơn, nhưng số liệu chậm hơn.
-
-**Nguyên tắc.**
-
-1. *Để luồng ghi cứ ghi nhanh, và gộp file sau.* Việc gộp chạy định kỳ vào giờ ít
-   tải, cùng chuỗi công việc cuối ngày.
-2. *Phân biệt bảng chỉ thêm với bảng bị sửa tại chỗ.* Bảng chỉ thêm gộp được khi
-   luồng đang chạy. Bảng bị sửa liên tục dễ xung đột, nên phải dừng luồng.
-3. *Gộp không được đổi dữ liệu.* So số dòng và checksum với snapshot ngay trước đó.
-4. *Dọn cả metadata.* Mỗi lần ghi tạo một snapshot, kể cả lần ghi không có dòng nào.
-   Không có gì để ghi thì đừng ghi; snapshot cũ phải được xoá định kỳ.
-5. *Dùng một engine cho việc bảo trì.* Hai engine cùng hỗ trợ một định dạng bảng vẫn
-   có thể ghi ra kiểu mã hoá mà engine kia không đọc được.
-
-**Minh chứng.**
-
-| Bảng | Số file trước → sau | Thời gian gộp | Luồng realtime |
-|---|---|---|---|
-| Sự kiện gốc (Bronze) | 2.976 → 97 | 364 s | Vẫn chạy |
-| Sự kiện đã làm sạch (Silver) | 310 → 9 | 42 s | Vẫn chạy |
-
-- Bảng lưu sự kiện bị từ chối không có dòng nào nhưng đã có 2.183 snapshot, và tốn
-  217 s mỗi lần dọn. Đã sửa bằng nguyên tắc 4.
-- Từng dùng lệnh gộp của Trino: Spark không đọc được file kết quả và job đêm bị hỏng
-  ở bước gộp. Sau đó chỉ dùng Spark.
-
-**Giới hạn.** Gộp file **không phải** nguyên nhân chính khiến website nhanh lên; đó là
-bài học 3. Chưa đo riêng mức tăng tốc truy vấn do gộp file.
-
-#### Bài học 3. Tận dụng phần cứng: tìm việc chạy phí trước khi thêm máy
-
-**Vấn đề chung.** Hệ thống chậm thường được xử lý bằng cách thêm CPU. Trên một cụm
-dùng chung, nguyên nhân có thể là một thành phần khác, không liên quan tới truy vấn
-đang chậm, chiếm hết CPU của cùng máy.
-
-**Nguyên tắc.**
-
-1. *Đo theo từng máy và từng thành phần trước khi sửa.* Trung bình cả cụm che mất
-   một máy đang quá tải.
-2. *Loại bỏ việc không ai cần.* Công cụ mặc định tự ghi nhiều log và chỉ số nội bộ.
-   Phần nào không ai đọc thì tắt.
-3. *Cảnh giác với vòng lặp thất bại.* Việc nền thiếu bộ nhớ sẽ thử lại mãi: tốn CPU
-   liên tục mà không xong, và không báo lỗi ra ngoài.
-4. *Biết tài nguyên nào đang là giới hạn.* Cloud tính tiền theo máy. Nếu RAM là giới
-   hạn thì giảm CPU làm hệ thống nhanh và ổn định hơn, chứ chưa giảm tiền.
-5. *Xếp lịch việc nặng lệch giờ nhau* và giới hạn số lượt chạy đồng thời.
-6. *Chỉ đổi một thứ mỗi lần và đo lại trong cùng điều kiện tải.*
-
-**Minh chứng.** Trino chậm. Giả thuyết đầu tiên (file nhỏ, tốc độ giả lập cao) đều
-sai: gộp file và đưa tốc độ về ×1 không giúp được. Đo theo từng máy cho thấy
-ClickHouse, nằm cùng máy với Trino, liên tục gộp bảng chỉ số nội bộ của chính nó,
-vượt giới hạn bộ nhớ và thử lại khoảng mỗi giây một lần.
-
-| Chỉ số (cùng tốc độ ×1) | Trước | Sau khi tắt bảng chỉ số nội bộ |
+| Bậc (3 lần chạy) | p50 | p95 |
 |---|---|---|
-| CPU của máy chạy ClickHouse và Trino | 100% | 22% |
-| Truy vấn danh sách bệnh nhân | 6,5–10 s | 2,4–2,7 s |
+| 100 sự kiện/giây, có lần gộp | 10,8 ± 0,7 s | 25,2 ± 4,0 s (20,8–28,6) |
+| 200 sự kiện/giây, ngay sau | 9,1 ± 0,8 s | 13,8 ± 2,0 s (11,8–15,7) |
 
-**Giới hạn.** RAM các máy vẫn ở mức 72–83%, nên chưa bớt được máy nào. Muốn giảm chi
-phí thì phải giảm RAM trước.
+  Lúc gộp, p95 tăng khoảng 10 s; độ trễ thường (p50) gần như không đổi. Bậc 100 chậm
+  hơn bậc 200 không phải vì tải, mà vì lần gộp.
 
-### Trade off (metrics, ...)?
+**Giới hạn.** Chưa thử gộp bằng job riêng vào giờ ít tải trên hệ thống mới; job dọn
+định kỳ (`iceberg-maintenance`) đang tạm tắt.
+
+### Bài học 3. Đo từng bước trước khi thêm máy
+
+**Vấn đề chung.** Job chậm thường được xử lý bằng cách thêm executor hoặc thêm máy.
+Thêm máy chỉ giúp khi phần việc chia được đủ lớn và nút thắt thật sự là CPU của Spark.
+
+**Nguyên tắc.**
+
+1. *Đo ở nhiều kích thước dữ liệu* để tách chi phí cố định khỏi chi phí theo số dòng.
+2. *Đo thời gian từng bảng, từng bước* để tìm việc làm thừa trước khi thêm máy.
+3. *Đo theo từng máy và từng thành phần:* nguyên nhân có thể là một dịch vụ khác chạy
+   cùng máy.
+
+**Minh chứng.** Batch với 4 executor trên dữ liệu thật nhân bản (mỗi bản đổi mã ca và
+dời ngày):
+
+| Dữ liệu | Số dòng | Thời gian | Dòng/giây |
+|---|---|---|---|
+| 1× | 5,2 triệu | 345 s | 15.100 |
+| 5× | 26 triệu | 1.084 s | 24.000 |
+| 10× | 52 triệu | 2.019 s | 25.800 |
+
+Số của seed 1; mean ± std của 3 seed: [điền sau khi benchmark xong]. Thời gian xấp xỉ
+160 s cố định + 187 s cho mỗi 5,2 triệu dòng: tăng tuyến tính, chưa chạm giới hạn.
+
+- Thêm executor không giúp khi dữ liệu nhỏ: 2 và 4 executor mất 265 s và 265 s ở 0,76
+  triệu dòng, 276 s và 352 s ở 2,25 triệu dòng. [5×, 2 executor: điền sau khi đo]
+- Ở 10×, ghi `silver.stays_rejected` (rất ít dòng) mất 419 s, 21% tổng thời gian, ngang
+  với ghi Bronze. Trong `spark/claims/batch.py` (`silver`), bảng ca hợp lệ và bảng ca bị
+  từ chối đi ra từ cùng một phép chấm nhưng không được giữ lại (`cache`), nên Spark đọc
+  và chấm 52 triệu dòng hai lần. Hướng sửa: giữ lại kết quả chấm; chưa đo.
+- Phiên bản trước: ClickHouse chạy cùng máy với Trino liên tục gộp bảng log nội bộ và
+  thử lại khi thiếu bộ nhớ. Tắt bảng log đó: CPU của máy từ 100% còn 22%, truy vấn danh
+  sách bệnh nhân từ 6,5–10 s còn 2,4–2,7 s.
+
+**Giới hạn.** Cụm chạy chung với web và stream thật, nên thời gian có dao động.
+
+### Trade off
 
 | Lựa chọn | Được | Mất |
 |---|---|---|
-| Watermark 10 phút | State nhỏ, số nhanh | Khoảng 2% sự kiện trễ bị loại |
-| Trigger 10 s | Số mới mỗi 10 s | Nhiều file nhỏ, phải compaction |
-| Silver ghi đè toàn bộ | Chạy lại luôn ra cùng kết quả | Silver mất 4.872 s ở quy mô đầy đủ |
-| Thêm MongoDB | Tra cứu 3 ms | Thêm một kho phải giữ nhất quán |
-| 2 → 4 executor | Nhanh hơn | Tốn tài nguyên (`artifacts/gke/batch-benchmark.json`) |
+| Lô stream 5 s | Số mới sau khoảng 10 s (p50) | Mỗi lô có chi phí cố định 6–9 s; nhiều file nhỏ |
+| Gộp file trong stream mỗi 40 lô | Không cần job riêng | p95 tăng khoảng 10 s lúc gộp |
+| Sự kiện trễ ≥ 2 ngày vẫn được đếm (LATE) | Không mất sự kiện | Số của các ngày cũ thay đổi; cần job gộp để Gold khớp |
+| Gold chỉ do batch ghi | Đơn giản, không tranh ghi, sửa được lỗi của stream | Gold chậm hơn stream tới 7 ngày; số tức thời phải cộng từ ClickHouse |
+| ClickHouse + MongoDB | Đếm nhanh; tra từng ca nhanh | Thêm hai kho phải giữ khớp |
 
-### Final approaches?
+### Hạn chế còn lại
 
-- Ghi idempotent ở mọi đích (MERGE theo offset Kafka / `event_id`), checkpoint,
-  chỉ công bố snapshot ClickHouse khi đã ghi đủ.
-- Iceberg là nguồn sự thật; ClickHouse và MongoDB là bản sao dựng lại được.
-- Compaction định kỳ cho các bảng stream.
-- Hạn chế còn lại của chính project (batch và live chưa nối, chưa hỗ trợ sửa /
-  huỷ / xoá dữ liệu, D1–D6): xem `critic/tv4_lake_criteria.md` mục 5–7.
+- Bài mất một máy chưa đo lại trên hệ thống mới. Topic `hospital.stays` mới có 3 bản
+  sao từ 13/12/2026 (trước đó 1 bản sao).
+- Job dọn định kỳ đang tạm tắt; cần bỏ qua các bảng stream trước khi bật lại.
+- Batch còn đọc dữ liệu hai lần ở bước Silver (bài học 3).
 
 ---
 
