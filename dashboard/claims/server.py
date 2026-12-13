@@ -282,7 +282,7 @@ class Application:
         stay_id = views.stay_id(stay_id)
         rows = self.clickhouse.rows(
             "SELECT event_id, event_type, toString(event_day) AS event_day, outcome, reasons, hospital, specialty, urgent, sex, "
-            "age, diagnosis, stay_days, procedure_code, icu_days, cost, ending, died, toString(sent_at) AS sent_at "
+            "age, diagnosis, diagnosis_group, stay_days, procedure_code, icu_days, cost, ending, died, toString(sent_at) AS sent_at "
             f"FROM {EVENTS} WHERE stay_id = '{stay_id}' ORDER BY e.sent_at LIMIT 20")
         for row in rows:
             row.update({f"{field}_name": self.name(kind, row[column]) if row[column] else "" for field, kind, column in
