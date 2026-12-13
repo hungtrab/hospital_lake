@@ -717,18 +717,18 @@ rows per second.}
 \begin{tabular}{@{}lrrr@{}}
 \toprule
 Data & Rows & Time (s) & Rows/s \\ \midrule
-1$\times$ & 5{,}200{,}350 & \pending{336 $\pm$ 12} & \pending{15{,}500} \\
-5$\times$ & 26{,}001{,}750 & \pending{1{,}078 $\pm$ 8} & \pending{24{,}100} \\
-10$\times$ & 52{,}003{,}500 & \pending{2{,}019} & \pending{25{,}800} \\
+1$\times$ & 5{,}200{,}350 & 333 $\pm$ 10 & 15{,}600 \\
+5$\times$ & 26{,}001{,}750 & 1{,}084 $\pm$ 12 & 24{,}000 \\
+10$\times$ & 52{,}003{,}500 & 2{,}014 $\pm$ 7 & 25{,}800 \\
 \bottomrule
 \end{tabular}
-\caption{Batch from Bronze to Gold with four executors. \pending{Red: fewer than
-three seeds so far.}}\label{tab:batch}
+\caption{Batch from Bronze to Gold with four executors, mean and standard
+deviation over three seeds.}\label{tab:batch}
 \end{table}
 
 Figure~\ref{fig:batchscale} and Table~\ref{tab:batch} show that the time grows
-linearly with the data: about 160\,s of fixed cost plus 187\,s per 5.2 million
-rows. Throughput rises from 15{,}500 to about 25{,}800 rows per second and then
+linearly with the data: about 150\,s of fixed cost plus 187\,s per 5.2 million
+rows. Throughput rises from 15{,}600 to about 25{,}800 rows per second and then
 levels off, which is the processing rate of four executors on this cluster.
 Fifty-two million rows took 34 minutes without an error. Silver takes the largest
 share of the time (42\,\% at 10$\times$), followed by the quarantine table and
@@ -737,7 +737,6 @@ Iceberg reads only the columns they need.
 
 On small data more executors did not help: on 0.76 million rows, two and four
 executors both took 265\,s, and on 2.25 million rows they took 276\,s and 352\,s.
-\pending{Two executors at 5$\times$: to be measured.}
 
 \subsection{Failure of a machine}
 \pending{To be measured on the current pipeline: remove one virtual machine while
@@ -868,7 +867,7 @@ several data sizes and timed every table separately.
 The benchmark ran the batch on 1$\times$, 5$\times$ and 10$\times$ the real data.
 The total time grows linearly, so the system handles 52 million rows in
 34 minutes. The per-table times revealed waste that the total hid: the quarantine
-table holds few rows but took 419\,s at 10$\times$, as long as Bronze. The valid
+table holds few rows but took 420\,s at 10$\times$, as long as Bronze. The valid
 and the rejected stays are both derived from the same typed rows, which are not
 cached, so Spark reads and validates the 52 million rows twice. Caching the typed
 rows should remove most of that time; we have not yet measured the change.

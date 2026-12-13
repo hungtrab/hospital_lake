@@ -318,16 +318,16 @@ dời ngày):
 
 | Dữ liệu | Số dòng | Thời gian | Dòng/giây |
 |---|---|---|---|
-| 1× | 5,2 triệu | 345 s | 15.100 |
-| 5× | 26 triệu | 1.084 s | 24.000 |
-| 10× | 52 triệu | 2.019 s | 25.800 |
+| 1× | 5,2 triệu | 333 ± 10 s | 15.600 |
+| 5× | 26 triệu | 1.084 ± 12 s | 24.000 |
+| 10× | 52 triệu | 2.014 ± 7 s | 25.800 |
 
-Số của seed 1; mean ± std của 3 seed: [điền sau khi benchmark xong]. Thời gian xấp xỉ
-160 s cố định + 187 s cho mỗi 5,2 triệu dòng: tăng tuyến tính, chưa chạm giới hạn.
+Trung bình ± độ lệch chuẩn của 3 seed. Thời gian xấp xỉ
+150 s cố định + 187 s cho mỗi 5,2 triệu dòng: tăng tuyến tính, chưa chạm giới hạn.
 
 - Thêm executor không giúp khi dữ liệu nhỏ: 2 và 4 executor mất 265 s và 265 s ở 0,76
-  triệu dòng, 276 s và 352 s ở 2,25 triệu dòng. [5×, 2 executor: điền sau khi đo]
-- Ở 10×, ghi `silver.stays_rejected` (rất ít dòng) mất 419 s, 21% tổng thời gian, ngang
+  triệu dòng, 276 s và 352 s ở 2,25 triệu dòng.
+- Ở 10×, ghi `silver.stays_rejected` (rất ít dòng) mất 420 s, 21% tổng thời gian, ngang
   với ghi Bronze. Trong `spark/claims/batch.py` (`silver`), bảng ca hợp lệ và bảng ca bị
   từ chối đi ra từ cùng một phép chấm nhưng không được giữ lại (`cache`), nên Spark đọc
   và chấm 52 triệu dòng hai lần. Hướng sửa: giữ lại kết quả chấm; chưa đo.
