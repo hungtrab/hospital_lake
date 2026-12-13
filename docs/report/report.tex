@@ -849,19 +849,19 @@ index without opening documents.
 
 \begin{table*}[t]
 \centering\small
-\begin{tabular}{@{}lrrrl@{}}
+\begin{tabular}{@{}p{9.4cm}rrr>{\raggedright\arraybackslash}p{3.6cm}@{}}
 \toprule
  & \multicolumn{3}{c}{Events in the store} & \\ \cmidrule(lr){2-4}
-Store and layout & 0.24\,M & 1.2\,M & 2.4\,M & Read at 2.4\,M \\ \midrule
-\multicolumn{5}{@{}l}{\emph{Add up all events}, overview page: events by outcome} \\
+Store and layout & 0.24\,M & 1.2\,M & 2.4\,M & Data read (2.4\,M) \\ \midrule
+\multicolumn{1}{@{}l}{\emph{Add up all events}, overview page: events by outcome} \\
 \quad ClickHouse, as deployed & \textbf{12} & \textbf{26} & \textbf{39} & 2.4\,M rows \\
 \quad ClickHouse, second table sorted by stay & 16 & 29 & 65 & 2.4\,M rows \\
 \quad MongoDB, as deployed & 217 & 1{,}648 & 3{,}353 & 2.4\,M documents \\
 \quad MongoDB, index on outcome & 107 & 508 & 1{,}396 & index only \\ \midrule
-\multicolumn{5}{@{}l}{\emph{Add up all events}, overview page: by specialty and event type} \\
+\multicolumn{1}{@{}l}{\emph{Add up all events}, overview page: by specialty and event type} \\
 \quad ClickHouse, as deployed & \textbf{22} & \textbf{118} & \textbf{251} & 2.4\,M rows \\
 \quad MongoDB, as deployed & 260 & 1{,}955 & 4{,}053 & 2.4\,M documents \\ \midrule
-\multicolumn{5}{@{}l}{\emph{Look up one stay}, stay page: all events of the stay} \\
+\multicolumn{1}{@{}l}{\emph{Look up one stay}, stay page: all events of the stay} \\
 \quad ClickHouse, as deployed & 136 & 642 & 1{,}189 & 2.4\,M rows \\
 \quad ClickHouse, bloom filter on stay & 58 & 113 & 206 & 208{,}000 rows \\
 \quad ClickHouse, second table sorted by stay & 23 & 19 & 28 & 8{,}000 rows \\
@@ -869,7 +869,7 @@ Store and layout & 0.24\,M & 1.2\,M & 2.4\,M & Read at 2.4\,M \\ \midrule
 \bottomrule
 \end{tabular}
 \caption{Time the website waits, in milliseconds (median of 30 queries), as
-the store grows. Bold: the store HospitalLake uses for the job. Storage at
+the store grows. Bold: the store HospitalLake uses for the job. Data read: rows ClickHouse read or documents MongoDB opened to answer, at 2.4\,M events; ``index only'': counted from the index without opening documents. Storage at
 2.4\,M events: ClickHouse 102\,MB (+46\,MB for the second table), MongoDB
 245\,MB of data and 150\,MB of indexes.}\label{tab:serving}
 \end{table*}
