@@ -115,17 +115,9 @@ checked for lost or doubled records (Section~\ref{sec:eval}).
 \item Five lessons from building and measuring the system
 (Section~\ref{sec:lessons}).
 \end{itemize}
-Section~\ref{sec:terms} defines the terms we use and Section~\ref{sec:problem}
-the data and the scenario. Section~\ref{sec:impl} describes the deployment,
-Section~\ref{sec:related} related work, and Section~\ref{sec:concl} the
-limitations and conclusions. HospitalLake is not a clinical system: it makes no
-diagnosis and shows counts for a whole state, not for single patients.
 
 %======================================================================
 \section{Terminology}\label{sec:terms}
-Several terms are used with different meanings in the literature and in
-products. This section fixes the meaning they have in this report.
-
 \begin{definition}[Stay]
 A \emph{stay} is one hospital admission of one patient, from the day of
 admission to the day of discharge. In the source data a stay is one billing
@@ -241,7 +233,7 @@ late. In our history 92{,}887 source rows must be set aside with a reason
 (Section~\ref{sec:batch}). The system must count none of them wrongly and must
 show what it set aside.
 
-\subsection{Scenario and scope}\label{sec:scenario}
+\subsection{Scenario}\label{sec:scenario}
 We simulate a state-wide information system that starts on 1 April 2026, the
 initial split. Stays admitted before that day are history and are loaded by the
 batch layer. Admissions and discharges from April to June 2026 arrive as events,
@@ -251,10 +243,6 @@ date, and the discharge event on 5 April closes the stay. Admissions after June
 2026 are not used, because billing delays leave those months incomplete. The
 source has dates but no hours, so the replay spreads the events of one day evenly
 over time and sends them at a fixed rate.
-
-In scope are batch loading, the replayed event feed, the three lakehouse levels,
-historical and live queries, dashboards, a deployment on Kubernetes, monitoring
-and measurements.
 
 %======================================================================
 \section{Architecture and Design}\label{sec:arch}
@@ -331,8 +319,6 @@ the Spark model reads Silver.}
 
 Figure~\ref{fig:batch} shows the batch layer. Spark executors download the 21
 monthly files inside the cluster and store them in object storage as Parquet.
-Each layer below is described by what it does, why, what it achieves and how
-it is set up.
 
 \paragraph{Bronze.}
 \emph{What:} keep the source records exactly as published.
@@ -520,10 +506,9 @@ adds its events. \\
 \end{table}
 
 \subsection{Techniques from earlier systems}\label{sec:techniques}
-HospitalLake does not introduce new distributed algorithms; it combines
-techniques that earlier storage and messaging systems established.
-Table~\ref{tab:techniques} lists those it relies on, the system that introduced
-or described each one, and where it appears in our design. Some well-known
+Table~\ref{tab:techniques} lists the techniques of earlier storage and messaging
+systems that HospitalLake relies on, the system that introduced or described each
+one, and where it appears in our design. Some well-known
 techniques are deliberately absent. Dynamo resolves conflicting writes with
 vector clocks and accepts writes on substitute nodes through sloppy quorums and
 hinted handoff~\cite{decandia2007dynamo}. We need neither: every table has a
@@ -581,10 +566,7 @@ service that Kubernetes restarts does not raise an alert. \\
 \section{Implementation Details}\label{sec:impl}
 
 \subsection{Code organisation and configuration}
-The code is organised by layer: data landing and the replay sender, the Spark
-jobs of both layers (which share one module of validation rules), the dashboard service and
-the website, the dashboards, the Kubernetes manifests, the alerting bot, the
-benchmark tool and the tests. Every address, credential and resource size is
+Every address, credential and resource size is
 supplied through environment variables. On Kubernetes, non-secret values come
 from a configuration object and passwords from secrets; generated passwords and
 cluster credentials are kept outside version control. Spark resources (number of
@@ -594,8 +576,7 @@ the cluster.
 
 \subsection{Deployment}
 Table~\ref{tab:deploy} summarises the deployment on Google Kubernetes Engine.
-Development followed the order local logic, local services, Kubernetes, so that
-application errors were found before cluster errors. Container images are built
+Container images are built
 inside the cluster and stored in the project's registry, and one command deploys
 each step of the pipeline. Stateless services run as Deployments, which
 Kubernetes restarts when they crash; stateful services run as StatefulSets with
@@ -959,12 +940,6 @@ limits (1.5\,GiB for ClickHouse, 1\,GiB for MongoDB).
 
 %======================================================================
 \section{Lessons Learned}\label{sec:lessons}
-Like the reports on Bigtable~\cite{chang2006bigtable} and
-Cassandra~\cite{lakshman2009cassandra}, we close the technical part with the
-experience gained while building and operating the system. Each lesson follows
-the structure of the course guidelines: the problem, the approaches we tried, the
-solution we kept and what we take from it. The categories of the guidelines that
-a lesson covers are given in brackets.
 
 \lesson{1}{Count once when two layers build one number (Stream Processing, System Integration)}
 \lpart{Problem Description}
@@ -1215,8 +1190,6 @@ Bigtable's data model and reported its operation at scale. Kafka~\cite{kreps2011
 applies replication to an append-only log and lets consumers keep their own
 offsets, which is what makes our offset-based boundary and the restart behaviour
 of Structured Streaming~\cite{armbrust2018structured} possible.
-ClickHouse~\cite{schulze2024clickhouse} and Trino~\cite{sethi2019presto} serve the
-live and the historical queries.
 
 %======================================================================
 \section{Limitations and Conclusions}\label{sec:concl}
