@@ -41,12 +41,14 @@ make gke-setup K8S_PATIENTS=10000 PYTHON=.venv/bin/python
 ```
 
 `gke-env` never overwrites an existing file. `gke-setup` runs, in order:
-`gke-up` (images, cluster, services), the batch pipeline, the Trino views, the
-stream, the MongoDB backfill, the long-stay model, the nightly schedule, the
-Telegram ops bot when `results/gke/telegram.env` exists, and the end-to-end
-smoke test. Each step is also its own `make gke-*` target, so after a failure
-the remaining steps can be run one by one. The simulator starts paused; enable
-it on the website.
+`gke-up` (images, cluster, services, website), then the published stays of
+[stays.md](stays.md): `land` (downloads the DATASUS files inside the cluster),
+`batch` (Bronze, Silver, Gold and the replay source), `model` (long-stay
+network), `stream` (topic and streaming job), the evening fold schedule, and the
+Telegram ops bot when `results/gke/telegram.env` exists. Each step is also its
+own `make gke-claims STEP=...` target, so after a failure the remaining steps can
+be run one by one. The earlier synthetic hospital (`gke-stream`,
+`gke-schedule-nightly`) is not started: the cluster has no memory for both.
 
 ## Deploy
 

@@ -46,19 +46,19 @@ gke-setup-check:
 gke-env:
 	@test -n "$(PROJECT)" -a -n "$(WEB_IP)" || { echo 'usage: make gke-env PROJECT=<project-id> WEB_IP=<static-ip>'; exit 1; }
 	$(PYTHON) -m scripts.gke_env --project $(PROJECT) --web-ip $(WEB_IP)
-# Whole system from an empty project, in order (docs/gke.md, "One-command setup"):
-# cluster and services, sample data through Bronze/Silver/Gold, Trino views,
-# stream, event store, long-stay model, nightly schedule, ops bot if configured,
-# then the end-to-end check. Every step can be rerun on its own.
+# Whole system from an empty project, in order (docs/gke.md, "One-command setup";
+# the claims steps are those of docs/stays.md): cluster, services and website,
+# then the published stays (land, batch, model, stream), the evening fold and
+# the Telegram ops bot when configured. Every step can be rerun on its own.
+# The earlier synthetic hospital (hospital-stream, nightly-recompute) is not
+# started: the cluster has no memory for both.
 gke-setup: gke-setup-check gke-up
-	$(GKE_K8S) batch --patients $(K8S_PATIENTS) --executors $(K8S_EXECUTORS)
-	$(GKE_K8S) views
-	$(GKE_K8S) stream --executors $(K8S_EXECUTORS)
-	$(GKE_K8S) mongo-backfill --executors $(K8S_EXECUTORS)
-	$(GKE_K8S) ml --executors $(K8S_EXECUTORS)
-	$(GKE_K8S) schedule-nightly --executors $(K8S_EXECUTORS)
+	$(GKE_K8S) claims --step land
+	$(GKE_K8S) claims --step batch
+	$(GKE_K8S) claims --step model
+	$(GKE_K8S) claims --step stream
+	$(GKE_K8S) claims-schedule
 	@if [ -f results/gke/telegram.env ]; then $(GKE_K8S) ops-bot; else echo "no results/gke/telegram.env: ops bot skipped"; fi
-	$(GKE_K8S) smoke
 gke-status:
 	$(GKE_K8S) status
 gke-batch:
