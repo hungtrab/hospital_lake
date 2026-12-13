@@ -3,9 +3,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-STREAM_APP = "hospital-stream"
-BACKFILL_APP = "hospital-mongo-backfill"
-NIGHTLY = "nightly-recompute"
+STREAM_APP, STREAM_QUERY = "claims-stream", "claims_stream"
+FOLD = "claims-fold-daily"
+MONGO_GAP_SECONDS = 86400
 # Waiting events and no finished batch for this long: the stream hangs. The first
 # batch after a restart took eight minutes on GKE, so it gets the same time.
 STUCK_SECONDS = 600
@@ -30,9 +30,9 @@ class Problem:
 NAMES = {
     "stream": "Số liệu realtime", "web": "Trang web", "hospital-api": "API của trang web",
     "trino": "Trino (truy vấn lịch sử)", "grafana": "Grafana", "prometheus": "Prometheus (số đo hệ thống)",
-    "kafka": "Kafka (hàng đợi sự kiện)", "minio": "MinIO (kho dữ liệu)", "mongodb": "MongoDB (hồ sơ người bệnh)",
-    "clickhouse": "ClickHouse (số liệu đang diễn ra)", "iceberg-rest": "Danh mục bảng Iceberg",
-    NIGHTLY: "Tính lại hằng đêm", "live-daily-gold": "Cập nhật lịch sử mỗi giờ",
+    "kafka": "Kafka (hàng đợi sự kiện)", "minio": "MinIO (kho dữ liệu)", "mongodb": "MongoDB (từng ca nằm viện)",
+    "clickhouse": "ClickHouse (số liệu trực tiếp)", "iceberg-rest": "Danh mục bảng Iceberg",
+    FOLD: "Gộp stream vào batch mỗi tối",
     "iceberg-maintenance": "Dọn dẹp kho dữ liệu", "mongo-gap": "MongoDB thiếu sự kiện",
     "cluster": "Không đọc được trạng thái cụm GKE",
 }
@@ -40,8 +40,8 @@ NAMES = {
 # name: (impact when broken, data)
 DEPLOYMENTS = {
     "web": ("Không mở được trang web.", "Không ảnh hưởng."),
-    "hospital-api": ("Trang web không có số, và không có sự kiện mới vì bộ giả lập chạy ở đây.",
-                     "Không mất. Bộ giả lập chạy tiếp từ chỗ đã lưu."),
+    "hospital-api": ("Trang web không có số, và không có sự kiện mới vì bộ gửi chạy ở đây.",
+                     "Không mất. Bộ gửi chạy tiếp từ chỗ đã lưu."),
     "trino": ("Các biểu đồ lịch sử không tải được.", "Không ảnh hưởng."),
     "grafana": ("Không mở được dashboard Grafana.", "Không ảnh hưởng."),
     "prometheus": ("Không có số đo hệ thống, bot không biết stream có bị kẹt hay không.",
@@ -52,15 +52,14 @@ DEPLOYMENTS = {
 STORES = {
     "kafka": (2, "Sự kiện mới không vào được hệ thống.", "Sự kiện đã nhận vẫn nằm trên đĩa."),
     "minio": (3, "Stream, job và biểu đồ lịch sử đều dừng.", "Vẫn nằm trên đĩa."),
-    "mongodb": (1, "Không xem được hồ sơ người bệnh và phòng.",
-                "Bản gốc vẫn ở Iceberg. Sau khi chạy lại có thể phải nạp bù."),
-    "clickhouse": (1, "Trang \"Đang diễn ra\" không có số.", "Vẫn nằm trên đĩa."),
+    "mongodb": (1, "Không xem được bản ghi gốc của từng ca.",
+                "Bản gốc vẫn ở Iceberg."),
+    "clickhouse": (1, "Trang Tổng quan và Trực tiếp không có số.", "Vẫn nằm trên đĩa."),
     "iceberg-rest": (1, "Stream, job và biểu đồ lịch sử đều dừng.", "Vẫn nằm trên đĩa."),
 }
 
 # name: (impact when broken, advice)
 CRONJOBS = {
-    "live-daily-gold": ("Biểu đồ lịch sử cũ hơn một giờ.", "Hệ thống tự chạy lại vào giờ tới."),
     "iceberg-maintenance": ("Chưa thấy ngay. Để lâu thì truy vấn chậm dần.", "Hệ thống tự chạy lại sau tối đa 6 giờ."),
 }
 
@@ -71,11 +70,11 @@ UNREADABLE = Problem("cluster", "down", NAMES["cluster"], "Bot tạm thời khô
 def _stream(snapshot, now):
     app = next((a for a in snapshot["apps"] if a["name"] == STREAM_APP), None)
     text = dict(key="stream", level="down", title="Số liệu realtime đã dừng",
-                impact="Trang \"Đang diễn ra\" đứng số.", data="Chưa mất, sự kiện còn trong Kafka.")
+                impact="Trang Tổng quan và Trực tiếp đứng số.", data="Chưa mất, sự kiện còn trong Kafka.")
     restart = dict(action="restart_app", target=STREAM_APP,
-                   confirm="Số sẽ đứng khoảng 3–10 phút, rồi chạy tiếp từ chỗ đã lưu.")
+                   confirm="Số sẽ đứng khoảng 3–5 phút, rồi chạy tiếp từ chỗ đã lưu.")
     if app is None:
-        return Problem(**text, advice="Stream chưa được cài trên cụm. Chạy make gke-stream.")
+        return Problem(**text, advice="Stream chưa được cài trên cụm. Chạy make gke-claims STEP=stream.")
     if app["state"] != "RUNNING":
         return Problem(**text, **restart, advice=f"Trạng thái: {app['state'] or 'đang tạo'}. "
                                                  "Chờ vài phút, nếu vẫn dừng thì khởi động lại.")
@@ -118,34 +117,31 @@ def _stores(snapshot):
 
 
 def _jobs(snapshot):
-    nightly = _last_finished([a for a in snapshot["apps"]
-                              if a["schedule"] == NIGHTLY and a["state"] in ("COMPLETED", "FAILED")])
-    if nightly and nightly["state"] == "FAILED":
-        yield Problem(NIGHTLY, "warn", "Job tính lại hằng đêm bị lỗi", "Số lịch sử và mô hình dự đoán vẫn là bản cũ.",
-                      "Không mất, dữ liệu gốc còn nguyên.", "Chạy lại, hoặc chờ lần chạy 08:17 sáng hôm sau.",
-                      "restart_app", nightly["name"], "▶️ Chạy lại",
-                      "Job chạy khoảng 1 giờ, trong lúc đó web có thể chậm hơn.", 0)
+    folds = _last_finished([a for a in snapshot["apps"]
+                              if a["schedule"] == FOLD and a["state"] in ("COMPLETED", "FAILED")])
+    if folds and folds["state"] == "FAILED":
+        yield Problem(FOLD, "warn", "Job gộp stream vào batch bị lỗi", "Không thấy gì trên web: tổng số vẫn đúng, ranh giới batch và stream chưa dời.",
+                      "Không mất, dữ liệu gốc còn nguyên.", "Chạy lại, hoặc chờ lần chạy 20:00 hôm sau.",
+                      "restart_app", folds["name"], "▶️ Chạy lại",
+                      "Job chạy khoảng 7 phút, trong lúc đó sự kiện lên web chậm hơn.", 0)
     for name, (impact, advice) in CRONJOBS.items():
+        if name in snapshot["suspended"]:  # switched off on purpose
+            continue
         last = _last_finished([j for j in snapshot["jobs"] if j["cron"] == name])
         if last and last["failed"]:
             yield Problem(name, "warn", f"Job \"{NAMES[name]}\" bị lỗi", impact, "Không mất.", advice,
                           "rerun_cronjob", name, "▶️ Chạy lại", "Job chạy nền, web vẫn dùng được.", 0)
 
 
-def _mongo_gap(snapshot):
+def _mongo_gap(snapshot, now):
     failed_at = snapshot["mongo_failed_at"]
-    if not failed_at:
+    if not failed_at or now - failed_at > MONGO_GAP_SECONDS:
         return None
-    if any(a["name"] == BACKFILL_APP and a["state"] == "COMPLETED" and (a["started"] or 0) > failed_at
-           for a in snapshot["apps"]):
-        return None
-    return Problem("mongo-gap", "warn", NAMES["mongo-gap"], "Hồ sơ của một số người bệnh thiếu vài sự kiện mới.",
-                   "Không mất, bản gốc còn trong Iceberg.", "Bấm nạp bù khi MongoDB đã chạy ổn định.",
-                   "restart_app", BACKFILL_APP, "📥 Nạp bù",
-                   "Chép các sự kiện còn thiếu từ Iceberg, khoảng 7 phút. Không tạo bản ghi trùng.", 0)
+    return Problem("mongo-gap", "warn", NAMES["mongo-gap"], "Vài ca thiếu bản ghi gốc khi bấm xem chi tiết. Tổng số không đổi.",
+                   "Không mất, bản gốc còn trong Iceberg.", "Kiểm tra MongoDB. Bot chưa có nút nạp bù.", hold=0)
 
 
 def evaluate(snapshot, now):
     """Problems by key, worst first."""
-    found = [_stream(snapshot, now), *_services(snapshot), *_stores(snapshot), *_jobs(snapshot), _mongo_gap(snapshot)]
+    found = [_stream(snapshot, now), *_services(snapshot), *_stores(snapshot), *_jobs(snapshot), _mongo_gap(snapshot, now)]
     return {p.key: p for p in sorted((p for p in found if p), key=lambda p: p.level != "down")}

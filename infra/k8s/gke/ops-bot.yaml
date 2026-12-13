@@ -34,7 +34,7 @@ rules:
   verbs: [get, list, create]
 - apiGroups: ['']
   resources: [pods/log]
-  resourceNames: [hospital-stream-driver]
+  resourceNames: [claims-stream-driver]
   verbs: [get]
 - apiGroups: ['']
   resources: [configmaps]
@@ -101,7 +101,7 @@ spec:
   policyName: hospital-ops-bot-restart-only
   validationActions: [Deny]
 ---
-# A Job of the bot must name one of the two CronJobs ...
+# A Job of the bot must name the CronJob it repeats ...
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -118,10 +118,10 @@ spec:
   - name: is-ops-bot
     expression: request.userInfo.username == 'system:serviceaccount:hospital-lake:ops-bot'
   validations:
-  - message: the ops bot may only run live-daily-gold and iceberg-maintenance
+  - message: the ops bot may only run iceberg-maintenance
     expression: >-
       has(object.metadata.labels) && 'hospital-lake/rerun-of' in object.metadata.labels
-      && object.metadata.labels['hospital-lake/rerun-of'] in ['live-daily-gold', 'iceberg-maintenance']
+      && object.metadata.labels['hospital-lake/rerun-of'] == 'iceberg-maintenance'
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -153,22 +153,6 @@ spec:
   validations:
   - message: the Job differs from the template of its CronJob
     expression: object.spec.template.spec == params.spec.jobTemplate.spec.template.spec
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicyBinding
-metadata:
-  name: hospital-ops-bot-live-daily-gold
-spec:
-  policyName: hospital-ops-bot-same-job
-  validationActions: [Deny]
-  paramRef:
-    name: live-daily-gold
-    namespace: hospital-lake
-    parameterNotFoundAction: Deny
-  matchResources:
-    objectSelector:
-      matchLabels:
-        hospital-lake/rerun-of: live-daily-gold
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

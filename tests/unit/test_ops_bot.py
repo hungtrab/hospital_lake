@@ -20,8 +20,8 @@ def healthy():
         deployments={name: dict(ready=1, want=1) for name in ("web", "hospital-api", "trino", "grafana", "prometheus")},
         stores={name: dict(ready=n, want=n) for name, n in
                 dict(kafka=3, minio=4, mongodb=1, clickhouse=1, **{"iceberg-rest": 1}).items()},
-        apps=[dict(name="hospital-stream", schedule=None, state="RUNNING", started=NOW-9000, finished=None)],
-        jobs=[dict(cron="live-daily-gold", started=NOW-600, finished=NOW-500, failed=False)],
+        apps=[dict(name="claims-stream", schedule=None, state="RUNNING", started=NOW-9000, finished=None)],
+        jobs=[dict(cron="iceberg-maintenance", started=NOW-600, finished=NOW-500, failed=False)], suspended=[],
         stream=dict(lag=0, last_completed=NOW-20),
         mongo_failed_at=None,
     )
@@ -99,23 +99,39 @@ def test_failed_job_is_reported_until_a_later_run_succeeds():
 
 def test_failed_nightly_run_names_the_application_to_run_again():
     s = healthy()
-    s["apps"].append(dict(name="nightly-recompute-1", schedule="nightly-recompute", state="COMPLETED",
+    s["apps"].append(dict(name="claims-fold-daily-1", schedule="claims-fold-daily", state="COMPLETED",
                           started=NOW-90000, finished=NOW-86000))
-    s["apps"].append(dict(name="nightly-recompute-2", schedule="nightly-recompute", state="FAILED",
+    s["apps"].append(dict(name="claims-fold-daily-2", schedule="claims-fold-daily", state="FAILED",
                           started=NOW-5000, finished=NOW-1000))
-    problem = evaluate(s, NOW)["nightly-recompute"]
-    assert (problem.action, problem.target) == ("restart_app", "nightly-recompute-2")
+    problem = evaluate(s, NOW)["claims-fold-daily"]
+    assert (problem.action, problem.target) == ("restart_app", "claims-fold-daily-2")
 
 
-def test_mongo_gap_lasts_until_a_backfill_that_started_after_it_completes():
+def test_job_switched_off_on_purpose_is_not_reported():
+    s = healthy()
+    s["jobs"] = [dict(cron="iceberg-maintenance", started=NOW-9000, finished=NOW-6000, failed=True)]
+    s["suspended"] = ["iceberg-maintenance"]
+    assert evaluate(s, NOW) == {}
+
+
+def test_mongo_gap_is_shown_for_a_day_without_a_button():
     s = healthy()
     s["mongo_failed_at"] = NOW-1000
-    assert evaluate(s, NOW)["mongo-gap"].action == "restart_app"
-    app = dict(name="hospital-mongo-backfill", schedule=None, state="COMPLETED", started=NOW-2000, finished=NOW-900)
-    s["apps"].append(app)
-    assert "mongo-gap" in evaluate(s, NOW)
-    app.update(started=NOW-900, finished=NOW-400)
-    assert evaluate(s, NOW) == {}
+    problem = evaluate(s, NOW)["mongo-gap"]
+    assert (problem.level, problem.action) == ("warn", None)
+    assert evaluate(s, NOW+86400) == {}
+
+
+def test_bot_watches_the_jobs_that_are_installed():
+    from scripts import k8s
+    from ops.telegram_bot import checks
+    assert checks.STREAM_APP == k8s.claims_objects("stream", "x")[-1]["metadata"]["name"]
+    assert checks.FOLD == k8s.claims_schedule("x")["metadata"]["name"]
+    source = (ROOT / "spark/claims/stream.py").read_text(encoding="utf-8")
+    assert f'queryName("{checks.STREAM_QUERY}")' in source
+    rules = next(d for d in yaml.safe_load_all((ROOT / "infra/k8s/gke/ops-bot.yaml").read_text(encoding="utf-8"))
+                 if d["kind"] == "Role")["rules"]
+    assert next(r for r in rules if r["resources"] == ["pods/log"])["resourceNames"] == [f"{checks.STREAM_APP}-driver"]
 
 
 # --- incidents: one message when it breaks, one when it works again ---
@@ -309,18 +325,18 @@ def test_token_never_reaches_the_log(caplog, monkeypatch):
 
 def test_kubernetes_objects_become_the_snapshot():
     app = application(dict(
-        metadata=dict(name="nightly-recompute-9", ownerReferences=[dict(kind="ScheduledSparkApplication", name="nightly-recompute")]),
+        metadata=dict(name="claims-fold-daily-9", ownerReferences=[dict(kind="ScheduledSparkApplication", name="claims-fold-daily")]),
         status=dict(applicationState=dict(state="FAILED"), lastSubmissionAttemptTime="2026-12-12T01:17:00Z",
                     terminationTime=None)))
-    assert (app["schedule"], app["state"], app["finished"]) == ("nightly-recompute", "FAILED", None)
+    assert (app["schedule"], app["state"], app["finished"]) == ("claims-fold-daily", "FAILED", None)
     failed = dict(type="Failed", status="True", lastTransitionTime="2026-12-12T07:22:00Z")
     scheduled = job(dict(metadata=dict(creationTimestamp="2026-12-12T06:37:00Z",
                                        ownerReferences=[dict(kind="CronJob", name="iceberg-maintenance")]),
                          status=dict(conditions=[failed])))
     assert scheduled["cron"] == "iceberg-maintenance" and scheduled["failed"]
     assert scheduled["finished"] - scheduled["started"] == 45 * 60
-    by_bot = job(dict(metadata=dict(creationTimestamp="2026-12-12T06:37:00Z", labels={RERUN_OF: "live-daily-gold"}), status={}))
-    assert by_bot["cron"] == "live-daily-gold" and by_bot["finished"] is None
+    by_bot = job(dict(metadata=dict(creationTimestamp="2026-12-12T06:37:00Z", labels={RERUN_OF: "iceberg-maintenance"}), status={}))
+    assert by_bot["cron"] == "iceberg-maintenance" and by_bot["finished"] is None
 
 
 def test_mongo_failures_are_read_from_the_log_with_their_time():

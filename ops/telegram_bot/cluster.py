@@ -14,7 +14,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-from ops.telegram_bot.checks import BACKFILL_APP, CRONJOBS, DEPLOYMENTS, NIGHTLY, STORES, STREAM_APP
+from ops.telegram_bot.checks import CRONJOBS, DEPLOYMENTS, FOLD, STORES, STREAM_APP, STREAM_QUERY
 
 ACCOUNT = "/var/run/secrets/kubernetes.io/serviceaccount"
 SPARK = "/apis/sparkoperator.k8s.io/v1beta2"
@@ -102,11 +102,14 @@ class Cluster:
     def stream(self):
         """None when Prometheus does not answer: that is its own problem, not the stream's."""
         try:
-            lag = self.query("sum(hospital_kafka_lag{query='hospital_serving'})")
-            last = self.query("max(hospital_stream_last_completed_timestamp_seconds{query='hospital_serving'})")
+            lag = self.query(f"sum(hospital_kafka_lag{{query='{STREAM_QUERY}'}})")
+            last = self.query(f"max(hospital_stream_last_completed_timestamp_seconds{{query='{STREAM_QUERY}'}})")
         except (OSError, ValueError, KeyError):
             return None
         return None if lag is None else dict(lag=lag, last_completed=last)
+
+    def suspended(self, cronjob):
+        return bool(self.call(self.path("/apis/batch/v1", f"cronjobs/{cronjob}"))["spec"].get("suspend"))
 
     def read_stream_log(self, state, now):
         since = max(60, int(now - state.get("log_read_at", now - 86400)) + 30)
@@ -129,6 +132,7 @@ class Cluster:
         return dict(deployments={k: v for k, v in deployments.items() if k in DEPLOYMENTS},
                     stores={k: v for k, v in stores.items() if k in STORES}, apps=apps,
                     jobs=[job(j) for j in self.items("/apis/batch/v1", "jobs")],
+                    suspended=[name for name in CRONJOBS if self.suspended(name)],
                     stream=self.stream(), mongo_failed_at=state.get("mongo_failed_at"))
 
     # --- repairs (the admission policies in ops-bot.yaml allow exactly these changes) ---
@@ -138,7 +142,7 @@ class Cluster:
         if action == "restart_deployment" and target in DEPLOYMENTS:
             self.call(self.path("/apis/apps/v1", f"deployments/{target}"), "PATCH",
                       {"spec": {"template": {"metadata": restarted}}})
-        elif action == "restart_app" and (target in (STREAM_APP, BACKFILL_APP) or target.startswith(NIGHTLY)):
+        elif action == "restart_app" and (target == STREAM_APP or target.startswith(FOLD)):
             # A changed spec makes the Spark operator submit the application again.
             self.call(self.path(SPARK, f"sparkapplications/{target}"), "PATCH", {"spec": {"driver": restarted}})
         elif action == "rerun_cronjob" and target in CRONJOBS:

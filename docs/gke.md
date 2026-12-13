@@ -221,7 +221,8 @@ security fixes.
 
 `ops/telegram_bot/` runs as the Deployment `ops-bot`. It sends one Telegram message when a
 part of the system breaks and one when it works again, and offers a button that restarts that
-part. `/status` lists every part. What it watches and what each button does:
+part. `/status` lists every part. Since 2026-12-13 it watches `claims-stream` and `claims-fold-daily`
+([stays.md](stays.md)); a CronJob that is suspended is not reported. What it watches and what each button does:
 [design](superpowers/specs/2026-12-12-telegram-ops-bot-design.md).
 
 1. In Telegram, send `/newbot` to `@BotFather`. The username must end in `bot`.
@@ -239,7 +240,7 @@ part. `/status` lists every part. What it watches and what each button does:
 
 Only the listed IDs can read the status or press a button. The bot has no access to Kubernetes
 Secrets and cannot delete anything; admission policies in `infra/k8s/gke/ops-bot.yaml` let it
-change only the restart annotation and run only copies of the two CronJobs. Kafka, MinIO,
+change only the restart annotation and run only copies of the CronJob `iceberg-maintenance`. Kafka, MinIO,
 MongoDB, ClickHouse and the Iceberg catalog are reported without a button.
 
 Limits: the bot runs in the cluster, so it is silent when the whole cluster is down, and it
