@@ -35,6 +35,7 @@ IN_CLUSTER = os.environ.get("BENCH_IN_CLUSTER") == "1"   # the runner Job: kubec
 RESULTS = "claims-benchmark-results"                      # ConfigMap with the result of every run
 RUNNER = "claims-benchmark"
 COPY = "claims-copy-bench"
+IMAGE_CLAIMS = "/opt/hospital-lake/infra/k8s/claims"          # the same folder inside the Spark image
 MANIFESTS = "claims-benchmark-manifests"                  # the job descriptions, which the Spark image does not hold
 NAMESPACE = "hospital-lake"
 STREAM, BATCH, LOAD, CLEAN = "claims-stream-bench", "claims-batch-bench", "stay-load", "stay-load-clean"
@@ -164,7 +165,7 @@ def runner_objects(*, spark_image, api_image, stop_new_at, kill_at, seeds=3, ext
                                 env=[dict(name=k, value=v) for k, v in (("KUBECTL", "/tools/kubectl"), ("BENCH_IN_CLUSTER", "1"),
                                                                        ("BENCH_OUTPUT", "/tmp/results"), ("PYTHONUNBUFFERED", "1"))],
                                 volumeMounts=[dict(name="tools", mountPath="/tools"),
-                                              dict(name="manifests", mountPath=str(CLAIMS), readOnly=True)],
+                                              dict(name="manifests", mountPath=IMAGE_CLAIMS, readOnly=True)],
                                 envFrom=[dict(secretRef=dict(name="ops-bot-telegram", optional=True))],
                                 resources=dict(requests=dict(cpu="100m", memory="256Mi"), limits=dict(memory="1Gi")))])
     return [dict(apiVersion="v1", kind="ServiceAccount", metadata=meta),
