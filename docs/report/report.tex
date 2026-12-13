@@ -531,31 +531,30 @@ trains the model on Silver with the same engine, without copying data.
 reaches an ROC AUC of 0.866, an accuracy of 78.7\,\% and a Brier score of 0.142,
 against 0.701, 67.7\,\% and 0.199 for the long-stay rate of the specialty alone.
 Training took 8 minutes on two executors.
-\emph{Setup:} the job splits \texttt{silver.stays} by date of admission
-(Table~\ref{tab:ml}), so that the model is always judged on months after those it
-learned from. Its 32 inputs are known at admission: age, sex, urgency, ward type,
+\emph{Setup:} the job splits \texttt{silver.stays} by date of admission into three
+periods (Table~\ref{tab:ml}). Its 32 inputs are known at admission: age, sex, urgency, ward type,
 disease group and the long-stay rates of the diagnosis, the requested procedure
 and the hospital; ICU days, cost and the ending are left out. The network is a
 multilayer perceptron with layers of 32, 24, 12 and 2 neurons, trained for 120
 iterations. Each period is sampled to about 500{,}000 stays to fit the
 executors' memory. The weights and rates are one small file in MinIO, which the
 dashboard service evaluates without Spark (equal to Spark's scores within
-$4\times10^{-16}$). Today the model is retrained on demand; in a next step it
-will be retrained after each batch run, with the three periods moving forward
-with the newest day in Gold, so that it always learns from the latest history.
+$4\times10^{-16}$). Today the model is retrained on demand; next, it will be
+retrained after each batch run, with the periods moving with the newest day in
+Gold.
 
 \begin{table}[!htb]
 \centering\small
-\begin{tabular}{@{}llr@{}}
+\begin{tabularx}{\columnwidth}{@{}l>{\raggedright\arraybackslash}Xr@{}}
 \toprule
 Admitted & Used for & Stays \\ \midrule
-Jan--Jun 2025 & long-stay rates (inputs) & all \\
-Jul--Dec 2025 & training & 501{,}052 \\
-Jan--Mar 2026 & test & 499{,}986 \\
+Jan--Jun 2025 & Share of long stays per diagnosis, procedure and hospital: three inputs & all \\ \midrule
+Jul--Dec 2025 & Trains the network & 501{,}052 \\ \midrule
+Jan--Mar 2026 & Tests it (accuracy, AUC) & 499{,}986 \\
 \bottomrule
-\end{tabular}
-\caption{Three periods of the long-stay model; training and test are random
-samples of their period.}\label{tab:ml}
+\end{tabularx}
+\caption{Periods of the long-stay model. Each serves one purpose, so no input
+or score comes from the training stays.}\label{tab:ml}
 \end{table}
 
 \subsection{Interaction of the components}
