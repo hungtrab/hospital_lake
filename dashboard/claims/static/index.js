@@ -8,7 +8,7 @@ page('index.html');
 
 const GREY = '#9aa8b4';
 const RANGE_NAMES = {weeks: L('Last 8 weeks', '8 tuần gần nhất'), months: L('Last 6 months', '6 tháng gần nhất'), all: L('Since January 2025', 'Từ tháng 1/2025')};
-let range = 'weeks', data = null;
+let range = location.hash.slice(1) in RANGE_NAMES ? location.hash.slice(1) : 'weeks', data = null;
 
 function draw() {
   if (!data) return;
@@ -18,17 +18,17 @@ function draw() {
   const lastYear = yearBefore(rows).at(-1);
   const week = key => {
     const w = lastWeek(whole, key), c = change(w.now, w.before);
-    return L(`Last 7 days ${num(w.now)}${c ? `, ${c} on a year before` : ''}`, `7 ngày qua ${num(w.now)}${c ? `, ${c} so với năm trước` : ''}`);
+    return L(`Last 7 days ${num(w.now)}${c ? `, ${c} vs a year before` : ''}`, `7 ngày qua ${num(w.now)}${c ? `, ${c} so với năm trước` : ''}`);
   };
   const inside = change(data.total, lastYear?.in_hospital);
   $('today').textContent = longDay(today?.day || rows.at(-1)?.day);
   figures('figures', [
-    ['bed', 't', num(data.total), L('In hospital now', 'Đang nằm viện'), inside && L(`${inside} on ${longDay(lastYear.day)}`, `${inside} so với ${day(lastYear.day)}`)],
+    ['bed', 't', num(data.total), L('In hospital now', 'Đang nằm viện'), inside && L(`${inside} vs ${longDay(lastYear.day)}`, `${inside} so với ${day(lastYear.day)}`)],
     ['in', 'b', count(today?.admissions), L('Admitted today', 'Nhập viện hôm nay'), week('admissions')],
     ['out', 'y', count(today?.discharges), L('Discharged today', 'Ra viện hôm nay'), week('discharges')],
     ['heart', 'r', count(today?.deaths), L('Deaths today', 'Tử vong hôm nay'), week('deaths')]]);
   $('range').replaceChildren(...Object.entries(RANGE_NAMES).map(([key, text]) =>
-    el('button', {type: 'button', 'aria-pressed': String(key === range), onclick: () => { range = key; draw(); }}, text)));
+    el('button', {type: 'button', 'aria-pressed': String(key === range), onclick: () => { range = key; history.replaceState(null, '', `#${key}`); draw(); }}, text)));
 
   const view = shown(whole, range), split = view.findIndex(r => r.live);
   // Over months the weekly rhythm hides the trend, so long ranges show 7-day averages.
