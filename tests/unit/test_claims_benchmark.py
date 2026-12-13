@@ -7,10 +7,17 @@ import pytest
 from generators.stay_replay import load
 from scripts import claims_benchmark as bench
 from spark.claims import batch, stream
+from tests.unit.claims_session import spark  # noqa: F401  (fixture)
 
 ROWS = [("ADMISSION", f"RDSP2604-{i}", json.dumps(dict(stay_id=f"RDSP2604-{i}", DIAG_PRINC="J18", CNES="1",
                                                        IDADE="40", COD_IDADE="4"))) for i in range(40)]
 ROWS += [("DISCHARGE", f"RDSP2603-{i}", json.dumps(dict(stay_id=f"RDSP2603-{i}", DT_INTER="20260320"))) for i in range(40)]
+
+
+def test_another_seed_sends_the_same_events_in_another_order():
+    one = list(load.messages(lambda day: ROWS if day.day < 3 else [], dt.date(2026, 4, 1), seed=1))
+    two = list(load.messages(lambda day: ROWS if day.day < 3 else [], dt.date(2026, 4, 1), seed=2))
+    assert one != two and sorted(m[1] for m in one if not m[2]) == sorted(m[1] for m in two if not m[2])
 
 
 def test_the_load_repeats_itself_and_knows_the_answer_of_every_broken_event():
@@ -122,3 +129,62 @@ def test_verdict_names_what_is_wrong():
     assert bench.problems(good | dict(bronze={0: (9, 9, 0, 9), 1: (5, 5, 0, 4)}))
     assert bench.problems(good | dict(silver=(12, 11))) and bench.problems(good | dict(quarantine=1))
     assert bench.problems(good | dict(wrong_faults=[1])) and bench.problems(good | dict(unacknowledged=1))
+
+
+def test_copies_are_new_stays_in_the_same_months(spark):
+    from spark.claims import copies
+    from tests.unit.test_claims_rules import STAY
+
+    raw = spark.createDataFrame([dict(STAY, DT_INTER="20260410", DT_SAIDA="20260412", DIAG_PRINC="J18",
+                                      _source_file="RDSP2604.dbc", _source_row=7)])
+    rows = sorted(copies.copies(raw, 3, seed=1).collect(), key=lambda r: r["_source_file"])
+    assert [r["_source_file"] for r in rows] == ["RDSP2604-c1", "RDSP2604-c2", "RDSP2604.dbc"]
+    original = rows[2]
+    assert (original["DT_INTER"], original["DT_SAIDA"]) == ("20260410", "20260412")
+    for row, k in zip(rows[:2], (1, 2)):
+        days = copies.shift(k, 1)
+        moved = lambda text: (dt.date.fromisoformat(text) - dt.timedelta(days=days)).strftime("%Y%m%d")
+        assert 1 <= days <= 28 and (row["DT_INTER"], row["DT_SAIDA"]) == (moved("2026-04-10"), moved("2026-04-12"))
+        assert row["DIAG_PRINC"] == "J18" and row["_source_row"] == 7
+    assert copies.shift(1, 1) != copies.shift(1, 2)                   # another seed moves the copies elsewhere
+    assert len({copies.shift(k, 1) for k in range(1, 40)}) > 20
+
+
+def test_the_plan_runs_every_seed_and_stops_starting_work_after_the_hour():
+    items = bench.plan_items("bp", seeds=3, sizes=(1, 5, 10))
+    assert [i["kind"] for i in items[:3]] == ["stream"] * 3
+    assert [(i["seed"], i["copies"]) for i in items[3:6]] == [(1, 1), (1, 5), (1, 10)]   # one whole curve first
+    assert len({i["run"] for i in items}) == len(items) and all(bench.checked(i["run"]) for i in items)
+
+
+def test_the_runner_stops_before_the_disks_fill_and_says_so():
+    full = {"minio-0": 50, "minio-1": 86}
+    assert bench.disk_problem(full) == "minio-1 is 86% full"
+    assert bench.disk_problem({"minio-0": 50}) is None
+    sent = []
+    bench.notify("hello", post=lambda text: sent.append(text))
+    assert sent == ["hello"]
+    bench.notify("quiet", post=None)                                  # without a token nothing is sent, nothing breaks
+
+
+def test_the_runner_reads_the_telegram_account_from_its_secret_only():
+    objects = bench.runner_objects(spark_image="r/spark:x", api_image="r/api:x", stop_new_at=1, kill_at=2)
+    container = objects[-1]["spec"]["template"]["spec"]["containers"][0]
+    assert dict(secretRef=dict(name="ops-bot-telegram", optional=True)) in container["envFrom"]
+
+
+def test_mean_and_spread_over_the_seeds():
+    assert bench.spread([10.0, 12.0, 14.0]) == dict(n=3, mean=12.0, std=2.0, values=[10.0, 12.0, 14.0])
+    assert bench.spread([5.0]) == dict(n=1, mean=5.0, std=None, values=[5.0])
+    assert bench.spread([]) is None
+
+
+def test_the_runner_in_the_cluster_may_only_touch_its_namespace():
+    objects = bench.runner_objects(spark_image="r/spark:x", api_image="r/api:x", stop_new_at=1, kill_at=2)
+    kinds = {o["kind"]: o for o in objects}
+    assert kinds["Role"]["metadata"]["namespace"] == "hospital-lake"
+    cluster = kinds["ClusterRole"]["rules"]
+    assert cluster == [dict(apiGroups=[""], resources=["nodes"], verbs=["get", "list"])]
+    assert not any("secrets" in r["resources"] for r in kinds["Role"]["rules"])
+    command = kinds["Job"]["spec"]["template"]["spec"]["containers"][0]["command"]
+    assert "plan" in command and command[command.index("--kill-at") + 1] == "2"

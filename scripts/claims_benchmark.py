@@ -3,6 +3,8 @@
     stream   a steady load of real stays with broken events; --restart-at kills the stream driver on the way,
              --lose-node-at deletes a machine with a Kafka broker, a MinIO drive and a Spark executor
     steps    the same stream at one rate after the other, to see where it stops keeping up
+    plan     everything with 3 seeds inside the cluster: the stream steps, then the batch on 1x, 5x and 10x copies
+             (launch starts it as a Job, so this computer may be switched off; fetch reads the results)
     batch    the whole history with several executor counts
     clean    remove everything a run created
 
@@ -20,6 +22,7 @@ import re
 import subprocess
 import time
 import urllib.parse
+import urllib.request
 from pathlib import Path
 
 import yaml
@@ -27,7 +30,11 @@ import yaml
 from scripts.k8s_tools import BIN, ROOT
 
 CLAIMS = ROOT / "infra/k8s/claims"
-OUTPUT = ROOT / "results/gke/claims-benchmark"
+OUTPUT = Path(os.environ.get("BENCH_OUTPUT") or ROOT / "results/gke/claims-benchmark")
+IN_CLUSTER = os.environ.get("BENCH_IN_CLUSTER") == "1"   # the runner Job: kubectl with its service account
+RESULTS = "claims-benchmark-results"                      # ConfigMap with the result of every run
+RUNNER = "claims-benchmark"
+COPY = "claims-copy-bench"
 NAMESPACE = "hospital-lake"
 STREAM, BATCH, LOAD, CLEAN = "claims-stream-bench", "claims-batch-bench", "stay-load", "stay-load-clean"
 LAKE = "s3a://warehouse/claims"
@@ -99,25 +106,125 @@ def _job(name, image, command):
                 spec=dict(backoffLimit=0, template=dict(metadata=dict(labels=dict(app=name)), spec=pod)))
 
 
-def load_job(run, *, api_image, rate, seconds, skip=0):
+def load_job(run, *, api_image, rate, seconds, skip=0, seed=0):
     return _job(LOAD, api_image, ["python", "-m", "generators.stay_replay.load", "--topic", topic(run), "--rate", str(rate),
-                                  "--seconds", str(seconds), "--skip", str(skip)])
+                                  "--seconds", str(seconds), "--skip", str(skip), "--seed", str(seed)])
 
 
 def wipe_job(run, *, api_image):
     return _job(CLEAN, api_image, ["python", "-c", WIPE, checked(run)])
 
 
-def batch_object(run, *, spark_image, executors, files):
+def batch_object(run, *, spark_image, executors, files, landing=None, replay=True):
     app = list(yaml.safe_load_all((CLAIMS / "batch.yaml").read_text(encoding="utf-8")))[-1]
     _relabel(app, BATCH)
     app["spec"].update(image=spark_image, arguments=["--suffix", "_" + checked(run), "--replay",
-                                                     f"{LAKE}/_bench/{run}/events"] + (["--files", files] if files else []))
+                                                     f"{LAKE}/_bench/{run}/events"] + (["--files", files] if files else [])
+                       + (["--landing", landing] if landing else []) + ([] if replay else ["--no-replay"]))
     app["spec"]["executor"]["instances"] = executors
     # The clock of the job starts when every executor is there, also when a machine has to be added first.
     app["spec"]["sparkConf"].update({"spark.scheduler.minRegisteredResourcesRatio": "1.0",
                                      "spark.scheduler.maxRegisteredResourcesWaitingTime": "900s"})
     return app
+
+
+def copy_object(run, *, spark_image, copies, seed):
+    app = list(yaml.safe_load_all((CLAIMS / "batch.yaml").read_text(encoding="utf-8")))[-1]
+    _relabel(app, COPY)
+    app["spec"].update(image=spark_image, mainApplicationFile="local:///opt/hospital-lake/spark/claims/copies.py",
+                       arguments=["--target", f"{LAKE}/_bench/{checked(run)}", "--copies", str(copies), "--seed", str(seed)])
+    app["spec"]["executor"]["instances"] = 4
+    return app
+
+
+def runner_objects(*, spark_image, api_image, stop_new_at, kill_at, seeds=3, extra=()):
+    """The Job that runs the plan inside the cluster, and the rights it needs: only in this namespace, no Secrets."""
+    meta = dict(name=RUNNER, namespace=NAMESPACE)
+    rules = [dict(apiGroups=[""], resources=["pods", "pods/log"], verbs=["get", "list", "watch", "delete"]),
+             dict(apiGroups=[""], resources=["pods/exec"], verbs=["create", "get"]),
+             dict(apiGroups=[""], resources=["pods/proxy", "services/proxy"], verbs=["get"]),
+             dict(apiGroups=[""], resources=["configmaps"], verbs=["get", "create", "patch"]),
+             dict(apiGroups=["batch"], resources=["jobs"], verbs=["get", "list", "watch", "create", "delete", "patch"]),
+             dict(apiGroups=["sparkoperator.k8s.io"], resources=["sparkapplications"],
+                  verbs=["get", "list", "watch", "create", "delete", "patch"]),
+             dict(apiGroups=["kafka.strimzi.io"], resources=["kafkatopics"],
+                  verbs=["get", "list", "watch", "create", "delete", "patch"])]
+    subject = [dict(kind="ServiceAccount", name=RUNNER, namespace=NAMESPACE)]
+    command = ["python3", "-m", "scripts.claims_benchmark", "plan", "--run", "bp", "--spark-image", spark_image,
+               "--api-image", api_image, "--stop-new-at", str(stop_new_at), "--kill-at", str(kill_at),
+               "--seeds", str(seeds), *extra]
+    pod = dict(serviceAccountName=RUNNER, restartPolicy="Never", volumes=[dict(name="tools", emptyDir={})],
+               initContainers=[dict(name="kubectl", image="bitnami/kubectl:latest",
+                                    command=["cp", "/opt/bitnami/kubectl/bin/kubectl", "/tools/kubectl"],
+                                    volumeMounts=[dict(name="tools", mountPath="/tools")])],
+               containers=[dict(name="plan", image=spark_image, command=command, workingDir="/opt/hospital-lake",
+                                env=[dict(name=k, value=v) for k, v in (("KUBECTL", "/tools/kubectl"), ("BENCH_IN_CLUSTER", "1"),
+                                                                       ("BENCH_OUTPUT", "/tmp/results"), ("PYTHONUNBUFFERED", "1"))],
+                                volumeMounts=[dict(name="tools", mountPath="/tools")],
+                                envFrom=[dict(secretRef=dict(name="ops-bot-telegram", optional=True))],
+                                resources=dict(requests=dict(cpu="100m", memory="256Mi"), limits=dict(memory="1Gi")))])
+    return [dict(apiVersion="v1", kind="ServiceAccount", metadata=meta),
+            dict(apiVersion="rbac.authorization.k8s.io/v1", kind="Role", metadata=meta, rules=rules),
+            dict(apiVersion="rbac.authorization.k8s.io/v1", kind="RoleBinding", metadata=meta, subjects=subject,
+                 roleRef=dict(apiGroup="rbac.authorization.k8s.io", kind="Role", name=RUNNER)),
+            dict(apiVersion="rbac.authorization.k8s.io/v1", kind="ClusterRole", metadata=dict(name="hospital-" + RUNNER),
+                 rules=[dict(apiGroups=[""], resources=["nodes"], verbs=["get", "list"])]),
+            dict(apiVersion="rbac.authorization.k8s.io/v1", kind="ClusterRoleBinding", metadata=dict(name="hospital-" + RUNNER),
+                 subjects=subject, roleRef=dict(apiGroup="rbac.authorization.k8s.io", kind="ClusterRole",
+                                                name="hospital-" + RUNNER)),
+            dict(apiVersion="batch/v1", kind="Job", metadata=meta,
+                 spec=dict(backoffLimit=0, activeDeadlineSeconds=max(600, int(kill_at - time.time()) + 1200),
+                           template=dict(metadata=dict(labels=dict(app=RUNNER)), spec=pod)))]
+
+
+def plan_items(prefix, *, seeds, sizes):
+    """The stream runs first; then one whole batch curve per seed, so a stop at the hour still leaves whole curves."""
+    items = [dict(kind="stream", seed=s, run=f"{prefix}s{s}") for s in range(1, seeds + 1)]
+    return items + [dict(kind="batch", seed=s, copies=c, run=f"{prefix}b{s}x{c}") for s in range(1, seeds + 1) for c in sizes]
+
+
+DISK_LIMIT = 85
+
+
+def disk_problem(used: dict) -> str | None:
+    """used: percent full per MinIO pod. The runner starts nothing more when a drive is past the limit."""
+    full = [f"{pod} is {used[pod]}% full" for pod in sorted(used) if used[pod] > DISK_LIMIT]
+    return full[0] if full else None
+
+
+def disks():
+    used = {}
+    for n in range(4):
+        out = kubectl("exec", f"minio-{n}", "--", "df", "-P", "/data")
+        used[f"minio-{n}"] = int(out.splitlines()[-1].split()[4].rstrip("%"))
+    return used
+
+
+def _telegram(text):
+    token, users = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(), os.environ.get("TELEGRAM_ALLOWED_USER_IDS", "")
+    for user in filter(None, (u.strip() for u in users.split(","))):
+        body = urllib.parse.urlencode(dict(chat_id=user, text=text)).encode()
+        urllib.request.urlopen(f"https://api.telegram.org/bot{token}/sendMessage", body, timeout=20).read()
+
+
+def notify(text, post=_telegram):
+    """A short message to the operators on Telegram; a failed message never stops the measurements."""
+    print(json.dumps(dict(message=text), ensure_ascii=False), flush=True)
+    if post is None or (post is _telegram and not os.environ.get("TELEGRAM_BOT_TOKEN")):
+        return
+    try:
+        post(text)
+    except Exception as error:                           # noqa: BLE001  the message is in the log anyway
+        print(json.dumps(dict(telegram_failed=str(error)[-200:])), flush=True)
+
+
+def spread(values):
+    values = [float(v) for v in values if v is not None]
+    if not values:
+        return None
+    mean = sum(values) / len(values)
+    std = (sum((v - mean) ** 2 for v in values) / (len(values) - 1)) ** 0.5 if len(values) > 1 else None
+    return dict(n=len(values), mean=round(mean, 1), std=std if std is None else round(std, 1), values=values)
 
 
 # checks -----------------------------------------------------------------------------------------------
@@ -172,7 +279,8 @@ def kubectl(*args, body=None, check=True, timeout=120, tries=6):
     config = os.environ.get("KUBECONFIG") or str(ROOT / "results/gke/kubeconfig")
     for attempt in range(tries):
         try:
-            done = subprocess.run([tool, "--kubeconfig", config, "-n", NAMESPACE, *args], input=body,
+            where = [] if IN_CLUSTER else ["--kubeconfig", config]
+            done = subprocess.run([tool, *where, "-n", NAMESPACE, *args], input=body,
                                   capture_output=True, encoding="utf-8", errors="replace", timeout=timeout)
         except subprocess.TimeoutExpired:
             if attempt + 1 == tries:
@@ -325,15 +433,15 @@ def stored(run):
     return clickhouse(f"SELECT uniqExact(kafka_partition, kafka_offset) n FROM hospital.stay_events_{run}")[0]["n"]
 
 
-def measure_steps(args):
+def measure_steps(args, run=None, seed=0):
     """The same stream at one rate after the other; each step starts when the one before is stored. The first step only
     warms the stream up and is left out of the trend."""
-    run, faults, sent, ends, steps = args.run, [], 0, {}, []
+    run, faults, sent, ends, steps = run or args.run, [], 0, {}, []
     described, app, _ = stream_objects(run, spark_image=args.spark_image, api_image=args.api_image, rate=1, seconds=1)
     start_stream(run, described, app)
     for number, rate in enumerate([args.rates[0], *args.rates]):
         kubectl("delete", "job", LOAD, "--ignore-not-found", "--wait")
-        apply(load_job(run, api_image=args.api_image, rate=rate, seconds=args.seconds, skip=sent))
+        apply(load_job(run, api_image=args.api_image, rate=rate, seconds=args.seconds, skip=sent, seed=seed))
         behind = []
         while not (status := get("job", LOAD).get("status", {})).get("succeeded"):
             if status.get("failed"):
@@ -347,7 +455,7 @@ def measure_steps(args):
         sent += load["sent"]
         faults += load["faults"]
         ends = {p: max(load["ends"].get(p, 0), ends.get(p, 0)) for p in {*ends, *load["ends"]}}
-        wait("the stream to store the step", lambda: stored(run) >= sum(ends.values()), 1800)
+        wait("the stream to store the step", lambda: stored(run) >= sum(ends.values()), 900)
         start, stop = load["began"], load["began"] + load["sending_seconds"] + 30
         steps.append(dict(warm_up=number == 0, rate=rate, sent=load["sent"], real_rate=round(load["sent"] / load["sending_seconds"], 1),
                           latency=latency(run, start, stop), largest_lag=max(behind, default=None),
@@ -366,8 +474,11 @@ def measure_steps(args):
         step["batches"] = len(part)
         for name in ("received", "plan_seconds", "judge_seconds", "store_seconds", "duration_seconds"):
             step["mean_" + name] = round(sum(p[name] for p in part) / max(1, len(part)), 1)
+        # events per second while a batch runs: what the stream can do when it never waits for input
+        step["busy_rate"] = round(sum(p["received"] for p in part) / max(0.1, sum(p["duration_seconds"] for p in part)), 1)
+        step["kept_up"] = step["drained_seconds"] <= 30
     checks = stream_result(run, dict(ends=ends, faults=faults, sent=sent, confirmed=sent))
-    return dict(run=run, seconds=args.seconds, steps=steps, checks=checks, problems=problems(checks))
+    return dict(run=run, seed=seed, seconds=args.seconds, steps=steps, checks=checks, problems=problems(checks))
 
 
 def measure_stream(args):
@@ -447,33 +558,138 @@ def measure_stream(args):
 # batch ------------------------------------------------------------------------------------------------
 
 
+def finished(name, timeout):
+    """Wait for a Spark job; (status, log of the driver)."""
+    seen = [0]
+
+    def ended():
+        app = get("sparkapplication", name).get("status", {})
+        seen[0] = max(seen[0], sum(v == "RUNNING" for v in app.get("executorState", {}).values()))
+        return app.get("applicationState", {}).get("state") in ("COMPLETED", "FAILED") and app
+
+    app = wait(name, ended, timeout, every=10)
+    log = kubectl("logs", name + "-driver", "--tail", "400")
+    if app["applicationState"]["state"] != "COMPLETED":
+        raise RuntimeError(f"{name} failed: " + log[-1500:])
+    return seen[0], log
+
+
+def batch_cell(run, *, spark_image, executors, files="", landing=None, replay=True, timeout=5400):
+    kubectl("delete", "sparkapplication", BATCH, "--ignore-not-found", "--wait")
+    apply(batch_object(run, spark_image=spark_image, executors=executors, files=files, landing=landing, replay=replay))
+    seen, log = finished(BATCH, timeout)
+    result = json.loads(next(l for l in reversed(log.splitlines()) if l.startswith('{"job": "claims_batch"')))
+    phases = {m[1].replace(f"_{run}", ""): float(m[2]) for m in re.finditer(
+        r"table=iceberg\.(\S+) output_rows=\d+ duration=([\d.]+)", log)}
+    return dict(run=run, files=files or "all", executors=executors, executors_seen=seen,
+                rows_per_second=round(result["bronze"] / result["seconds"]), **result, tables=phases)
+
+
+def copied(run, *, spark_image, copies, seed, timeout):
+    kubectl("delete", "sparkapplication", COPY, "--ignore-not-found", "--wait")
+    apply(copy_object(run, spark_image=spark_image, copies=copies, seed=seed))
+    _, log = finished(COPY, timeout)
+    return json.loads(next(l for l in reversed(log.splitlines()) if l.startswith('{"job": "claims_copies"')))
+
+
 def measure_batch(args):
     cells = []
     for number, (files, executors) in enumerate((f, e) for f in args.files for e in args.executors):
         run = checked(f"{args.run}x{number}")
-        kubectl("delete", "sparkapplication", BATCH, "--ignore-not-found", "--wait")
-        apply(batch_object(run, spark_image=args.spark_image, executors=executors, files=files))
-        seen = [0]
-
-        def ended():
-            app = get("sparkapplication", BATCH).get("status", {})
-            seen[0] = max(seen[0], sum(v == "RUNNING" for v in app.get("executorState", {}).values()))
-            return app.get("applicationState", {}).get("state") in ("COMPLETED", "FAILED") and app
-
-        app = wait("batch", ended, 5400, every=10)
-        log = kubectl("logs", BATCH + "-driver", "--tail", "400")
-        if app["applicationState"]["state"] != "COMPLETED":
-            raise RuntimeError(f"{run} failed: " + log[-1500:])
-        result = json.loads(next(l for l in reversed(log.splitlines()) if l.startswith('{"job": "claims_batch"')))
-        phases = {m[1].replace(f"_{run}", ""): float(m[2]) for m in re.finditer(
-            r"table=iceberg\.(\S+) output_rows=\d+ duration=([\d.]+)", log)}
-        cells.append(dict(run=run, files=files or "all", executors=executors, executors_seen=seen[0],
-                          rows_per_second=round(result["bronze"] / result["seconds"]), **result, tables=phases))
+        cells.append(batch_cell(run, spark_image=args.spark_image, executors=executors, files=files))
         say(**cells[-1])
         save(args.run, dict(cells=cells, images=[args.spark_image]))
         if not args.keep:
             clean(run, args.api_image)
     return dict(cells=cells, images=[args.spark_image], problems=[])
+
+
+def summary(results):
+    """Mean and standard deviation over the seeds: per rate for the stream, per size for the batch."""
+    stream = {}
+    for r in results["stream"]:
+        for step in r.get("steps", []):
+            if not step["warm_up"]:
+                stream.setdefault(step["rate"], []).append(step)
+    limits = [max([s["rate"] for s in r["steps"] if not s["warm_up"] and s["kept_up"]], default=0)
+              for r in results["stream"] if r.get("steps")]
+    batch = {}
+    for cell in results["batch"]:
+        if "seconds" in cell:
+            batch.setdefault(cell["copies"], []).append(cell)
+    return dict(
+        stream={str(rate): dict(p95_seconds=spread([s["latency"]["p95"] for s in steps if s["latency"]]),
+                                p50_seconds=spread([s["latency"]["p50"] for s in steps if s["latency"]]),
+                                busy_rate=spread([s["busy_rate"] for s in steps]),
+                                drained_seconds=spread([s["drained_seconds"] for s in steps]),
+                                kept_up=sum(s["kept_up"] for s in steps), runs=len(steps))
+                for rate, steps in sorted(stream.items())},
+        stream_highest_rate_kept_up=spread(limits),
+        batch={f"{copies}x": dict(rows=cells[0]["bronze"], seconds=spread([c["seconds"] for c in cells]),
+                                  rows_per_second=spread([c["rows_per_second"] for c in cells]),
+                                  **{phase: spread([c["tables"].get(name) for c in cells]) for phase, name in
+                                     (("bronze_seconds", "bronze.claims_raw"), ("silver_seconds", "silver.stays"))})
+               for copies, cells in sorted(batch.items())},
+        failed=[r for r in results["stream"] + results["batch"] if "error" in r])
+
+
+def plan(args):
+    """Everything, in order, until the hour to stop starting work; every run is removed again, also after an error."""
+    results, prefix, stop = dict(stream=[], batch=[], skipped=[]), args.run, None
+    items = plan_items(prefix, seeds=args.seeds, sizes=args.sizes)
+    notify(f"Benchmark bắt đầu: {len(items)} lần chạy (stream {args.seeds}, batch {len(items) - args.seeds}). "
+           f"Không chạy thêm sau {time.strftime('%H:%M', time.gmtime(args.stop_new_at + 7 * 3600))}, "
+           f"dừng hẳn lúc {time.strftime('%H:%M', time.gmtime(args.kill_at + 7 * 3600))} giờ VN.")
+    for item in items:
+        if stop is None and time.time() > args.stop_new_at:
+            stop = "hết giờ"
+        if stop is None:
+            try:
+                stop = disk_problem(disks())
+            except RuntimeError as error:
+                stop = "không đọc được ổ MinIO: " + str(error)[-200:]
+        if stop:
+            results["skipped"].append(item["run"])
+            continue
+        say(step="start", **item)
+        left = max(60, int(args.kill_at - time.time()))
+        try:
+            if item["kind"] == "stream":
+                outcome = measure_steps(args, run=item["run"], seed=item["seed"])
+            else:
+                copy = None
+                if item["copies"] > 1:
+                    copy = copied(item["run"], spark_image=args.spark_image, copies=item["copies"], seed=item["seed"],
+                                  timeout=left)
+                    left = max(60, int(args.kill_at - time.time()))
+                outcome = batch_cell(item["run"], spark_image=args.spark_image, executors=args.batch_executors,
+                                     landing=copy and f"{LAKE}/_bench/{item['run']}/rd", replay=False, timeout=left)
+                outcome.update(copies=item["copies"], seed=item["seed"], copy=copy)
+        except Exception as error:                       # recorded; the next run still starts clean
+            outcome = dict(item, error=f"{type(error).__name__}: {str(error)[-600:]}")
+        say(step="done", run=item["run"], error=outcome.get("error"), problems=outcome.get("problems"))
+        notify(f"{item['run']} ({item['kind']}, seed {item['seed']}"
+               + (f", {item['copies']}x" if item["kind"] == "batch" else "") + "): "
+               + (f"LỖI {outcome['error'][:300]}" if outcome.get("error") else
+                  f"{outcome['seconds']:.0f} s, {outcome['bronze']:,} dòng" if item["kind"] == "batch" else
+                  "PASS" if not outcome.get("problems") else f"SAI {outcome['problems'][:2]}"))
+        results[item["kind"]].append(outcome)
+        try:
+            clean(item["run"], args.api_image)
+        except Exception as error:
+            say(step="cleaning failed", run=item["run"], error=str(error)[-400:])
+        save(prefix, dict(results, summary=summary(results), finished=False))
+    if stop:
+        notify(f"Dừng sớm: {stop}. Bỏ qua {len(results['skipped'])} lần chạy.")
+    report = dict(results, summary=summary(results), finished=True, images=[args.spark_image, args.api_image])
+    done = report["summary"]
+    notify("Benchmark xong. Batch (giây, trung bình ± lệch): " + ", ".join(
+        f"{size}: {v['seconds']['mean']} ± {v['seconds']['std']}" for size, v in done["batch"].items())
+        + f". Stream theo kịp tới: {(done['stream_highest_rate_kept_up'] or {}).get('values')} sự kiện/giây."
+        + f" Lỗi: {len(done['failed'])}.")
+    report["problems"] = [f"{r['run']}: {p}" for r in results["stream"] for p in r.get("problems", [])] + \
+        [f"{r['run']}: {r['error']}" for r in report["summary"]["failed"]]
+    return report
 
 
 # clean ------------------------------------------------------------------------------------------------
@@ -499,7 +715,7 @@ documents.drop()
 def clean(run, api_image=None):
     checked(run)
     if get("sparkapplications")["items"]:
-        kubectl("delete", "sparkapplication", STREAM, BATCH, "--ignore-not-found", "--wait")
+        kubectl("delete", "sparkapplication", STREAM, BATCH, COPY, "--ignore-not-found", "--wait")
     kubectl("delete", "job", LOAD, "--ignore-not-found", "--wait")
     kubectl("delete", "kafkatopic", topic(run), "--ignore-not-found", "--wait")
     clickhouse(f"DROP TABLE IF EXISTS hospital.stay_events_{run}")
@@ -517,11 +733,37 @@ def clean(run, api_image=None):
 def save(run, report):
     OUTPUT.mkdir(parents=True, exist_ok=True)
     (OUTPUT / f"{run}.json").write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
+    if IN_CLUSTER:                                        # the pod's files go with the pod
+        data = json.dumps({k: v for k, v in report.items() if k != "checks"}, separators=(",", ":"))
+        try:
+            kubectl("patch", "configmap", RESULTS, "--type", "merge", "-p", json.dumps(dict(data={f"{run}.json": data})))
+        except RuntimeError:
+            apply(dict(apiVersion="v1", kind="ConfigMap", metadata=dict(name=RESULTS, namespace=NAMESPACE),
+                       data={f"{run}.json": data}))
+
+
+def launch(args):
+    extra = ["--run", args.run, "--sizes", *map(str, args.sizes), "--rates", *map(str, args.rates),
+             "--seconds", str(args.seconds), "--batch-executors", str(args.batch_executors)]
+    *rights, job = runner_objects(spark_image=args.spark_image, api_image=args.api_image, stop_new_at=args.stop_new_at,
+                                  kill_at=args.kill_at, seeds=args.seeds, extra=extra)
+    apply(*rights)
+    kubectl("delete", "job", RUNNER, "--ignore-not-found", "--wait")
+    apply(job)
+    say(step="launched", job=RUNNER, follow=f"kubectl -n {NAMESPACE} logs -f job/{RUNNER}")
+
+
+def fetch(args):
+    data = get("configmap", RESULTS)["data"]
+    OUTPUT.mkdir(parents=True, exist_ok=True)
+    for name, text in data.items():
+        (OUTPUT / name).write_text(json.dumps(json.loads(text), indent=1) + "\n", encoding="utf-8")
+    say(fetched=sorted(data), folder=str(OUTPUT))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=("stream", "steps", "batch", "clean", "victim"))
+    parser.add_argument("action", choices=("stream", "steps", "batch", "plan", "launch", "fetch", "clean", "victim"))
     parser.add_argument("--run", default="b1")
     parser.add_argument("--spark-image")
     parser.add_argument("--api-image")
@@ -534,6 +776,11 @@ def main():
     parser.add_argument("--executors", type=int, nargs="+", default=[2, 4])
     parser.add_argument("--files", nargs="+", default=["SP-2025-*.parquet", ""])
     parser.add_argument("--keep", action="store_true", help="batch: leave the tables for a look")
+    parser.add_argument("--seeds", type=int, default=3)
+    parser.add_argument("--sizes", type=int, nargs="+", default=[1, 5, 10], help="plan: copies of the data")
+    parser.add_argument("--batch-executors", type=int, default=4)
+    parser.add_argument("--stop-new-at", type=float, default=0, help="plan: no new run after this time (Unix seconds)")
+    parser.add_argument("--kill-at", type=float, default=0, help="plan: a run still going at this time is stopped")
     args = parser.parse_args()
     checked(args.run)
     if args.action == "victim":
@@ -541,11 +788,17 @@ def main():
         return say(victim=victim(nodes), pods=nodes[victim(nodes)]["pods"])
     if args.action == "clean":
         return clean(args.run, args.api_image)
+    if args.action == "fetch":
+        return fetch(args)
+    if args.action in ("plan", "launch") and not args.stop_new_at < args.kill_at:
+        parser.error("plan needs --stop-new-at before --kill-at")
     if not (args.spark_image and args.api_image):
         parser.error("name the images: --spark-image and --api-image")
     if args.restart_at and args.lose_node_at or max(args.restart_at, args.lose_node_at) >= args.seconds:
         parser.error("one interruption, inside the load")
-    report = dict(stream=measure_stream, steps=measure_steps, batch=measure_batch)[args.action](args)
+    if args.action == "launch":
+        return launch(args)
+    report = dict(stream=measure_stream, steps=measure_steps, batch=measure_batch, plan=plan)[args.action](args)
     save(args.run, report)
     say(result="PASS" if not report["problems"] else "FAIL", problems=report["problems"],
         **{k: report[k] for k in ("latency", "interrupted", "catch_up_seconds") if k in report})

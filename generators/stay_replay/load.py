@@ -22,12 +22,13 @@ from generators.stay_replay.sender import FAULTS, LATE_AFTER, broken, envelope
 Message = tuple[str, str, str | None, str | None]           # key, value, expected answer, kind of fault
 
 
-def messages(load: Callable, first: dt.date, fault_every: int = 100) -> Iterator[Message]:
+def messages(load: Callable, first: dt.date, fault_every: int = 100, seed: int = 0) -> Iterator[Message]:
     """Every real event once; after each `fault_every` of them one broken event. The first event of a day is held back
     and sent days later, as the late one."""
     day, sent, number, held, recent = first, 0, 0, [], {}
     while rows := load(day):
-        rows = sorted(rows, key=lambda r: (hashlib.sha1(r[1].encode()).digest(), r[0]))
+        salt = f"{seed}:" if seed else ""                 # seed 0: the order of the website's sender
+        rows = sorted(rows, key=lambda r: (hashlib.sha1((salt + r[1]).encode()).digest(), r[0]))
         events = [envelope(kind, day, json.loads(payload)) for kind, _, payload in rows]
         held.append((day, events[0]))
         for event in events[1:]:
@@ -65,6 +66,7 @@ def main() -> int:
     parser.add_argument("--topic", required=True)
     parser.add_argument("--rate", type=float, default=100)
     parser.add_argument("--seconds", type=int, default=1800)
+    parser.add_argument("--seed", type=int, default=0, help="another seed sends the same events in another order")
     parser.add_argument("--skip", type=int, default=0, help="events an earlier step of the same run has sent")
     parser.add_argument("--first", type=dt.date.fromisoformat, default=dt.date(2026, 4, 1))
     args = parser.parse_args()
@@ -77,7 +79,8 @@ def main() -> int:
     producer = KafkaProducer(bootstrap_servers=os.environ["KAFKA_BOOTSTRAP_SERVERS"].split(","), acks="all",
                              retries=1000, linger_ms=20, delivery_timeout_ms=600_000, request_timeout_ms=30_000,
                              max_in_flight_requests_per_connection=1, enable_idempotence=True)
-    source = messages(replay_days(os.environ.get("REPLAY_URI", "s3a://warehouse/claims/_replay/events")), args.first)
+    source = messages(replay_days(os.environ.get("REPLAY_URI", "s3a://warehouse/claims/_replay/events")), args.first,
+                      seed=args.seed)
     source = itertools.islice(source, args.skip, None)
     limit, sent, confirmed, failed = int(args.rate * args.seconds), 0, [0], []
     ends: dict[int, int] = {}

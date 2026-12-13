@@ -170,7 +170,7 @@ def gold(spark, stays, split, *, suffix="", offsets=None):
          ["day", "specialty"], suffix=suffix)            # last: the website adds the stream to this one
 
 
-def run(spark, landing: str, target: str, split, last, *, files="", suffix="") -> dict:
+def run(spark, landing: str, target: str, split, last, *, files="", suffix="", replayed=True) -> dict:
     from pyspark.sql import functions as F
 
     for layer in ("bronze", "silver", "gold"):
@@ -187,6 +187,8 @@ def run(spark, landing: str, target: str, split, last, *, files="", suffix="") -
     save(spark, source_quality(raw), "quality", ["source_file", "reason"], suffix=suffix)
     save(spark, spark.read.parquet(landing.rstrip("/").rsplit("/", 1)[0] + "/names.parquet"), "names", ["kind", "code"],
          suffix=suffix)
+    if not replayed:                                     # a measurement of the batch layer alone
+        return result
     (replay(raw, split, last).repartition(8, "day").sortWithinPartitions("day", "event_type", F.xxhash64("stay_id"))
      .write.mode("overwrite").partitionBy("day").option("compression", "zstd").parquet(target))
     result["replayed_events"] = spark.read.parquet(target).count()
@@ -200,6 +202,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--split", type=dt.date.fromisoformat, default=SPLIT)
     parser.add_argument("--last", type=dt.date.fromisoformat, default=LAST_REPLAYED)
     parser.add_argument("--files", default="", help="only these files of the landing folder, e.g. SP-2025-*.parquet")
+    parser.add_argument("--no-replay", action="store_true", help="measurements: skip the events of the stream")
     parser.add_argument("--suffix", default="", help="write to tables with this ending, beside the real ones")
     args = parser.parse_args(argv)
     if (args.suffix or args.files) and (args.replay == REPLAY or not args.suffix):
@@ -211,7 +214,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         started = time.monotonic()
         summary = run(spark, args.landing, args.replay, args.split, args.last, files=args.files,
-                      suffix=args.suffix)
+                      suffix=args.suffix, replayed=not args.no_replay)
         print(json.dumps(dict(job="claims_batch", **summary, seconds=round(time.monotonic() - started, 1))), flush=True)
     finally:
         spark.stop()
