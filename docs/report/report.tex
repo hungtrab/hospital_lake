@@ -389,6 +389,20 @@ the fault ledger with the outcome in ClickHouse by Kafka partition and offset.
 If Spark gives a wrong reason, the check fails.
 \end{itemize}
 
+Figure~\ref{fig:shotmon} shows the Pipeline Monitoring dashboard while the stream
+benchmark of Section~\ref{sec:streambench} ran next to the live system. The three
+benchmark runs appear as new executor pods at about 05:20, 05:40 and 06:00 UTC;
+the live stream kept its lag below 5 events and its micro-batches mostly between
+8 and 15\,s during all three.
+
+\begin{figure}[H]
+  \centering\includegraphics[width=\linewidth]{shot-grafana-monitoring.jpg}
+  \caption{Grafana \emph{Pipeline Monitoring}, 13 December 2026, 05:00--06:30 UTC:
+  Kafka lag and arrivals of the live topic, micro-batch duration, rows per second,
+  whether the stream and Kafka answer, and memory and CPU of every stream pod.}
+  \label{fig:shotmon}
+\end{figure}
+
 \subsection{Testing}
 85 unit test functions (pytest, with a local Spark session for the
 transformations) cover the rules, the batch and stream jobs, the fold, the
@@ -405,6 +419,33 @@ history), \emph{Live} (the latest events and the events of one stay),
 of each step), \emph{Bad data} (fault ledger against outcomes), \emph{History}
 (months, specialties, diagnoses and hospitals from Gold), \emph{Data} (read-only
 SQL on Trino, ClickHouse and MongoDB) and \emph{Long stay}.
+Figure~\ref{fig:shotweb} shows the Overview page; Figures~\ref{fig:shotrt}
+and~\ref{fig:shothist} show the Grafana dashboards for the speed and the batch
+layer. All values come from the pipeline tables; none are typed in.
+
+\begin{figure}[H]
+  \centering\includegraphics[width=\linewidth]{shot-web-overview.jpg}
+  \caption{Website, Overview page, 13 December 2026. The dashed line marks where
+  the batch history ends and the stream begins (8 April 2026, after the fold);
+  the strip at the top shows the latest events, red for rejected ones.}
+  \label{fig:shotweb}
+\end{figure}
+
+\begin{figure}[H]
+  \centering\includegraphics[width=\linewidth]{shot-grafana-realtime.jpg}
+  \caption{Grafana \emph{Realtime Operations} (ClickHouse): events of the last
+  hour by outcome, delay from sender to ClickHouse, newest events and the reasons
+  for rejection.}
+  \label{fig:shotrt}
+\end{figure}
+
+\begin{figure}[H]
+  \centering\includegraphics[width=\linewidth]{shot-grafana-historical.jpg}
+  \caption{Grafana \emph{Historical Analytics} (Trino on the Gold tables): stays
+  per month, mean length of stay, people in hospital per day, share of deaths,
+  stays by disease group and the source rows set aside by Silver.}
+  \label{fig:shothist}
+\end{figure}
 
 The long stay page uses a multilayer perceptron trained with Spark MLlib
 (\code{spark/claims/\allowbreak model.py}) to estimate whether a stay will last more than three
@@ -476,6 +517,33 @@ Kafka, Bronze and ClickHouse held the same records per partition with consecutiv
 offsets, Silver held 163{,}546 counted events, and all 1{,}460 broken events got
 their expected outcome (181 duplicates skipped, 1{,}273 records rejected, 7 late
 events counted).
+
+\paragraph{Where the time and the resources go.} Table~\ref{tab:streamparts}
+splits a micro-batch into its three parts, as reported by the job. A batch at
+400 events/s holds nine times the events of a batch at 50 events/s but takes only
+1\,s longer. Prometheus shows the same picture for resources: over the three
+runs each executor used at most 0.6 of its 2 cores (0.32--0.43 on average) and at
+most 1.6\,GiB of memory; the driver peaked at 1.2 cores and 2.0\,GiB. The stream
+is bound by the fixed cost of each batch, not by CPU, so more executors would not
+lower the latency at these rates; a shorter trigger or fewer writes per batch
+would.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}rrrrrrr@{}}
+\toprule
+Events/s & Events/batch & Batch (s) & Plan (s) & Validate (s) & Write (s) & Largest lag \\ \midrule
+50 & 341 & 6.6 & 1.6 & 2.3 & 2.6 & 757 \\
+100 & 740 & 7.0 & 1.6 & 2.4 & 2.8 & 2{,}794 \\
+200 & 1{,}210 & 5.8 & 1.3 & 2.0 & 2.4 & 2{,}923 \\
+300 & 1{,}939 & 6.2 & 1.4 & 2.2 & 2.3 & 4{,}616 \\
+400 & 3{,}005 & 7.6 & 1.5 & 2.8 & 3.0 & 8{,}017 \\
+\bottomrule
+\end{tabular}
+\caption{Parts of a micro-batch by rate, mean over three seeds. Largest lag is
+the most events waiting in Kafka during the step; it always returned to zero.}
+\label{tab:streamparts}
+\end{table}
 
 \subsection{Batch with more data}\label{sec:batchbench}
 To measure larger data than the state produces, a Spark job copies the real
