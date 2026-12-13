@@ -48,7 +48,8 @@ Kubernetes cluster of two-core machines. The speed layer kept up at every tested
 rate up to 400 events per second, 2{,}000 times the real rate, with a median
 latency of about 10\,s that is set by the fixed cost of a micro-batch and not by
 the load. The batch layer scaled linearly to 52 million rows, and every one of
-1{,}460 deliberately broken events received its expected outcome. We report five
+1{,}460 deliberately broken events received its expected outcome. A crash of the
+stream and the loss of a machine under load lost and duplicated no event. We report five
 lessons on counting across layers, small files, Spark performance, data quality
 and fault tolerance.
 \end{abstract}
@@ -743,11 +744,52 @@ Iceberg reads only the columns they need.
 On small data more executors did not help: on 0.76 million rows, two and four
 executors both took 265\,s, and on 2.25 million rows they took 276\,s and 352\,s.
 
-\subsection{Failure of a machine}
-\pending{To be measured on the current pipeline: remove one virtual machine while
-events are flowing, record the recovery time, and check that Kafka, Bronze and
-ClickHouse still hold every record exactly once. The stays topic has had three
-replicas since 13 December (Lesson~5), which this test requires.}
+\subsection{Failures under load}\label{sec:failbench}
+Two failures were injected while the load generator sent 100 events per second
+for 900\,s to a copy of the stream, each about 300\,s into the run. A \emph{stream
+crash} kills the driver of the stream at once, without the grace period in which
+Spark could stop cleanly; it was repeated three times. A \emph{machine loss}
+deletes a whole virtual machine through the cloud provider; the machine was
+chosen to hold a Kafka broker, a MinIO drive and an executor, and no service with
+a single replica. Each run was checked as in Section~\ref{sec:streambench}. We
+report how long the stream wrote nothing, when the median latency of newly sent
+events returned to within 1.5 times its value before the failure, and the
+longest time any event waited.
+
+\begin{table}[t]
+\centering\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+ & Stream & Machine \\
+ & crash & loss \\ \midrule
+Runs & 3 & 1 \\
+No writes (s) & 177 $\pm$ 4 & 31 \\
+Latency normal after (s) & 267 $\pm$ 12 & 80 \\
+Longest wait (s) & 219 $\pm$ 3 & 92 \\
+Median latency before (s) & 14.1 & 13.9 \\
+Median latency after (s) & 15.1 & 15.0 \\
+Events lost / twice & 0 / 0 & 0 / 0 \\
+Right outcome & 795/795 & 795/795 \\
+\bottomrule
+\end{tabular}
+\caption{Failures injected at 100 events per second. Stream crash: mean and
+standard deviation over three runs. Right outcome: deliberately broken events
+that received their expected outcome.}\label{tab:failures}
+\end{table}
+
+Table~\ref{tab:failures} shows the results. Every run was correct: Kafka, Bronze
+and ClickHouse held the same records per partition, 90{,}000 in all, with
+consecutive offsets, and the load generator had no failed write. After a stream crash the
+Spark Operator started a new driver within seconds, but the stream wrote nothing
+for about three minutes, the time to start a new driver and its executors and to
+read the checkpoint; it then repeated the unfinished micro-batch without writing
+any record twice. The machine loss cost less. Kubernetes noticed the lost machine
+after about 60\,s; Kafka ran on two of three brokers for about five minutes and
+MinIO on three of four drives for about two and a half, while writes continued because two
+replicas still acknowledged each one. The cloud provider recreated the machine,
+and all parts were back after 379\,s. The measured stream had no executor on the
+lost machine; the live stream lost one, continued on the other and recovered it.
+Afterwards the Gold tables were unchanged and the website answered normally.
 
 %======================================================================
 \section{Lessons Learned}\label{sec:lessons}
@@ -924,13 +966,15 @@ Errors inserted on purpose, with a known answer, are the most direct test of a
 validation path. Sharing one set of rules between the layers keeps them from
 disagreeing about what is valid.
 
-\lesson{5}{Replication protects only what is replicated (Fault Tolerance, Monitoring and Debugging)}
+\lesson{5}{Fault tolerance has to be tested, not assumed (Fault Tolerance, Monitoring and Debugging)}
 \lpart{Problem Description}
 Kafka runs three brokers, and the topics of the earlier version had three
 replicas. The topic of the new pipeline was created with a single replica.
 Nothing failed, so nothing showed it. Had the machine holding a partition been
 lost, that part of the stream would have stopped until the machine returned, and
-the events stored on it would have been at risk. Figure~\ref{fig:lreplicas} shows the two layouts.
+the events stored on it would have been at risk. We also did not know how long
+a crashed stream needs to resume, or whether it writes rows twice when it repeats
+a micro-batch. Figure~\ref{fig:lreplicas} shows the two layouts of the topic.
 
 \begin{figure}[t]
 \centering
@@ -941,7 +985,9 @@ the events stored on it would have been at risk. Figure~\ref{fig:lreplicas} show
 \lpart{Approaches Tried}
 Recreating the topic with three replicas is simple, but it deletes the events in
 the topic and invalidates the offsets that the fold stores in Gold (Lesson~1). We
-therefore reassigned the partitions of the running topic.
+therefore reassigned the partitions of the running topic. Our first crash test
+deleted the driver pod normally, but Kubernetes then gives Spark time to stop the
+query cleanly, which is not a crash; the final tests kill it at once.
 
 \lpart{Final Solution}
 We found the gap while preparing the machine failure test. On 13 December,
@@ -953,12 +999,17 @@ Cassandra~\cite{lakshman2009cassandra}, durability now comes from storing each
 partition on $N=3$ nodes and acknowledging a write once $W=2$ of them hold it. To
 see the failures that do happen, the alerting bot reports any part that stays
 down for three minutes, with its impact and a restart button.
+Section~\ref{sec:failbench} tests both failures under load. When a machine with a
+broker, a drive and an executor was deleted, the stream paused for at most 31\,s
+and no write failed; after a crash of the stream, it wrote nothing for
+$177\pm4$\,s. No event was lost or counted twice in any run.
 
 \lpart{Key Takeaways}
 Replication has to be checked for every new topic and table, not only for the
-cluster as a whole. Writing the expected configuration down as a test keeps it
-from drifting back. An alert is most useful when it says what users notice and
-whether data is lost.
+cluster as a whole, and writing the expected configuration down as a test keeps
+it from drifting back. A failure test must inject a real failure and check the
+data afterwards, not only that the parts came back. In our system the slowest
+part of recovery is restarting the Spark application, not Kafka or storage.
 
 %======================================================================
 \section{Related Work}\label{sec:related}
@@ -995,8 +1046,10 @@ live and the historical queries.
 \subsection{Limitations}\label{sec:limits}
 The serving services are the weakest part of the system. ClickHouse, MongoDB,
 Trino and the Iceberg catalog each run as a single replica, so the loss of one of
-them interrupts the website until Kubernetes restarts it, and the failure of a
-whole machine has not yet been tested on the current pipeline. The measurements
+them interrupts the website until Kubernetes restarts it; the machine chosen for
+the failure test deliberately held none of them. A crashed stream needs about
+three minutes to resume, and the machine loss was run once, on one machine.
+The measurements
 ran on a cluster shared with the live system, so other load may have affected
 single runs, and the limit of the speed layer lies above 400 events per second and
 was not found. The batch layer still validates its data twice in Silver
@@ -1014,9 +1067,10 @@ fold joins the two so that no event is counted twice. The measurements support t
 design. The speed layer kept up at 400 events per second in three of three runs
 with a median latency of about 10\,s set by the fixed cost of a micro-batch rather
 than by the load; the batch layer grew linearly to 52 million rows; and every
-deliberately broken event was caught with the right reason. The main open tasks
-are to remove the repeated validation in Silver, to repeat the machine failure
-test on the current pipeline and to replicate the serving services.
+deliberately broken event was caught with the right reason; a stream crash and
+a machine loss under load lost and duplicated no event. The main open tasks are
+to remove the repeated validation in Silver, to shorten the restart of the stream
+and to replicate the serving services.
 
 \begin{thebibliography}{99}\small
 \bibitem{datasus} Ministério da Saúde, DATASUS. Sistema de Informações
