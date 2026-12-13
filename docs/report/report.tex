@@ -47,9 +47,9 @@ Kubernetes cluster of two-core machines. The speed layer kept up at every tested
 rate up to 400 events per second, 2{,}000 times the real rate, with a median
 latency of about 10\,s that is set by the fixed cost of a micro-batch and not by
 the load. The batch layer scaled linearly to 52 million rows, and every one of
-1{,}460 deliberately broken events received its expected outcome. We report six
-lessons on counting across layers, small files, Spark performance, data quality,
-replication and privacy.
+1{,}460 deliberately broken events received its expected outcome. We report five
+lessons on counting across layers, small files, Spark performance, data quality
+and fault tolerance.
 \end{abstract}
 \noindent\textbf{Keywords:} Lambda architecture, data lakehouse, Apache Iceberg,
 stream processing, Apache Kafka, Apache Spark, healthcare data, Kubernetes.
@@ -92,7 +92,7 @@ visible (Section~\ref{sec:speed});
 \item an evaluation on 5.2 million real hospital stays, with three seeds per
 configuration and a check of correctness after every run
 (Section~\ref{sec:eval});
-\item six lessons learned while building and measuring the system
+\item five lessons learned while building and measuring the system
 (Section~\ref{sec:lessons}).
 \end{itemize}
 
@@ -189,7 +189,7 @@ procedure, the days in intensive care, the cost and the reason for discharge,
 including death.
 
 The files also contain birth dates, postcodes, home towns, skin colour and claim
-and tax numbers. These columns are never read (Lesson~6). Age is kept in years
+and tax numbers. The landing job never reads these columns. Age is kept in years
 and the diagnosis as its ICD-10 code.
 
 \subsection{Suitability for big data}
@@ -956,30 +956,6 @@ Replication has to be checked for every new topic and table, not only for the
 cluster as a whole. Writing the expected configuration down as a test keeps it
 from drifting back. An alert is most useful when it says what users notice and
 whether data is lost.
-
-\lesson{6}{Keep personal data out of the platform (Security and Governance)}
-\lpart{Problem Description}
-The source files are de-identified, but they still contain birth dates,
-postcodes, home towns, skin colour and claim and tax numbers. Every column that
-enters Bronze is copied onward, into Silver, into backups and possibly onto team
-members' computers, and combined these columns could single out a patient.
-
-\lpart{Approaches Tried}
-One option was to load every column and hide the sensitive ones in the website.
-The columns would then remain in the lakehouse, open to anyone with SQL access.
-We chose instead never to read them.
-
-\lpart{Final Solution}
-The landing job reads only the columns we need; age is kept in years and the
-diagnosis as its code. The files are downloaded inside the cluster, so no source
-file is stored on a laptop. Passwords are kept in Kubernetes secrets and outside
-version control, the website requires a login over HTTPS, and the SQL page
-connects with read-only database accounts.
-
-\lpart{Key Takeaways}
-The decision about which columns enter the platform belongs at ingestion, where it
-is made once for every later step. Credentials stay out of the repository, and
-read-only access is enforced by the database account, not only by the website.
 
 %======================================================================
 \section{Related Work}\label{sec:related}
