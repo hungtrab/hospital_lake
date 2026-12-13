@@ -30,9 +30,10 @@ of Science and Technology\\ \normalsize Lecturer: Dr.\ Tran Viet Trung}
 \begin{@twocolumnfalse}
 \maketitle
 \begin{abstract}
-Hospital teams need two kinds of answers from the same data: what is happening
-now, such as how many patients are in hospital, and what has happened over
-months, such as how long patients stay. The first requires low latency; the
+A health office that coordinates the hospitals of a region needs two kinds of
+answers from the same data: what is happening now, such as how many patients are
+in its hospitals, and what has happened over months, such as how long patients
+stay. The first requires low latency; the
 second requires complete and correct history that can be recomputed when a rule
 changes. We present HospitalLake, a system that serves both from one storage
 layer. HospitalLake follows the Lambda architecture: a batch layer built on
@@ -59,12 +60,14 @@ stream processing, Apache Kafka, Apache Spark, healthcare data, Kubernetes.
 
 %======================================================================
 \section{Introduction}
-Health systems struggle to keep up with demand. Bach Mai Hospital in Hanoi
-reported 123\,\% bed occupancy and more than 263{,}000 hospital stays in
-2025~\cite{bachmai2025}. To plan beds and staff, a hospital team asks four
-questions every day: (Q1) how many patients are in hospital today, (Q2) which
-specialties have the most patients, (Q3) whether admissions are increasing, and
-(Q4) how long patients stay.
+Health systems struggle to keep up with demand, and the hospitals of a region
+share their specialists, beds and ambulances. In São Paulo state, Brazil, 636
+public hospitals report every stay to one national system, about 255{,}000 stays
+a month~\cite{datasus}. To move patients, beds and staff between these
+hospitals, a state health office asks four questions every day: (Q1) how many
+patients are in the state's hospitals today, (Q2) which specialties have the
+most patients, (Q3) whether admissions are increasing, and (Q4) how long
+patients stay.
 
 These questions place two different demands on a data system. Q1 and Q2 concern
 the present and need data that is minutes old. Q3 and Q4 concern history: they
@@ -225,7 +228,7 @@ late. In our history 92{,}887 source rows must be set aside with a reason
 show what it set aside.
 
 \subsection{Scenario and scope}\label{sec:scenario}
-We simulate a hospital information system that starts on 1 April 2026, the
+We simulate a state-wide information system that starts on 1 April 2026, the
 initial split. Stays admitted before that day are history and are loaded by the
 batch layer. Admissions and discharges from April to June 2026 arrive as events,
 in date order, through the speed layer. A patient admitted on 30 March is still
@@ -1016,8 +1019,6 @@ are to remove the repeated validation in Silver, to repeat the machine failure
 test on the current pipeline and to replicate the serving services.
 
 \begin{thebibliography}{99}\small
-\bibitem{bachmai2025} Bach Mai Hospital. 2025 annual activity review, February
-2026. \url{https://bachmai.gov.vn}
 \bibitem{datasus} Ministério da Saúde, DATASUS. Sistema de Informações
 Hospitalares do SUS (SIH/SUS), reduced AIH files (RD).
 \url{https://datasus.saude.gov.br/transferencia-de-arquivos/}
