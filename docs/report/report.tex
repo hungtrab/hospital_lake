@@ -10,6 +10,10 @@
 \setlist{itemsep=1pt,topsep=3pt,leftmargin=*}
 \graphicspath{{figures/}}
 \setlength{\emergencystretch}{3em}
+% Let a page hold more floats, so each figure stays near the text about it.
+\renewcommand{\topfraction}{0.9}\renewcommand{\bottomfraction}{0.6}\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.75}\renewcommand{\dbltopfraction}{0.9}\renewcommand{\dblfloatpagefraction}{0.75}
+\setcounter{topnumber}{3}\setcounter{bottomnumber}{2}\setcounter{totalnumber}{5}\setcounter{dbltopnumber}{3}
 \theoremstyle{definition}
 \newtheorem{definition}{Definition}
 % One lesson in the structure required by the course guidelines.
@@ -63,12 +67,12 @@ In São Paulo state, Brazil, 636 public hospitals report every hospital stay to
 one national system, about 255{,}000 stays a month~\cite{datasus}. A state health
 office that moves patients, beds and staff between these hospitals asks four
 questions every day:
-\begin{itemize}
-\item[(Q1)] How many patients are in the state's hospitals today?
-\item[(Q2)] Which specialties have the most patients?
-\item[(Q3)] Are admissions increasing over the months?
-\item[(Q4)] How long do patients stay?
-\end{itemize}
+\begin{enumerate}[label=(Q\arabic*),leftmargin=3em,labelsep=0.5em]
+\item How many patients are in the state's hospitals today?
+\item Which specialties have the most patients?
+\item Are admissions increasing over the months?
+\item How long do patients stay?
+\end{enumerate}
 
 \paragraph{Why this is hard}
 Q1 and Q2 are about \emph{now}: the answer must change within seconds of an
@@ -147,7 +151,7 @@ directly, such as admissions per day and specialty.
 
 The remaining terms are summarised in Table~\ref{tab:terms}.
 
-\begin{table}[t]
+\begin{table}[!htb]
 \centering\small
 \begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}p{1.9cm}X@{}}
 \toprule
@@ -183,11 +187,50 @@ September 2026: 5{,}200{,}350 records from 636 hospitals. For each stay we use t
 hospital and specialty, the patient's age and sex, whether the admission was
 urgent, the dates of admission and discharge, the diagnosis (ICD-10), the main
 procedure, the days in intensive care, the cost and the reason for discharge,
-including death.
+including death. Table~\ref{tab:raw} shows two records as published: every
+value is a code or a text, and Silver turns them into types and names
+(Section~\ref{sec:batch}).
+
+\begin{table}[!htb]
+\centering\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Source column & Record A & Record B \\ \midrule
+\texttt{CNES} hospital & 2077396 & 7544529 \\
+\texttt{ESPEC} ward type & 02 obstetrics & 03 internal med. \\
+\texttt{CAR\_INT} admission & 02 urgent & 02 urgent \\
+\texttt{SEXO}, \texttt{IDADE} & 3 female, 30 & 1 male, 70 \\
+\texttt{DT\_INTER} admitted & 20250319 & 20250330 \\
+\texttt{DT\_SAIDA} discharged & 20250321 & 20250330 \\
+\texttt{DIAG\_PRINC} ICD-10 & O800 delivery & J180 pneumonia \\
+\texttt{PROC\_REA} procedure & 0310010047 & 0303140151 \\
+\texttt{UTI\_MES\_TO} ICU days & 0 & 1 \\
+\texttt{VAL\_TOT} cost (R\$) & 791.69 & 1182.42 \\
+\texttt{COBRANCA} ending & 62 home & 43 death \\
+\texttt{MORTE} died & 0 & 1 \\
+\bottomrule
+\end{tabular}
+\caption{Two source records of March 2025 as published (file
+\texttt{RDSP2503}), with the meaning of each code. All values arrive as text.}
+\label{tab:raw}
+\end{table}
 
 The files also contain birth dates, postcodes, home towns, skin colour and claim
 and tax numbers. The landing job never reads these columns. Age is kept in years
 and the diagnosis as its ICD-10 code.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{slide-pipeline.pdf}
+\caption{Architecture of HospitalLake. Cylinders are stored data, boxes are
+processing. The batch layer (bottom left) and the speed layer (top left) write
+to one lakehouse; the daily fold (dashed) moves finished days of the speed layer
+into Gold. The serving layer combines Gold, read through Trino, with live counts
+from ClickHouse and single stays from MongoDB; a Spark ML job trains the
+long-stay model on Silver, and the dashboard service answers the prediction page
+with it.}
+\label{fig:arch}
+\end{figure*}
 
 \subsection{Suitability for big data}
 Four everyday situations of a hospital network make this a big data problem.
@@ -221,6 +264,26 @@ late. In our history 92{,}887 source rows must be set aside with a reason
 (Section~\ref{sec:batch}). The system must count none of them wrongly and must
 show what it set aside.
 
+\begin{table*}[!t]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.2cm}>{\raggedright\arraybackslash}p{6.2cm}X@{}}
+\toprule
+Role & Component & Why \\ \midrule
+Object storage & MinIO, 4 drives & S3 storage on our cluster; survives one lost drive \\ \midrule
+Table format & Apache Iceberg~\cite{icebergspec}, REST catalog & Atomic commits and snapshots over Parquet \\ \midrule
+Batch and stream & Apache Spark, Structured Streaming~\cite{zaharia2016spark,armbrust2018structured} & One engine and one rule set for both layers \\ \midrule
+Event transport & Apache Kafka~\cite{kreps2011kafka}: 3 brokers, 3 partitions, 3 replicas & Durable log that can be replayed \\ \midrule
+Historical queries & Trino~\cite{sethi2019presto} & SQL on Iceberg without copying data \\ \midrule
+Live counts & ClickHouse~\cite{schulze2024clickhouse} & Adds up all events in milliseconds \\ \midrule
+One-stay lookup & MongoDB & Finds one stay through an index \\ \midrule
+Long-stay prediction & Spark MLlib (multilayer perceptron) & Trained on Silver; the model is one small file \\ \midrule
+Presentation & Website, dashboard service, Grafana & Pages and dashboards defined as code \\ \midrule
+Platform & Google Kubernetes Engine, Strimzi, Spark Operator, Prometheus & Scheduling, restarts, volumes, metrics \\
+\bottomrule
+\end{tabularx}
+\caption{Components of HospitalLake and their roles.}\label{tab:components}
+\end{table*}
+
 \subsection{Scenario}\label{sec:scenario}
 We simulate a state-wide information system that starts on 1 April 2026, the
 initial split. Stays admitted before that day are history and are loaded by the
@@ -235,18 +298,6 @@ over time and sends them at a fixed rate.
 %======================================================================
 \section{Architecture and Design}\label{sec:arch}
 
-\begin{figure*}[t]
-\centering
-\includegraphics[width=\textwidth]{slide-pipeline.pdf}
-\caption{Architecture of HospitalLake. Cylinders are stored data, boxes are
-processing. The batch layer (bottom left) and the speed layer (top left) write
-to one lakehouse; the daily fold (dashed) moves finished days of the speed layer
-into Gold. The serving layer combines Gold, read through Trino, with live counts
-from ClickHouse and single stays from MongoDB; a Spark ML job trains the
-long-stay model on Silver, and the dashboard service answers the prediction page
-with it.}
-\label{fig:arch}
-\end{figure*}
 
 \subsection{Overview}
 Figure~\ref{fig:arch} shows the architecture. The \emph{batch layer} loads the
@@ -275,28 +326,9 @@ counts.
 
 Table~\ref{tab:components} lists the components and the reason for each choice.
 
-\begin{table*}[t]
-\centering\small
-\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.2cm}>{\raggedright\arraybackslash}p{6.2cm}X@{}}
-\toprule
-Role & Component & Why \\ \midrule
-Object storage & MinIO, 4 drives & S3 storage on our cluster; survives one lost drive \\ \midrule
-Table format & Apache Iceberg~\cite{icebergspec}, REST catalog & Atomic commits and snapshots over Parquet \\ \midrule
-Batch and stream & Apache Spark, Structured Streaming~\cite{zaharia2016spark,armbrust2018structured} & One engine and one rule set for both layers \\ \midrule
-Event transport & Apache Kafka~\cite{kreps2011kafka}: 3 brokers, 3 partitions, 3 replicas & Durable log that can be replayed \\ \midrule
-Historical queries & Trino~\cite{sethi2019presto} & SQL on Iceberg without copying data \\ \midrule
-Live counts & ClickHouse~\cite{schulze2024clickhouse} & Adds up all events in milliseconds \\ \midrule
-One-stay lookup & MongoDB & Finds one stay through an index \\ \midrule
-Long-stay prediction & Spark MLlib (multilayer perceptron) & Trained on Silver; the model is one small file \\ \midrule
-Presentation & Website, dashboard service, Grafana & Pages and dashboards defined as code \\ \midrule
-Platform & Google Kubernetes Engine, Strimzi, Spark Operator, Prometheus & Scheduling, restarts, volumes, metrics \\
-\bottomrule
-\end{tabularx}
-\caption{Components of HospitalLake and their roles.}\label{tab:components}
-\end{table*}
 
 \subsection{Batch layer}\label{sec:batch}
-\begin{figure*}[t]
+\begin{figure*}[!t]
 \centering
 \includegraphics[width=0.85\textwidth]{slide-batch.pdf}
 \caption{Batch layer. One set of rules, shared with the speed layer, splits
@@ -318,6 +350,25 @@ published columns the system uses, all as text, plus the file name, the row
 number, the load time and the schema version. The stay identifier is made from
 the file name and the row number, so it is the same in every run.
 
+\begin{table*}[!t]
+\centering
+\caption{Gold tables, all counted from Silver stays admitted before 1 April 2026.}
+\label{tab:gold}
+\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.2cm}>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{3.0cm}r@{}}
+\toprule
+Table & One row per & Holds & Read by & Rows \\ \midrule
+\texttt{stays\_daily} & day $\times$ ward type & admissions, discharges, deaths, patients in hospital; offsets of the last fold & overview, Grafana & 4{,}620 \\ \midrule
+\texttt{stays\_monthly} & discharge month $\times$ ward type & sums over the stays that ended & history, Grafana & 160 \\ \midrule
+\texttt{stays\_by\_diagnosis} & disease group $\times$ age band $\times$ sex & the same, from January 2025 & history, Grafana & 160 \\ \midrule
+\texttt{stays\_by\_procedure} & procedure & the same & data page & 1{,}687 \\ \midrule
+\texttt{stays\_by\_hospital} & hospital & the same & history & 636 \\ \midrule
+\texttt{claims\_quality} & source file $\times$ reason & rows per file and per broken rule & bad-data page, Grafana & 58 \\ \midrule
+\texttt{code\_names} & code & names of hospitals, diagnoses, procedures & every page & 21{,}385 \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
 \paragraph{Silver.}
 \emph{What:} turn every record into one clean, typed stay, or set it aside with
 the reason.
@@ -337,7 +388,7 @@ Rows with problems go to \texttt{silver.stays\_rejected} with their reasons and
 original text. Stays admitted from 1 April 2026 are left to the speed layer, and
 a stay still open on that day keeps no discharge data.
 
-\begin{table}[t]
+\begin{table}[!htb]
 \centering
 \caption{Silver rules. A row breaking any rule goes to quarantine with all its
 reasons. The last column gives the rows of the 5.2 million in Bronze that broke
@@ -380,27 +431,9 @@ for example mean length $=\sum\text{days}/\sum\text{stays}$, so any selection of
 rows gives the right average. Each table is replaced in one Iceberg commit, so a
 rerun gives the same result and a reader never sees half a run.
 
-\begin{table*}[t]
-\centering
-\caption{Gold tables, all counted from Silver stays admitted before 1 April 2026.}
-\label{tab:gold}
-\small
-\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.2cm}>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{3.0cm}r@{}}
-\toprule
-Table & One row per & Holds & Read by & Rows \\ \midrule
-\texttt{stays\_daily} & day $\times$ ward type & admissions, discharges, deaths, patients in hospital; offsets of the last fold & overview, Grafana & 4{,}620 \\ \midrule
-\texttt{stays\_monthly} & discharge month $\times$ ward type & sums over the stays that ended & history, Grafana & 160 \\ \midrule
-\texttt{stays\_by\_diagnosis} & disease group $\times$ age band $\times$ sex & the same, from January 2025 & history, Grafana & 160 \\ \midrule
-\texttt{stays\_by\_procedure} & procedure & the same & data page & 1{,}687 \\ \midrule
-\texttt{stays\_by\_hospital} & hospital & the same & history & 636 \\ \midrule
-\texttt{claims\_quality} & source file $\times$ reason & rows per file and per broken rule & bad-data page, Grafana & 58 \\ \midrule
-\texttt{code\_names} & code & names of hospitals, diagnoses, procedures & every page & 21{,}385 \\
-\bottomrule
-\end{tabularx}
-\end{table*}
 
 \subsection{Speed layer}\label{sec:speed}
-\begin{figure*}[t]
+\begin{figure*}[!t]
 \centering
 \includegraphics[width=0.85\textwidth]{slide-speed.pdf}
 \caption{Speed layer. Every 5\,s Spark reads the new events from Kafka, gives
@@ -440,8 +473,27 @@ neither loses nor repeats a row. Every 40 micro-batches, about every five
 minutes, a background thread merges the small files of the last days and expires
 old snapshots (Lesson~2).
 
+\begin{table*}[!t]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{5.0cm}>{\raggedright\arraybackslash}p{3.3cm}X@{}}
+\toprule
+Technique & From & Use in HospitalLake \\ \midrule
+Append-only log; consumers keep their offsets & Kafka~\cite{kreps2011kafka} & The fold stores the offsets it read as the layer boundary (Section~\ref{sec:fold}) \\ \midrule
+At-least-once delivery, deduplicated by the consumer & Kafka~\cite{kreps2011kafka} & Repeated micro-batch: rows already written are skipped; a repeated event is a \term{Duplicate} \\ \midrule
+Partitioning by a hash of the key & Dynamo~\cite{decandia2007dynamo}, Cassandra~\cite{lakshman2009cassandra} & Key is the stay id, so admission and discharge share a partition, in order \\ \midrule
+Write quorum ($N=3$, $W=2$) & Dynamo~\cite{decandia2007dynamo}, Cassandra~\cite{lakshman2009cassandra} & Three replicas per partition; a write waits for at least two (Lesson~5) \\ \midrule
+Immutable files merged by compaction & Bigtable~\cite{chang2006bigtable}, Cassandra~\cite{lakshman2009cassandra} & The stream merges recent Iceberg files every 40 micro-batches (Lesson~2) \\ \midrule
+Recovery by replaying a log & Bigtable~\cite{chang2006bigtable}, Cassandra~\cite{lakshman2009cassandra} & Stream rereads Kafka from its checkpoint; batch rebuilds from Bronze \\ \midrule
+Snapshots; readers see one version & Bigtable~\cite{chang2006bigtable} & Every Iceberg commit is a snapshot; the fold reads one snapshot \\ \midrule
+Column layout; read only needed columns & Bigtable~\cite{chang2006bigtable} (locality groups) & Parquet: each Gold table reads only its columns (13--25\,s at 52\,M rows) \\ \midrule
+Failure detection that tolerates short outages & Cassandra~\cite{lakshman2009cassandra}, Dynamo~\cite{decandia2007dynamo} & The bot alerts only after three minutes down \\
+\bottomrule
+\end{tabularx}
+\caption{Techniques of earlier systems used in HospitalLake.}\label{tab:techniques}
+\end{table*}
+
 \subsection{Joining the layers: the daily fold}\label{sec:fold}
-\begin{figure}[t]
+\begin{figure}[!htb]
 \centering
 \resizebox{\columnwidth}{!}{\input{figures/arch-fold}}
 \caption{The daily fold advances the split. Days before the split are served
@@ -469,11 +521,12 @@ table is written last, so a fold that fails leaves the served numbers unchanged.
 A fold run on 13 December moved the split to 8 April, took 55{,}851 admissions
 and 53{,}527 discharges into the history and ran for 346\,s.
 
+
 \subsection{Interaction of the components}
 Table~\ref{tab:trace} follows one example stay through the system and shows which
 component is responsible at each step.
 
-\begin{table}[t]
+\begin{table}[!htb]
 \centering\small
 \begin{tabularx}{\columnwidth}{@{}c>{\raggedright\arraybackslash}p{1.75cm}X@{}}
 \toprule
@@ -500,27 +553,17 @@ hinted handoff~\cite{decandia2007dynamo}. We need neither: every table has a
 single writer (Lesson~1), and Kafka replicates each partition from one leader, so
 two versions of the same record are never written concurrently.
 
-\begin{table*}[t]
-\centering\small
-\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{5.0cm}>{\raggedright\arraybackslash}p{3.3cm}X@{}}
-\toprule
-Technique & From & Use in HospitalLake \\ \midrule
-Append-only log; consumers keep their offsets & Kafka~\cite{kreps2011kafka} & The fold stores the offsets it read as the layer boundary (Section~\ref{sec:fold}) \\ \midrule
-At-least-once delivery, deduplicated by the consumer & Kafka~\cite{kreps2011kafka} & Repeated micro-batch: rows already written are skipped; a repeated event is a \term{Duplicate} \\ \midrule
-Partitioning by a hash of the key & Dynamo~\cite{decandia2007dynamo}, Cassandra~\cite{lakshman2009cassandra} & Key is the stay id, so admission and discharge share a partition, in order \\ \midrule
-Write quorum ($N=3$, $W=2$) & Dynamo~\cite{decandia2007dynamo}, Cassandra~\cite{lakshman2009cassandra} & Three replicas per partition; a write waits for at least two (Lesson~5) \\ \midrule
-Immutable files merged by compaction & Bigtable~\cite{chang2006bigtable}, Cassandra~\cite{lakshman2009cassandra} & The stream merges recent Iceberg files every 40 micro-batches (Lesson~2) \\ \midrule
-Recovery by replaying a log & Bigtable~\cite{chang2006bigtable}, Cassandra~\cite{lakshman2009cassandra} & Stream rereads Kafka from its checkpoint; batch rebuilds from Bronze \\ \midrule
-Snapshots; readers see one version & Bigtable~\cite{chang2006bigtable} & Every Iceberg commit is a snapshot; the fold reads one snapshot \\ \midrule
-Column layout; read only needed columns & Bigtable~\cite{chang2006bigtable} (locality groups) & Parquet: each Gold table reads only its columns (13--25\,s at 52\,M rows) \\ \midrule
-Failure detection that tolerates short outages & Cassandra~\cite{lakshman2009cassandra}, Dynamo~\cite{decandia2007dynamo} & The bot alerts only after three minutes down \\
-\bottomrule
-\end{tabularx}
-\caption{Techniques of earlier systems used in HospitalLake.}\label{tab:techniques}
-\end{table*}
 
 %======================================================================
 \section{Implementation Details}\label{sec:impl}
+
+\begin{figure*}[!t]
+\centering\includegraphics[width=0.9\textwidth]{shot-grafana-monitoring.jpg}
+\caption{Pipeline monitoring in Grafana on 13 December 2026, 05:00--06:30 UTC:
+Kafka lag and arrivals of the live topic, micro-batch duration, rows per second,
+health of the stream and of Kafka, and memory and CPU of every stream process.}
+\label{fig:shotmon}
+\end{figure*}
 
 \subsection{Code organisation and configuration}
 Every address, credential and resource size is
@@ -531,6 +574,7 @@ executors, cores, memory and shuffle partitions) are declared per job, so the
 same code runs with one local worker in the tests and with several executors on
 the cluster.
 
+
 \subsection{Deployment}
 Table~\ref{tab:deploy} summarises the deployment on Google Kubernetes Engine.
 Container images are built
@@ -539,7 +583,7 @@ each step of the pipeline. Stateless services run as Deployments, which
 Kubernetes restarts when they crash; stateful services run as StatefulSets with
 persistent volumes; the stream resumes from its checkpoint in object storage.
 
-\begin{table}[t]
+\begin{table}[!htb]
 \centering\small
 \begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}p{1.9cm}X@{}}
 \toprule
@@ -566,13 +610,6 @@ while the stream benchmark of Section~\ref{sec:streambench} ran next to the live
 system: the three benchmark runs appear as new executors at about 05:20, 05:40
 and 06:00 UTC, while the live stream kept its lag below five events.
 
-\begin{figure*}[t]
-\centering\includegraphics[width=0.9\textwidth]{shot-grafana-monitoring.jpg}
-\caption{Pipeline monitoring in Grafana on 13 December 2026, 05:00--06:30 UTC:
-Kafka lag and arrivals of the live topic, micro-batch duration, rows per second,
-health of the stream and of Kafka, and memory and CPU of every stream process.}
-\label{fig:shotmon}
-\end{figure*}
 
 Dashboards help only when someone looks at them, so a Telegram bot sends alerts
 (Figure~\ref{fig:shottg}). It checks thirteen parts of the system every few
@@ -584,7 +621,7 @@ are waiting and no micro-batch has finished for ten minutes. Each message states
 what is broken, what users will notice and whether data is lost, and offers a
 button that restarts the part.
 
-\begin{figure}[t]
+\begin{figure}[!htb]
 \centering\includegraphics[width=0.62\columnwidth]{shot-telegram.jpg}
 \caption{Alerting bot, 13 December 2026 (in Vietnamese). Bottom: the status
 reply, ``all parts running'', listing the thirteen monitored parts. Top: results
@@ -595,6 +632,26 @@ that the benchmark tool sent after each batch run.}
 The quality of the data is checked on the website, which matches every entry of
 the fault ledger with the outcome stored in ClickHouse by partition and offset. A
 broken event that received the wrong reason would therefore appear there.
+
+\begin{figure*}[!t]
+\centering\includegraphics[width=0.78\textwidth]{shot-web-overview.jpg}
+\caption{Overview page of the website on 13 December 2026. The dashed line marks
+where the batch history ends and the speed layer begins (8 April 2026, after the
+fold); the strip at the top shows the latest events, rejected ones in red.}
+\label{fig:shotweb}
+\end{figure*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.49\textwidth]{shot-grafana-realtime.jpg}\hfill
+\includegraphics[width=0.49\textwidth]{shot-grafana-historical.jpg}
+\caption{Grafana dashboards. Left, speed layer (ClickHouse): events of the last
+hour by outcome, delay from sender to ClickHouse, newest events and reasons for
+rejection. Right, batch layer (Trino on Gold): stays per month, mean length of
+stay, patients in hospital per day, share of deaths, stays by disease group and
+source rows set aside.}
+\label{fig:shotgf}
+\end{figure*}
 
 \subsection{Testing}
 Eighty-five unit tests cover the validation rules, the batch and stream jobs,
@@ -613,25 +670,7 @@ and hospital; read-only SQL on Trino, ClickHouse and MongoDB; and a long-stay
 estimate. Grafana provides dashboards for the speed layer and the batch layer
 (Figure~\ref{fig:shotgf}). Every value shown comes from the pipeline's tables.
 
-\begin{figure*}[t]
-\centering\includegraphics[width=0.78\textwidth]{shot-web-overview.jpg}
-\caption{Overview page of the website on 13 December 2026. The dashed line marks
-where the batch history ends and the speed layer begins (8 April 2026, after the
-fold); the strip at the top shows the latest events, rejected ones in red.}
-\label{fig:shotweb}
-\end{figure*}
 
-\begin{figure*}[t]
-\centering
-\includegraphics[width=0.49\textwidth]{shot-grafana-realtime.jpg}\hfill
-\includegraphics[width=0.49\textwidth]{shot-grafana-historical.jpg}
-\caption{Grafana dashboards. Left, speed layer (ClickHouse): events of the last
-hour by outcome, delay from sender to ClickHouse, newest events and reasons for
-rejection. Right, batch layer (Trino on Gold): stays per month, mean length of
-stay, patients in hospital per day, share of deaths, stays by disease group and
-source rows set aside.}
-\label{fig:shotgf}
-\end{figure*}
 
 The long-stay page estimates whether a stay will last more than three days from
 what is known at admission: specialty, urgency, age, sex, diagnosis group and the
@@ -664,6 +703,24 @@ and ClickHouse hold the same records, and every entry of the fault ledger has it
 expected outcome. For the batch layer we measure the time from Bronze to the last
 Gold table and the input rows per second.
 
+\begin{table*}[!t]
+\centering\small
+\begin{tabular}{@{}rrrrrrr@{}}
+\toprule
+Events/s & Events per batch & Batch (s) & Planning (s) & Validation (s) & Writes (s) & Largest lag \\ \midrule
+50 & 341 & 6.6 & 1.6 & 2.3 & 2.6 & 757 \\
+100 & 740 & 7.0 & 1.6 & 2.4 & 2.8 & 2{,}794 \\
+200 & 1{,}210 & 5.8 & 1.3 & 2.0 & 2.4 & 2{,}923 \\
+300 & 1{,}939 & 6.2 & 1.4 & 2.2 & 2.3 & 4{,}616 \\
+400 & 3{,}005 & 7.6 & 1.5 & 2.8 & 3.0 & 8{,}017 \\
+\bottomrule
+\end{tabular}
+\caption{Parts of a micro-batch by rate, mean over three seeds. The largest lag is
+the maximum number of events waiting in Kafka during the step; it always returned
+to zero.}
+\label{tab:streamparts}
+\end{table*}
+
 \subsection{Speed layer}\label{sec:streambench}
 Each run used its own copy of the stream job (a driver and two executors of two
 cores) and its own topic. The load generator sent real events of April 2026 in an
@@ -671,7 +728,7 @@ order set by the seed, with one broken event after every 100. After a warm-up it
 sent for 150\,s at each of 50, 100, 200, 300 and 400 events per second, about
 165{,}000 records per run.
 
-\begin{figure}[t]
+\begin{figure}[!htb]
 \centering\includegraphics[width=\columnwidth]{fig-stream-latency.pdf}
 \caption{Latency from Kafka to ClickHouse, mean and standard deviation over three
 seeds. The p95 peaks at 100 and 400 events/s coincide with the stream's own file
@@ -679,7 +736,7 @@ merge (Lesson~2).}
 \label{fig:streamlat}
 \end{figure}
 
-\begin{table}[t]
+\begin{table}[!htb]
 \centering\small
 \begin{tabular}{@{}rrrc@{}}
 \toprule
@@ -703,23 +760,6 @@ consecutive offsets, Silver held 163{,}546 counted events, and all 1{,}460 broke
 events received their expected outcome (181 duplicates skipped, 1{,}273 records
 rejected and 7 late events counted).
 
-\begin{table*}[t]
-\centering\small
-\begin{tabular}{@{}rrrrrrr@{}}
-\toprule
-Events/s & Events per batch & Batch (s) & Planning (s) & Validation (s) & Writes (s) & Largest lag \\ \midrule
-50 & 341 & 6.6 & 1.6 & 2.3 & 2.6 & 757 \\
-100 & 740 & 7.0 & 1.6 & 2.4 & 2.8 & 2{,}794 \\
-200 & 1{,}210 & 5.8 & 1.3 & 2.0 & 2.4 & 2{,}923 \\
-300 & 1{,}939 & 6.2 & 1.4 & 2.2 & 2.3 & 4{,}616 \\
-400 & 3{,}005 & 7.6 & 1.5 & 2.8 & 3.0 & 8{,}017 \\
-\bottomrule
-\end{tabular}
-\caption{Parts of a micro-batch by rate, mean over three seeds. The largest lag is
-the maximum number of events waiting in Kafka during the step; it always returned
-to zero.}
-\label{tab:streamparts}
-\end{table*}
 
 Table~\ref{tab:streamparts} explains why the latency does not grow with the
 rate. A micro-batch at 400 events per second holds nine times as many events as
@@ -737,14 +777,14 @@ table five and ten times. Each copy receives new stay identifiers and dates move
 back by one to 28 days, chosen from the copy number and the seed. The batch job
 then runs from Bronze to Gold with four executors of one core and 1.5\,GB each.
 
-\begin{figure}[t]
+\begin{figure}[!htb]
 \centering\includegraphics[width=\columnwidth]{fig-batch-scaling.pdf}
 \caption{Batch time by step, mean over seeds; labels give the total time and the
 rows per second.}
 \label{fig:batchscale}
 \end{figure}
 
-\begin{table}[t]
+\begin{table}[!htb]
 \centering\small
 \begin{tabular}{@{}lrrr@{}}
 \toprule
@@ -782,7 +822,7 @@ report how long the stream wrote nothing, when the median latency of newly sent
 events returned to within 1.5 times its value before the failure, and the
 longest time any event waited.
 
-\begin{table}[t]
+\begin{table}[!htb]
 \centering\small
 \begin{tabular}{@{}lrr@{}}
 \toprule
@@ -847,7 +887,7 @@ bloom-filter index on the stay identifier, and with a second copy of the table
 sorted by stay; MongoDB with an index on the outcome, so that it counts from the
 index without opening documents.
 
-\begin{table*}[t]
+\begin{table*}[!t]
 \centering\small
 \begin{tabular}{@{}p{9.4cm}rrr>{\raggedright\arraybackslash}p{3.6cm}@{}}
 \toprule
@@ -914,7 +954,7 @@ an event is counted twice or not at all, and the page shows a wrong number with 
 visible error. Figure~\ref{fig:lcount} shows the first case with an example of
 ten admissions.
 
-\begin{figure}[t]
+\begin{figure}[!htb]
 \centering
 {\footnotesize\textbf{Problem}}\\[2pt]
 \includegraphics[width=0.92\columnwidth]{slide-count-problem.pdf}\\[6pt]
@@ -962,7 +1002,7 @@ files and solves it with periodic compactions~\cite{chang2006bigtable}; in a
 lakehouse the merge has to be scheduled by the user, and it costs CPU and time of
 its own. Figure~\ref{fig:lfiles} shows the effect.
 
-\begin{figure}[t]
+\begin{figure}[!htb]
 \centering
 {\footnotesize\textbf{Problem}}\\[2pt]
 \includegraphics[width=0.92\columnwidth]{slide-files-problem.pdf}\\[6pt]
@@ -1006,7 +1046,7 @@ of 12 vCPU shared with the live stream, the serving services and the website.
 Executors that do not shorten the job only take CPU from the parts that users
 see. Figure~\ref{fig:lcache} shows where the time goes.
 
-\begin{figure}[t]
+\begin{figure}[!htb]
 \centering
 {\footnotesize\textbf{Problem}}\\[2pt]
 \includegraphics[width=0.92\columnwidth]{slide-cache-problem.pdf}\\[6pt]
@@ -1090,7 +1130,7 @@ the events stored on it would have been at risk. We also did not know how long
 a crashed stream needs to resume, or whether it writes rows twice when it repeats
 a micro-batch. Figure~\ref{fig:lreplicas} shows the two layouts of the topic.
 
-\begin{figure}[t]
+\begin{figure}[!htb]
 \centering
 \resizebox{\columnwidth}{!}{\input{figures/lesson-replicas}}
 \caption{Before the change each partition of the new topic lived on one broker; afterwards each lives on all three, and a write is acknowledged once two of them hold it.}\label{fig:lreplicas}
