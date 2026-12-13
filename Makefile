@@ -21,6 +21,7 @@ k8s-tools:
 	$(PYTHON) -m scripts.k8s_tools
 
 k8s-image:
+	@test -f .env || cp .env.example .env  # Compose needs it to build; GKE secrets come from gke.env
 	$(COMPOSE) build minio iceberg-rest
 	docker build -f infra/docker/spark/Dockerfile -t hospital-lake/spark:completion .
 
