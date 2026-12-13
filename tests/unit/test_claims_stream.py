@@ -68,3 +68,11 @@ def test_a_rejected_event_does_not_block_the_corrected_one(spark):
 def test_no_record_is_lost(spark):
     rows = outcomes(spark, [event(), event(), "x", event(event_id="e3", version=2), event(event_id="e4")])
     assert [r["outcome"] for r in rows] == ["ACCEPTED", "DUPLICATE", "REJECTED", "REJECTED", "ACCEPTED"]
+
+
+def test_the_topic_of_the_stays_survives_the_loss_of_one_kafka_machine():
+    import yaml
+    from pathlib import Path
+
+    topic = next(yaml.safe_load_all((Path(__file__).parents[2] / "infra/k8s/claims/stream.yaml").read_text(encoding="utf-8")))
+    assert topic["kind"] == "KafkaTopic" and topic["spec"]["replicas"] == 3
