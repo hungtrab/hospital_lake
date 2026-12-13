@@ -1,0 +1,66 @@
+{
+  "job": "admission_trends",
+  "status": "PASS",
+  "admissions": 363050,
+  "departments": 5,
+  "first_date": "2025-01-02",
+  "last_date": "2026-09-01",
+  "calendar_days": 608,
+  "rolling_days": 7,
+  "readmission_window_days": 30,
+  "readmissions": 53562,
+  "readmission_rate": 0.1475,
+  "per_department": {
+    "CARDIOLOGY": {
+      "days": 608,
+      "admissions": 44191,
+      "peak_rolling_sum": 1087,
+      "busiest_day": "2026-07-19",
+      "busiest_day_admissions": 178,
+      "peak_rolling_end": "2026-07-19",
+      "mean_per_day": 72.683,
+      "readmission_rate": 0.1493
+    },
+    "EMERGENCY": {
+      "days": 608,
+      "admissions": 181611,
+      "peak_rolling_sum": 4373,
+      "busiest_day": "2026-06-23",
+      "busiest_day_admissions": 661,
+      "peak_rolling_end": "2026-06-05",
+      "mean_per_day": 298.702,
+      "readmission_rate": 0.1468
+    },
+    "ICU": {
+      "days": 608,
+      "admissions": 48660,
+      "peak_rolling_sum": 1223,
+      "busiest_day": "2026-05-27",
+      "busiest_day_admissions": 192,
+      "peak_rolling_end": "2026-06-06",
+      "mean_per_day": 80.033,
+      "readmission_rate": 0.1461
+    },
+    "INTERNAL_MEDICINE": {
+      "days": 608,
+      "admissions": 44431,
+      "peak_rolling_sum": 1093,
+      "busiest_day": "2026-07-26",
+      "busiest_day_admissions": 174,
+      "peak_rolling_end": "2026-05-14",
+      "mean_per_day": 73.077,
+      "readmission_rate": 0.1492
+    },
+    "SURGERY": {
+      "days": 608,
+      "admissions": 44157,
+      "peak_rolling_sum": 1104,
+      "busiest_day": "2026-06-25",
+      "busiest_day_admissions": 181,
+      "peak_rolling_end": "2026-05-28",
+      "mean_per_day": 72.627,
+      "readmission_rate": 0.1486
+    }
+  },
+  "duration_seconds": 5.873
+}

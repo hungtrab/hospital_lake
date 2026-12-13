@@ -1,0 +1,218 @@
+{
+  "job": "join_strategies",
+  "status": "PASS",
+  "rows": {
+    "encounters": 151438,
+    "lab_results": 634210,
+    "vitals": 449300
+  },
+  "repeats": 5,
+  "department": "EMERGENCY",
+  "broadcast": {
+    "automatic": {
+      "plan": {
+        "sort_merge_joins": 0,
+        "broadcast_hash_joins": 1,
+        "shuffle_exchanges": 1,
+        "broadcast_exchanges": 1
+      },
+      "seconds": [
+        0.396,
+        0.288,
+        0.226,
+        0.237,
+        0.238
+      ],
+      "best_seconds": 0.226,
+      "answer": [
+        {
+          "department": "SURGERY",
+          "lab_results": 114358,
+          "abnormal_results": 20120
+        },
+        {
+          "department": "INTERNAL_MEDICINE",
+          "lab_results": 115138,
+          "abnormal_results": 20130
+        },
+        {
+          "department": "CARDIOLOGY",
+          "lab_results": 114094,
+          "abnormal_results": 20216
+        },
+        {
+          "department": "EMERGENCY",
+          "lab_results": 137666,
+          "abnormal_results": 24336
+        },
+        {
+          "department": "ICU",
+          "lab_results": 159410,
+          "abnormal_results": 57737
+        }
+      ]
+    },
+    "sort_merge": {
+      "plan": {
+        "sort_merge_joins": 1,
+        "broadcast_hash_joins": 0,
+        "shuffle_exchanges": 3,
+        "broadcast_exchanges": 0
+      },
+      "seconds": [
+        0.295,
+        0.218,
+        0.205,
+        0.215,
+        0.191
+      ],
+      "best_seconds": 0.191,
+      "answer": [
+        {
+          "department": "SURGERY",
+          "lab_results": 114358,
+          "abnormal_results": 20120
+        },
+        {
+          "department": "INTERNAL_MEDICINE",
+          "lab_results": 115138,
+          "abnormal_results": 20130
+        },
+        {
+          "department": "CARDIOLOGY",
+          "lab_results": 114094,
+          "abnormal_results": 20216
+        },
+        {
+          "department": "EMERGENCY",
+          "lab_results": 137666,
+          "abnormal_results": 24336
+        },
+        {
+          "department": "ICU",
+          "lab_results": 159410,
+          "abnormal_results": 57737
+        }
+      ]
+    },
+    "broadcast": {
+      "plan": {
+        "sort_merge_joins": 0,
+        "broadcast_hash_joins": 1,
+        "shuffle_exchanges": 1,
+        "broadcast_exchanges": 1
+      },
+      "seconds": [
+        0.208,
+        0.188,
+        0.192,
+        0.206,
+        0.194
+      ],
+      "best_seconds": 0.188,
+      "answer": [
+        {
+          "department": "SURGERY",
+          "lab_results": 114358,
+          "abnormal_results": 20120
+        },
+        {
+          "department": "INTERNAL_MEDICINE",
+          "lab_results": 115138,
+          "abnormal_results": 20130
+        },
+        {
+          "department": "CARDIOLOGY",
+          "lab_results": 114094,
+          "abnormal_results": 20216
+        },
+        {
+          "department": "EMERGENCY",
+          "lab_results": 137666,
+          "abnormal_results": 24336
+        },
+        {
+          "department": "ICU",
+          "lab_results": 159410,
+          "abnormal_results": 57737
+        }
+      ]
+    }
+  },
+  "join_order": {
+    "late_filter": {
+      "plan": {
+        "sort_merge_joins": 2,
+        "broadcast_hash_joins": 0,
+        "shuffle_exchanges": 4,
+        "broadcast_exchanges": 0
+      },
+      "seconds": [
+        0.582,
+        0.436,
+        0.327,
+        0.282,
+        0.381
+      ],
+      "best_seconds": 0.282,
+      "answer": [
+        {
+          "pairs": 412791,
+          "abnormal_pairs": 73075,
+          "heart_rate_sum": 38130968
+        }
+      ],
+      "first_join_rows": 1898253
+    },
+    "early_filter": {
+      "plan": {
+        "sort_merge_joins": 2,
+        "broadcast_hash_joins": 0,
+        "shuffle_exchanges": 4,
+        "broadcast_exchanges": 0
+      },
+      "seconds": [
+        0.432,
+        0.286,
+        0.215,
+        0.291,
+        0.238
+      ],
+      "best_seconds": 0.215,
+      "answer": [
+        {
+          "pairs": 412791,
+          "abnormal_pairs": 73075,
+          "heart_rate_sum": 38130968
+        }
+      ],
+      "first_join_rows": 137666
+    },
+    "pre_aggregated": {
+      "plan": {
+        "sort_merge_joins": 2,
+        "broadcast_hash_joins": 0,
+        "shuffle_exchanges": 4,
+        "broadcast_exchanges": 0
+      },
+      "seconds": [
+        0.337,
+        0.333,
+        0.34,
+        0.232,
+        0.289
+      ],
+      "best_seconds": 0.232,
+      "answer": [
+        {
+          "pairs": 412791,
+          "abnormal_pairs": 73075,
+          "heart_rate_sum": 38130968
+        }
+      ],
+      "first_join_rows": 45418
+    }
+  },
+  "broadcast_speedup": 1.02,
+  "duration_seconds": 20.405
+}

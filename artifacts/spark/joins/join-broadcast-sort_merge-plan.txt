@@ -1,0 +1,117 @@
+== Physical Plan ==
+AdaptiveSparkPlan (21)
++- HashAggregate (20)
+   +- Exchange (19)
+      +- HashAggregate (18)
+         +- Project (17)
+            +- SortMergeJoin Inner (16)
+               :- Sort (7)
+               :  +- Exchange (6)
+               :     +- Filter (5)
+               :        +- InMemoryTableScan (1)
+               :              +- InMemoryRelation (2)
+               :                    +- * ColumnarToRow (4)
+               :                       +- Scan parquet  (3)
+               +- Sort (15)
+                  +- Exchange (14)
+                     +- Filter (13)
+                        +- InMemoryTableScan (8)
+                              +- InMemoryRelation (9)
+                                    +- * Project (12)
+                                       +- * ColumnarToRow (11)
+                                          +- Scan parquet  (10)
+
+
+(1) InMemoryTableScan
+Output [2]: [encounter_id#11, is_abnormal#18]
+Arguments: [encounter_id#11, is_abnormal#18], [isnotnull(encounter_id#11)]
+
+(2) InMemoryRelation
+Arguments: [lab_result_id#9, patient_id#10, encounter_id#11, test_code#12, test_name#13, result_value#14, unit#15, reference_low#16, reference_high#17, is_abnormal#18, measured_at#19], StorageLevel(disk, memory, deserialized, 1 replicas)
+
+(3) Scan parquet 
+Output [11]: [lab_result_id#9, patient_id#10, encounter_id#11, test_code#12, test_name#13, result_value#14, unit#15, reference_low#16, reference_high#17, is_abnormal#18, measured_at#19]
+Batched: true
+Location: InMemoryFileIndex [file:data/generated/200k/lab_results.parquet]
+ReadSchema: struct<lab_result_id:string,patient_id:string,encounter_id:string,test_code:string,test_name:string,result_value:double,unit:string,reference_low:double,reference_high:double,is_abnormal:boolean,measured_at:timestamp>
+
+(4) ColumnarToRow [codegen id : 1]
+Input [11]: [lab_result_id#9, patient_id#10, encounter_id#11, test_code#12, test_name#13, result_value#14, unit#15, reference_low#16, reference_high#17, is_abnormal#18, measured_at#19]
+
+(5) Filter
+Input [2]: [encounter_id#11, is_abnormal#18]
+Condition : isnotnull(encounter_id#11)
+
+(6) Exchange
+Input [2]: [encounter_id#11, is_abnormal#18]
+Arguments: hashpartitioning(encounter_id#11, 8), ENSURE_REQUIREMENTS, [plan_id=1845]
+
+(7) Sort
+Input [2]: [encounter_id#11, is_abnormal#18]
+Arguments: [encounter_id#11 ASC NULLS FIRST], false, 0
+
+(8) InMemoryTableScan
+Output [2]: [encounter_id#0, department#30]
+Arguments: [encounter_id#0, department#30], [isnotnull(department#30), isnotnull(encounter_id#0)]
+
+(9) InMemoryRelation
+Arguments: [encounter_id#0, patient_id#1, encounter_type#2, department#30, admission_time#4, discharge_time#5, status#6, diagnosis_code#7, urgent#8], StorageLevel(disk, memory, deserialized, 1 replicas)
+
+(10) Scan parquet 
+Output [9]: [encounter_id#0, patient_id#1, encounter_type#2, department#3, admission_time#4, discharge_time#5, status#6, diagnosis_code#7, urgent#8]
+Batched: true
+Location: InMemoryFileIndex [file:data/generated/200k/encounters.parquet]
+ReadSchema: struct<encounter_id:string,patient_id:string,encounter_type:string,department:string,admission_time:timestamp,discharge_time:timestamp,status:string,diagnosis_code:string,urgent:boolean>
+
+(11) ColumnarToRow [codegen id : 1]
+Input [9]: [encounter_id#0, patient_id#1, encounter_type#2, department#3, admission_time#4, discharge_time#5, status#6, diagnosis_code#7, urgent#8]
+
+(12) Project [codegen id : 1]
+Output [9]: [encounter_id#0, patient_id#1, encounter_type#2, coalesce(CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = CARDIO) THEN CARDIOLOGY END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = CARDIOLOGY) THEN CARDIOLOGY END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = ED) THEN EMERGENCY END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = EMERGENCY) THEN EMERGENCY END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = EMERGENCY DEPARTMENT) THEN EMERGENCY END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = ER) THEN EMERGENCY END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = GENERAL SURGERY) THEN SURGERY END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = ICU) THEN ICU END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = IM) THEN INTERNAL_MEDICINE END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = INTENSIVE CARE) THEN ICU END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = INTENSIVE CARE UNIT) THEN ICU END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = INTERNAL MEDICINE) THEN INTERNAL_MEDICINE END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = SURG) THEN SURGERY END, CASE WHEN (trim(regexp_replace(upper(department#3), [ \t\r\n_-]+,  , 1), None) = SURGERY) THEN SURGERY END) AS department#30, admission_time#4, discharge_time#5, status#6, diagnosis_code#7, urgent#8]
+Input [9]: [encounter_id#0, patient_id#1, encounter_type#2, department#3, admission_time#4, discharge_time#5, status#6, diagnosis_code#7, urgent#8]
+
+(13) Filter
+Input [2]: [encounter_id#0, department#30]
+Condition : (isnotnull(department#30) AND isnotnull(encounter_id#0))
+
+(14) Exchange
+Input [2]: [encounter_id#0, department#30]
+Arguments: hashpartitioning(encounter_id#0, 8), ENSURE_REQUIREMENTS, [plan_id=1846]
+
+(15) Sort
+Input [2]: [encounter_id#0, department#30]
+Arguments: [encounter_id#0 ASC NULLS FIRST], false, 0
+
+(16) SortMergeJoin
+Left keys [1]: [encounter_id#11]
+Right keys [1]: [encounter_id#0]
+Join type: Inner
+Join condition: None
+
+(17) Project
+Output [2]: [is_abnormal#18, department#30]
+Input [4]: [encounter_id#11, is_abnormal#18, encounter_id#0, department#30]
+
+(18) HashAggregate
+Input [2]: [is_abnormal#18, department#30]
+Keys [1]: [department#30]
+Functions [2]: [partial_count(1), partial_sum(cast(is_abnormal#18 as int))]
+Aggregate Attributes [2]: [count#4891L, sum#4892L]
+Results [3]: [department#30, count#4893L, sum#4894L]
+
+(19) Exchange
+Input [3]: [department#30, count#4893L, sum#4894L]
+Arguments: hashpartitioning(department#30, 8), ENSURE_REQUIREMENTS, [plan_id=1853]
+
+(20) HashAggregate
+Input [3]: [department#30, count#4893L, sum#4894L]
+Keys [1]: [department#30]
+Functions [2]: [count(1), sum(cast(is_abnormal#18 as int))]
+Aggregate Attributes [2]: [count(1)#4589L, sum(cast(is_abnormal#18 as int))#4590L]
+Results [3]: [department#30, count(1)#4589L AS lab_results#4584L, sum(cast(is_abnormal#18 as int))#4590L AS abnormal_results#4585L]
+
+(21) AdaptiveSparkPlan
+Output [3]: [department#30, lab_results#4584L, abnormal_results#4585L]
+Arguments: isFinalPlan=false
+
+
