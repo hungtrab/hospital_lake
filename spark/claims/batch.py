@@ -26,6 +26,7 @@ FIRST_DAY = dt.date(2025, 1, 1)
 SPLIT = dt.date(2026, 4, 1)
 LAST_REPLAYED = dt.date(2026, 6, 30)
 LONG_STAY = 3
+REPLAY = "s3a://warehouse/claims/_replay/events"
 AT_DISCHARGE = ("discharged_on", "stay_days", "other_diagnoses", "procedure_code", "icu_days", "cost", "icu_cost",
                 "ending", "died")
 STAY_COLUMNS = ("stay_id", "hospital", "specialty", "urgent", "sex", "age", "admitted_on", "diagnosis",
@@ -169,21 +170,23 @@ def gold(spark, stays, split, *, suffix="", offsets=None):
          ["day", "specialty"], suffix=suffix)            # last: the website adds the stream to this one
 
 
-def run(spark, landing: str, target: str, split, last) -> dict:
+def run(spark, landing: str, target: str, split, last, *, files="", suffix="") -> dict:
     from pyspark.sql import functions as F
 
     for layer in ("bronze", "silver", "gold"):
         spark.sql(f"CREATE NAMESPACE IF NOT EXISTS iceberg.{layer}")
-    result = {"bronze": save(spark, spark.read.parquet(landing).withColumn("_ingested_at", F.current_timestamp())
-                             .withColumn("_schema_version", F.lit(1)), "bronze")}
-    raw = spark.table(TABLES["bronze"])
+    result = {"bronze": save(spark, spark.read.parquet(f"{landing.rstrip('/')}/{files}").withColumn("_ingested_at", F.current_timestamp())
+                             .withColumn("_schema_version", F.lit(1)), "bronze", suffix=suffix)}
+    raw = spark.table(TABLES["bronze"] + suffix)
     stays, rejected = silver(raw, split)
-    result["stays"], result["rejected"] = save(spark, stays, "stays"), save(spark, rejected, "rejected")
-    stays = spark.table(TABLES["stays"])
+    result["stays"] = save(spark, stays, "stays", suffix=suffix)
+    result["rejected"] = save(spark, rejected, "rejected", suffix=suffix)
+    stays = spark.table(TABLES["stays"] + suffix)
     result["open_at_split"] = stays.where("discharged_on IS NULL").count()
-    gold(spark, stays, split)
-    save(spark, source_quality(raw), "quality", ["source_file", "reason"])
-    save(spark, spark.read.parquet(landing.rstrip("/").rsplit("/", 1)[0] + "/names.parquet"), "names", ["kind", "code"])
+    gold(spark, stays, split, suffix=suffix)
+    save(spark, source_quality(raw), "quality", ["source_file", "reason"], suffix=suffix)
+    save(spark, spark.read.parquet(landing.rstrip("/").rsplit("/", 1)[0] + "/names.parquet"), "names", ["kind", "code"],
+         suffix=suffix)
     (replay(raw, split, last).repartition(8, "day").sortWithinPartitions("day", "event_type", F.xxhash64("stay_id"))
      .write.mode("overwrite").partitionBy("day").option("compression", "zstd").parquet(target))
     result["replayed_events"] = spark.read.parquet(target).count()
@@ -193,17 +196,22 @@ def run(spark, landing: str, target: str, split, last) -> dict:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--landing", default="s3a://warehouse/claims/_landing/rd")
-    parser.add_argument("--replay", default="s3a://warehouse/claims/_replay/events")
+    parser.add_argument("--replay", default=REPLAY)
     parser.add_argument("--split", type=dt.date.fromisoformat, default=SPLIT)
     parser.add_argument("--last", type=dt.date.fromisoformat, default=LAST_REPLAYED)
+    parser.add_argument("--files", default="", help="only these files of the landing folder, e.g. SP-2025-*.parquet")
+    parser.add_argument("--suffix", default="", help="write to tables with this ending, beside the real ones")
     args = parser.parse_args(argv)
+    if (args.suffix or args.files) and (args.replay == REPLAY or not args.suffix):
+        parser.error("a copy needs --suffix and its own --replay folder")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     from spark.common.iceberg import create_spark_session
 
     spark = create_spark_session("claims-batch")
     try:
         started = time.monotonic()
-        summary = run(spark, args.landing, args.replay, args.split, args.last)
+        summary = run(spark, args.landing, args.replay, args.split, args.last, files=args.files,
+                      suffix=args.suffix)
         print(json.dumps(dict(job="claims_batch", **summary, seconds=round(time.monotonic() - started, 1))), flush=True)
     finally:
         spark.stop()

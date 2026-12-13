@@ -13,6 +13,7 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import os
+import re
 import sys
 import threading
 import time
@@ -30,8 +31,12 @@ EVENT_TYPES = ("ADMISSION", "DISCHARGE")
 LATE_DAYS = 2                      # partitions can lag a day behind each other; two days is late
 TIDY_EVERY = 40                    # micro-batches between two tidyings, about five minutes
 KEPT_SNAPSHOTS = 10
-BRONZE, SILVER, QUARANTINE = ("iceberg.bronze.stay_events_raw", "iceberg.silver.stay_events",
-                              "iceberg.silver.stay_events_rejected")
+SUFFIX = os.environ.get("CLAIMS_SUFFIX", "")   # an ending names a copy for measurements, beside the real tables
+if SUFFIX and not re.fullmatch(r"_[a-z0-9]+", SUFFIX):
+    raise ValueError("CLAIMS_SUFFIX must look like _b1")
+BRONZE, SILVER, QUARANTINE = (name + SUFFIX for name in (
+    "iceberg.bronze.stay_events_raw", "iceberg.silver.stay_events", "iceberg.silver.stay_events_rejected"))
+EVENTS = "stay_events" + SUFFIX    # ClickHouse table and MongoDB collection
 COLUMNS = ("event_id", "event_type", "event_day", "outcome", "reasons", "stay_id", "hospital", "specialty", "urgent",
            "sex", "age", "admitted_on", "diagnosis", "diagnosis_group", "discharged_on", "stay_days",
            "procedure_code", "icu_days", "cost", "ending", "died")
@@ -196,7 +201,7 @@ def write_microbatch(records, batch_id, *, client, mongo=None, state=None):
                 future.result()
         stored = time.monotonic()
         now = dt.datetime.now(dt.timezone.utc)
-        client.insert("stay_events", (serving_row(row, now) for row in rows))
+        client.insert(EVENTS, (serving_row(row, now) for row in rows))
         days = [row["event_day"] for row in rows if row["outcome"] in ("ACCEPTED", "LATE")]
         state["newest"] = max([day for day in (state["newest"], *days) if day], default=None)
         LOG.info("job=claims_stream batch_id=%s received=%d accepted=%d late=%d duplicates=%d invalid=%d newest=%s "
@@ -232,7 +237,7 @@ def _store_documents(events, config, batch_id):
 
         client = mongo.connect(config)
         try:
-            mongo.write_documents(client[config["database"]]["stay_events"],
+            mongo.write_documents(client[config["database"]][EVENTS],
                                   (dict(json.loads(row["raw"]), _id=row["event_id"], stay_id=row["stay_id"],
                                         outcome=row["outcome"]) for row in rows))
         finally:
@@ -256,11 +261,11 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     checkpoint = os.environ["CLAIMS_CHECKPOINT_LOCATION"]
     client, mongo = ClickHouse(), mongo_store.settings("writer")
-    client.rows("SELECT event_id FROM hospital.stay_events LIMIT 1")     # created by the administrator, not by the stream
+    client.rows(f"SELECT event_id FROM hospital.{EVENTS} LIMIT 1")     # created by the administrator, not by the stream
     if mongo:
         connection = mongo_store.connect(mongo)
         try:
-            connection[mongo["database"]]["stay_events"].create_index("stay_id")
+            connection[mongo["database"]][EVENTS].create_index("stay_id")
         finally:
             connection.close()
     spark = create_spark_session("ClaimsStream", extra_packages=(kafka_connector_package(pyspark.__version__),))

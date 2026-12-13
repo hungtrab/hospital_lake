@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -45,7 +46,7 @@ class ClickHouse:
     def insert(self, table, rows):
         allowed = {"hospital_snapshots", "department_snapshots", "lab_snapshots", "published_snapshots",
                    "stay_events"}
-        if table not in allowed:
+        if table not in allowed and not re.fullmatch(r"stay_events_[a-z0-9]+", table):  # a copy for measurements
             raise ValueError("unknown serving table")
         def encode(value):
             if isinstance(value, datetime):
