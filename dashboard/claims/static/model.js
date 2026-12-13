@@ -14,13 +14,13 @@ async function answer() {
     box.replaceChildren();
   } catch (error) {
     $('ring').replaceChildren();
-    box.replaceChildren(error.status === 400 ? L('Check the age and the disease code, for example J18.9', 'Kiểm tra lại tuổi và mã bệnh, ví dụ J18.9') : error.message);
+    box.replaceChildren(error.status === 400 ? L('Check the age (0 to 120)', 'Kiểm tra lại tuổi (0 đến 120)') : error.message);
   }
 }
 
 $('form').addEventListener('submit', event => event.preventDefault());
 $('form').addEventListener('change', () => { if ($('form').reportValidity()) answer(); });
-$('diseases').append(...Object.entries(DISEASES).map(([code, name]) => el('option', {value: code}, name)));
+$('diseases').append(...Object.entries(DISEASES).map(([code, name]) => el('option', {value: code, selected: code === 'J18'}, `${name} (${code})`)));
 $('procedure').append(...Object.entries(PROCEDURE).map(([code, name]) => el('option', {value: code}, name)));
 
 poll(async () => {
