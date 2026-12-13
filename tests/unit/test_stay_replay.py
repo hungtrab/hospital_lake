@@ -168,3 +168,11 @@ def test_each_fault_is_caught_by_the_stream_rules():
         if kind not in ("DUPLICATE", "LATE"):
             value, expected = sender.broken(event, kind, 1)
             assert expected.isupper() and isinstance(value, str)
+
+
+@pytest.mark.parametrize("unit", ["2", "3", "4", "5"])
+def test_an_impossible_age_is_impossible_also_for_a_newborn(unit):
+    """The source counts the age of a newborn in days: 250 days is a valid age, 250 years is not."""
+    event = sender.envelope("ADMISSION", dt.date(2026, 4, 10), {"stay_id": "RDSP2604-1"} | STAY | {"COD_IDADE": unit, "IDADE": "7"})
+    payload = json.loads(sender.broken(event, "INVALID_AGE", 1)[0])["payload"]
+    assert (payload["COD_IDADE"], payload["IDADE"]) == ("4", "250")

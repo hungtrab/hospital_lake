@@ -27,6 +27,15 @@ export async function get(path, options) {
   return body;
 }
 
+/** The row of large numbers: [[name, value]]. */
+export const figures = (id, list) => $(id).replaceChildren(...list.map(([name, value]) => el('div', {}, el('dt', {}, name), el('dd', {}, value))));
+
+const SMALL = new Set(['de', 'da', 'do', 'das', 'dos', 'e', 'em', 'com', 'ou', 'a', 'o']), WHOLE = {hosp: 'Hospital', mun: 'Municipal', sta: 'Santa', outr: 'Outras'};
+const LETTERS = new Set(['hc', 'fmusp', 'faepa', 'unicamp', 'unifesp', 'sp', 'uga', 'ii', 'iii', 'iv', 'avc']);
+/** A published name in capitals, made readable. */
+export const nice = text => (text || '').toLowerCase().split(/\s+/).map((word, i) => WHOLE[word] || (LETTERS.has(word) ? word.toUpperCase()
+  : i && SMALL.has(word) ? word : word.replace(/\p{L}/u, c => c.toUpperCase()))).join(' ');
+
 export const reasons = list => list.map(code => REASON[code] || code).join(', ');
 export const outcome = row => {
   const [text, tone] = OUTCOME[row.outcome] || [row.outcome, ''];
@@ -75,7 +84,7 @@ function say(status) {
   if (status.error) return ['Không gửi được sự kiện', 'Đang thử kết nối lại'];
   if (status.day < status.warm_until) return ['Đang nạp các ngày đầu', `Đến ngày ${day(status.day)}`];
   if (last == null || last > 60000) return ['Chưa có sự kiện mới', last ? `Lần cuối ${Math.round(last / 60000)} phút trước` : 'Đang khởi động'];
-  return ['Hệ thống đang nhận dữ liệu', `Sự kiện mới nhất ${Math.max(0, Math.round(last / 1000))} giây trước`];
+  return ['Đang nhận dữ liệu', `Mới nhất ${Math.max(0, Math.round(last / 1000))} giây trước`];
 }
 
 function tell() {
@@ -103,14 +112,12 @@ export function page(current) {
     el('nav', {'aria-label': 'Trang'}, PAGES.map(([href, name]) => el('a', {href, 'aria-current': href === current && 'page'}, name))));
   const strip = el('div', {class: 'strip'}, el('div', {class: 'wrap'},
     el('div', {class: 'say', id: 'strip-say'}, el('b', {}, 'Đang kết nối'), ' '), el('div', {id: 'strip-marks'}),
-    el('div', {class: 'key'}, el('div', {}, el('i'), 'sự kiện hợp lệ'), el('div', {}, el('i', {class: 'bad'}), 'trùng, trễ hoặc lỗi'))));
+    el('div', {class: 'key'}, el('div', {}, el('i'), 'hợp lệ'), el('div', {}, el('i', {class: 'bad'}), 'có lỗi'))));
   const main = document.querySelector('main');
   main.classList.add('wrap');
   main.prepend(el('p', {class: 'alert', id: 'alert', role: 'status', hidden: true}));
   document.body.prepend(header, strip);
-  document.body.append(el('footer', {class: 'wrap'},
-    el('p', {}, 'Nguồn: hồ sơ nội trú SIH/SUS do DATASUS (Bộ Y tế Brazil) công bố, bang São Paulo, đã ẩn danh. Không có trường nào được bịa thêm.'),
-    el('p', {}, 'Phần trực tiếp phát lại ca thật từ ngày 01/04/2026 với nhịp cố định. Một số sự kiện được cố ý làm hỏng để kiểm tra hệ thống; chúng không được tính vào thống kê.')));
+  document.body.append(el('footer', {class: 'wrap'}, 'Nguồn: hồ sơ nội trú đã ẩn danh của bang São Paulo, DATASUS (Bộ Y tế Brazil)'));
   refresh();
   setInterval(tell, 1000);
 }

@@ -44,9 +44,9 @@ def broken(event: dict, kind: str, number: int) -> tuple[str, str]:
         day = dt.date.fromisoformat(copy["event_time"][:10])
         payload["DT_INTER"] = (day + dt.timedelta(days=5)).strftime("%Y%m%d")
         return json.dumps(copy), kind
-    field, value = {"MISSING_DIAGNOSIS": ("DIAG_PRINC", ""), "INVALID_DIAGNOSIS": ("DIAG_PRINC", "?99"),
-                    "MISSING_HOSPITAL": ("CNES", ""), "INVALID_AGE": ("IDADE", "250")}[kind]
-    payload[field] = value
+    payload.update({"MISSING_DIAGNOSIS": {"DIAG_PRINC": ""}, "INVALID_DIAGNOSIS": {"DIAG_PRINC": "?99"},
+                    "MISSING_HOSPITAL": {"CNES": ""},
+                    "INVALID_AGE": {"COD_IDADE": "4", "IDADE": "250"}}[kind])     # unit 4 = years; a newborn has days
     return json.dumps(copy), kind
 
 
