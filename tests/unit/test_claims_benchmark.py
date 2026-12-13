@@ -50,6 +50,24 @@ def test_every_object_of_a_run_is_a_copy():
     assert run["spec"]["sparkConf"]["spark.scheduler.minRegisteredResourcesRatio"] == "1.0"
 
 
+def test_a_later_step_continues_where_the_last_one_stopped():
+    job = bench.load_job("b1", api_image="r/api:x", rate=50, seconds=60, skip=1200)
+    command = job["spec"]["template"]["spec"]["containers"][0]["command"]
+    assert command[command.index("--skip") + 1] == "1200" and command[command.index("--rate") + 1] == "50"
+
+
+def test_cleaning_runs_with_the_account_that_wrote():
+    container = bench.wipe_job("b1", api_image="r/api:x")["spec"]["template"]["spec"]["containers"][0]
+    assert dict(secretRef=dict(name="hospital-secrets")) in container["envFrom"] and container["command"][-1] == "b1"
+
+
+def test_batches_are_read_from_the_log_of_the_stream():
+    log = "x INFO job=claims_stream batch_id=4 received=900 accepted=890 late=0 duplicates=1 invalid=9 newest=2026-04-02 " \
+          "plan_seconds=1.0 judge_seconds=2.0 store_seconds=3.0 duration_seconds=6.5\nnoise"
+    assert bench.batches(log) == [dict(batch_id=4.0, received=900.0, plan_seconds=1.0, judge_seconds=2.0,
+                                       store_seconds=3.0, duration_seconds=6.5)]
+
+
 @pytest.mark.parametrize("run", ["", "B1", "b1;x", "b_1", "check"])
 def test_a_run_name_must_be_a_safe_ending(run):
     with pytest.raises(ValueError):

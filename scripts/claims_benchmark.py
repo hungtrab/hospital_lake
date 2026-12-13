@@ -2,6 +2,7 @@
 
     stream   a steady load of real stays with broken events; --restart-at kills the stream driver on the way,
              --lose-node-at deletes a machine with a Kafka broker, a MinIO drive and a Spark executor
+    steps    the same stream at one rate after the other, to see where it stops keeping up
     batch    the whole history with several executor counts
     clean    remove everything a run created
 
@@ -28,7 +29,7 @@ from scripts.k8s_tools import BIN, ROOT
 CLAIMS = ROOT / "infra/k8s/claims"
 OUTPUT = ROOT / "results/gke/claims-benchmark"
 NAMESPACE = "hospital-lake"
-STREAM, BATCH, LOAD = "claims-stream-bench", "claims-batch-bench", "stay-load"
+STREAM, BATCH, LOAD, CLEAN = "claims-stream-bench", "claims-batch-bench", "stay-load", "stay-load-clean"
 LAKE = "s3a://warehouse/claims"
 # Parts with one copy: the machine that holds one of them is not deleted.
 SINGLE = ("clickhouse-", "iceberg-", "trino-", "mongodb-", "hospital-api-", "grafana-", "prometheus-", "stay-load")
@@ -82,17 +83,29 @@ def stream_objects(run, *, spark_image, api_image, rate, seconds, lose=None):
     driver = app["spec"]["driver"]
     driver["env"] = [e for e in driver["env"] if e["name"] not in values] + [
         dict(name=k, value=v) for k, v in values.items()]
-    pod = dict(restartPolicy="Never", containers=[dict(
-        name="load", image=api_image, envFrom=[dict(configMapRef=dict(name="hospital-config")),
-                                               dict(secretRef=dict(name="hospital-secrets"))],
-        command=["python", "-m", "generators.stay_replay.load", "--topic", topic(run), "--rate", str(rate),
-                 "--seconds", str(seconds)],
-        resources=dict(requests=dict(cpu="200m", memory="256Mi"), limits=dict(memory="768Mi")))])
+    job = load_job(run, api_image=api_image, rate=rate, seconds=seconds)
     if lose:
-        pod["affinity"] = driver["affinity"] = _elsewhere(lose)
-    job = dict(apiVersion="batch/v1", kind="Job", metadata=dict(name=LOAD, namespace=NAMESPACE),
-               spec=dict(backoffLimit=0, template=dict(metadata=dict(labels=dict(app=LOAD)), spec=pod)))
+        job["spec"]["template"]["spec"]["affinity"] = driver["affinity"] = _elsewhere(lose)
     return described, app, job
+
+
+def _job(name, image, command):
+    """One pod with the settings and the writer accounts of the stream."""
+    pod = dict(restartPolicy="Never", containers=[dict(
+        name="run", image=image, command=command,
+        envFrom=[dict(configMapRef=dict(name="hospital-config")), dict(secretRef=dict(name="hospital-secrets"))],
+        resources=dict(requests=dict(cpu="200m", memory="256Mi"), limits=dict(memory="768Mi")))])
+    return dict(apiVersion="batch/v1", kind="Job", metadata=dict(name=name, namespace=NAMESPACE),
+                spec=dict(backoffLimit=0, template=dict(metadata=dict(labels=dict(app=name)), spec=pod)))
+
+
+def load_job(run, *, api_image, rate, seconds, skip=0):
+    return _job(LOAD, api_image, ["python", "-m", "generators.stay_replay.load", "--topic", topic(run), "--rate", str(rate),
+                                  "--seconds", str(seconds), "--skip", str(skip)])
+
+
+def wipe_job(run, *, api_image):
+    return _job(CLEAN, api_image, ["python", "-c", WIPE, checked(run)])
 
 
 def batch_object(run, *, spark_image, executors, files):
@@ -117,6 +130,13 @@ def victim(nodes: dict) -> str:
     if not fit:
         raise RuntimeError("every machine holds a part without a twin: " + json.dumps({k: v["pods"] for k, v in nodes.items()}))
     return fit[0]
+
+
+def batches(log: str) -> list[dict]:
+    """The micro-batches in the log of the stream."""
+    names = ("batch_id", "received", "plan_seconds", "judge_seconds", "store_seconds", "duration_seconds")
+    return [{name: float(re.search(rf"{name}=([\d.]+)", line)[1]) for name in names}
+            for line in log.splitlines() if "job=claims_stream batch_id=" in line and "duration_seconds=" in line]
 
 
 def problems(r: dict) -> list[str]:
@@ -273,11 +293,7 @@ def latency(run, start=None, end=None):
     return dict(events=row["events"], **{k: round(v, 1) for k, v in zip(("p50", "p95", "p99"), row["q"])}, max=round(row["top"], 1))
 
 
-def measure_stream(args):
-    run, report = args.run, dict(run=args.run, rate=args.rate, seconds=args.seconds, images=[args.spark_image, args.api_image])
-    lost = victim(layout(get("pods")["items"])) if args.lose_node_at else None
-    described, app, job = stream_objects(run, spark_image=args.spark_image, api_image=args.api_image, rate=args.rate,
-                                         seconds=args.seconds, lose=lost)
+def start_stream(run, described, app):
     clickhouse(f"CREATE TABLE hospital.stay_events_{run} AS hospital.stay_events")   # fails when the name was used
     apply(described)
     wait("topic", lambda: any(c["type"] == "Ready" and c["status"] == "True" for c in
@@ -287,6 +303,63 @@ def measure_stream(args):
     apply(app)
     wait("stream", lambda: state(STREAM) == "RUNNING" and parts()["executors"] >= 2, 900)
     wait("first query of the stream", lambda: lag() is not None, 300)
+
+
+def stored(run):
+    return clickhouse(f"SELECT uniqExact(kafka_partition, kafka_offset) n FROM hospital.stay_events_{run}")[0]["n"]
+
+
+def measure_steps(args):
+    """The same stream at one rate after the other; each step starts when the one before is stored. The first step only
+    warms the stream up and is left out of the trend."""
+    run, faults, sent, ends, steps = args.run, [], 0, {}, []
+    described, app, _ = stream_objects(run, spark_image=args.spark_image, api_image=args.api_image, rate=1, seconds=1)
+    start_stream(run, described, app)
+    for number, rate in enumerate([args.rates[0], *args.rates]):
+        kubectl("delete", "job", LOAD, "--ignore-not-found", "--wait")
+        apply(load_job(run, api_image=args.api_image, rate=rate, seconds=args.seconds, skip=sent))
+        behind = []
+        while not (status := get("job", LOAD).get("status", {})).get("succeeded"):
+            if status.get("failed"):
+                raise RuntimeError("the load failed: " + kubectl("logs", "job/" + LOAD, "--tail", "3")[-800:])
+            try:
+                behind.append(lag())
+            except (RuntimeError, subprocess.TimeoutExpired):
+                pass
+            time.sleep(5)
+        load = json.loads(kubectl("logs", "job/" + LOAD, "--tail", "1"))
+        sent += load["sent"]
+        faults += load["faults"]
+        ends = {p: max(load["ends"].get(p, 0), ends.get(p, 0)) for p in {*ends, *load["ends"]}}
+        wait("the stream to store the step", lambda: stored(run) >= sum(ends.values()), 1800)
+        start, stop = load["began"], load["began"] + load["sending_seconds"] + 30
+        steps.append(dict(warm_up=number == 0, rate=rate, sent=load["sent"], real_rate=round(load["sent"] / load["sending_seconds"], 1),
+                          latency=latency(run, start, stop), largest_lag=max(behind, default=None),
+                          drained_seconds=round(clickhouse(
+                              f"SELECT toUnixTimestamp64Milli(max(processed_at)) ms FROM hospital.stay_events_{run} FINAL")[0]["ms"]
+                              / 1000 - start - load["sending_seconds"], 1)))
+        say(**steps[-1])
+    log = batches(kubectl("logs", STREAM + "-driver", "--tail", "-1"))
+    edge = 0
+    for step in steps:                                    # the batches that held the events of the step
+        part = []
+        while log and edge < step["sent"]:
+            part.append(log.pop(0))
+            edge += part[-1]["received"]
+        edge = 0
+        step["batches"] = len(part)
+        for name in ("received", "plan_seconds", "judge_seconds", "store_seconds", "duration_seconds"):
+            step["mean_" + name] = round(sum(p[name] for p in part) / max(1, len(part)), 1)
+    checks = stream_result(run, dict(ends=ends, faults=faults, sent=sent, confirmed=sent))
+    return dict(run=run, seconds=args.seconds, steps=steps, checks=checks, problems=problems(checks))
+
+
+def measure_stream(args):
+    run, report = args.run, dict(run=args.run, rate=args.rate, seconds=args.seconds, images=[args.spark_image, args.api_image])
+    lost = victim(layout(get("pods")["items"])) if args.lose_node_at else None
+    described, app, job = stream_objects(run, spark_image=args.spark_image, api_image=args.api_image, rate=args.rate,
+                                         seconds=args.seconds, lose=lost)
+    start_stream(run, described, app)
     apply(job)
     wait("load", lambda: "job=stay_load" in kubectl("logs", "job/" + LOAD, "--tail", "5"), 300, every=2)
     began, broken_at, samples, restored = time.time(), None, [], None
@@ -383,7 +456,7 @@ def measure_batch(args):
         say(**cells[-1])
         save(args.run, dict(cells=cells, images=[args.spark_image]))
         if not args.keep:
-            clean(run)
+            clean(run, args.api_image)
     return dict(cells=cells, images=[args.spark_image], problems=[])
 
 
@@ -407,7 +480,7 @@ documents.drop()
 """
 
 
-def clean(run):
+def clean(run, api_image=None):
     checked(run)
     if get("sparkapplications")["items"]:
         kubectl("delete", "sparkapplication", STREAM, BATCH, "--ignore-not-found", "--wait")
@@ -416,7 +489,13 @@ def clean(run):
     clickhouse(f"DROP TABLE IF EXISTS hospital.stay_events_{run}")
     for table in tables(run):
         trino(f"DROP TABLE IF EXISTS {table}")
-    say(step="cleaned", run=run, stores=kubectl("exec", "-i", "deploy/hospital-api", "--", "python", "-", run, body=WIPE).strip())
+    if api_image:                                         # the batch has no documents and writes its files into the tables
+        kubectl("delete", "job", CLEAN, "--ignore-not-found", "--wait")
+        apply(wipe_job(run, api_image=api_image))
+        wait("cleaning", lambda: get("job", CLEAN).get("status", {}).get("succeeded"), 180)
+        say(stores=kubectl("logs", "job/" + CLEAN).strip())
+        kubectl("delete", "job", CLEAN, "--wait")
+    say(step="cleaned", run=run)
 
 
 def save(run, report):
@@ -426,11 +505,12 @@ def save(run, report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=("stream", "batch", "clean", "victim"))
+    parser.add_argument("action", choices=("stream", "steps", "batch", "clean", "victim"))
     parser.add_argument("--run", default="b1")
     parser.add_argument("--spark-image")
     parser.add_argument("--api-image")
     parser.add_argument("--rate", type=float, default=100)
+    parser.add_argument("--rates", type=float, nargs="+", default=[25, 50, 100, 200], help="steps: events per second")
     parser.add_argument("--seconds", type=int, default=1800)
     parser.add_argument("--restart-at", type=int, default=0)
     parser.add_argument("--lose-node-at", type=int, default=0)
@@ -444,12 +524,12 @@ def main():
         nodes = layout(get("pods")["items"])
         return say(victim=victim(nodes), pods=nodes[victim(nodes)]["pods"])
     if args.action == "clean":
-        return clean(args.run)
-    if not args.spark_image or (args.action == "stream" and not args.api_image):
-        parser.error("name the images: --spark-image, and --api-image for the stream")
+        return clean(args.run, args.api_image)
+    if not (args.spark_image and args.api_image):
+        parser.error("name the images: --spark-image and --api-image")
     if args.restart_at and args.lose_node_at or max(args.restart_at, args.lose_node_at) >= args.seconds:
         parser.error("one interruption, inside the load")
-    report = measure_stream(args) if args.action == "stream" else measure_batch(args)
+    report = dict(stream=measure_stream, steps=measure_steps, batch=measure_batch)[args.action](args)
     save(args.run, report)
     say(result="PASS" if not report["problems"] else "FAIL", problems=report["problems"],
         **{k: report[k] for k in ("latency", "interrupted", "catch_up_seconds") if k in report})
