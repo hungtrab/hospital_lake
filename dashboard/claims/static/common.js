@@ -73,6 +73,8 @@ export const nowSays = status => {
   const date = new Date(status.day.slice(0, 10) + 'T00:00:00Z').toLocaleDateString(LOCALE, {day: 'numeric', month: 'long', timeZone: 'UTC'});
   return L(`now (${date})`, `bây giờ (${date})`);
 };
+/** Places for dots from right to left, at least `gap` px apart: caught events sent together stand side by side. */
+export const spread = (xs, gap = 9) => xs.reduce((out, x) => [...out, out.length ? Math.min(x, out.at(-1) - gap) : x], []);
 export const arrived = (state, total) => !state ? {total, after: total} : total > state.total ? {total, after: state.total} : state;
 
 function drawStrip(landed) {
@@ -88,10 +90,18 @@ function drawStrip(landed) {
   svg.setAttribute('viewBox', `0 0 ${width} 40`);
   svg.setAttribute('role', 'img');
   svg.setAttribute('aria-label', L('Events of the last 10 minutes', 'Các sự kiện trong 10 phút gần nhất'));
-  for (const [i, row] of rows.entries()) {
-    const x = width * (1 - (now - utc(row.sent_at)) / SPAN), bad = row.outcome !== 'ACCEPTED', fresh = row.number > live.group.after, tenth = row.number % every === 0;
+  const where = row => width * (1 - (now - utc(row.sent_at)) / SPAN), caught = rows.filter(r => r.outcome !== 'ACCEPTED');
+  // Caught events (rejected or a repeat) are red dots on their own row, so they never hide the valid event sent with them.
+  for (const [i, x] of spread(caught.map(where)).entries()) {
     if (x < 0) continue;
-    add('line', {x1: x, x2: x, y1: fresh || bad ? 3 : 8, y2: tenth ? 26 : 22, class: ['mark', tenth && 'tenth', fresh && 'fresh', bad && 'bad', fresh && landed && 'landed'].filter(Boolean).join(' ')});
+    const row = caught[i], fresh = row.number > live.group.after;
+    add('circle', {cx: x, cy: 6, r: 4, class: ['dot', fresh && landed && 'landed'].filter(Boolean).join(' ')});
+    svg.lastChild.append(Object.assign(document.createElementNS(ns, 'title'), {textContent: `${num(row.number)}: ${OUTCOME[row.outcome] || row.outcome}`}));
+  }
+  for (const [i, row] of rows.entries()) {
+    const x = where(row), bad = row.outcome !== 'ACCEPTED', fresh = row.number > live.group.after, tenth = row.number % every === 0;
+    if (x < 0) continue;
+    if (!bad) add('line', {x1: x, x2: x, y1: fresh ? 12 : 14, y2: tenth ? 27 : 24, class: ['mark', tenth && 'tenth', fresh && 'fresh', fresh && landed && 'landed'].filter(Boolean).join(' ')});
     const at = Math.min(x, width - 30);
     if ((i && !tenth) || at < 26 || at > free) continue;
     add('text', {x: at, y: 38, 'text-anchor': 'middle', class: i ? '' : 'newest'}, num(row.number));
@@ -106,8 +116,11 @@ function say({status, recent}) {
   if (status.error) return [false, L('Reconnecting', 'Đang kết nối lại')];
   if (status.day < status.warm_until) return [false, L(`Loading ${day(status.day)}`, `Đang nạp ${day(status.day)}`)];
   if (last == null || last > 90000) return [false, L('No new events', 'Chưa có sự kiện mới')];
-  const seconds = Math.max(0, Math.round(last / 1000));
-  return [true, L(`Live, ${seconds} s ago`, `Trực tiếp, ${seconds} giây trước`)];
+  // The age counts from when the newest event reached this page, so it is 0 s when one comes. The time from sending to showing
+  // (median of the last 10 minutes) is said apart: an event can only be shown once the stream has checked and stored it.
+  const seconds = Math.max(0, Math.round((Date.now() - (live.seenAt || Date.now())) / 1000)), delay = live.data.delay_seconds;
+  const lag = delay == null ? '' : L(`, shown ${Math.round(delay)} s after sending`, `, hiện sau ${Math.round(delay)} giây`);
+  return [true, L(`New event ${seconds} s ago${lag}`, `Sự kiện mới ${seconds} giây trước${lag}`)];
 }
 
 function tell(landed) {
@@ -127,6 +140,7 @@ async function refresh() {
       live.skew = utc(data.now) - Date.now();
       live.data = data;
       live.group = arrived(before, Object.values(data.totals).reduce((a, b) => a + b, 0));
+      if (!before || live.group !== before) live.seenAt = Date.now();
       live.listeners.forEach(listener => listener(data));
     } catch { /* the next request tries again; the age of the last event keeps growing on the page */ }
     tell(before && live.group !== before);
