@@ -16,7 +16,7 @@ nav a{display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:9px
 nav a:hover{background:#eef4f6;color:var(--teal)}nav a[aria-current]{background:#e3f2f2;color:var(--teal)}
 .strip{background:#fff;border:solid var(--line);border-width:1px 0;display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;gap:14px;align-items:center;padding:5px max(3vw,16px)}
 .strip svg{display:block;width:100%;height:40px}.strip text{font-size:11.5px;fill:var(--muted)}.strip .newest{font-size:13px;font-weight:700;fill:var(--teal)}
-.strip .mark{stroke:#a5d3d4;stroke-width:3;stroke-linecap:round}.strip .mark.tenth{stroke:var(--muted)}.strip .mark.fresh{stroke:var(--teal);stroke-width:5}.strip .mark.bad{stroke:#d1492c;stroke-width:4}
+.strip .mark{stroke:#a5d3d4;stroke-width:3;stroke-linecap:round}.strip .mark.tenth{stroke:var(--muted)}.strip .mark.fresh{stroke:var(--teal);stroke-width:5}.strip .dot{fill:#d1492c;stroke:#fff;stroke-width:1.5}.strip circle.landed{animation:pop .9s ease-out}@keyframes pop{from{r:8}}
 .strip .landed{animation:land .9s ease-out}@keyframes land{from{stroke:#e7a641;stroke-width:12}}
 .pill{display:inline-flex;align-items:center;gap:7px;border-radius:20px;padding:3px 12px;font-size:.87rem;font-weight:600;white-space:nowrap}
 .pill::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}

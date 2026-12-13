@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {arrived, numbered, nowSays, step} from './static/common.js';
+import {arrived, numbered, nowSays, spread, step} from './static/common.js';
 
 test('the newest event carries the total as its number', () => {
   const rows = numbered({totals: {ACCEPTED: 100, REJECTED: 3}}, [{id: 'c'}, {id: 'b'}, {id: 'a'}]);
@@ -27,4 +27,10 @@ test('"now" names the day of the data the stream is sending', () => {
   assert.equal(nowSays({day: '2026-04-15'}), 'now (15 April)');
   assert.equal(nowSays({day: '2026-05-01'}), 'now (1 May)');
   assert.equal(nowSays(undefined), 'now');
+});
+
+test('caught events sit on their own row, side by side when they came together', () => {
+  assert.deepEqual(spread([500, 300]), [500, 300]);                  // far apart: where they came
+  assert.deepEqual(spread([500, 498, 497]), [500, 491, 482]);        // sent together: one dot beside the other
+  assert.deepEqual(spread([]), []);
 });
