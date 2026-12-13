@@ -51,7 +51,7 @@ server {
         try_files $uri $uri/ =404;
     }
 
-    location ~ ^/api/(overview|live|history|quality|trace|stay|model|predict)$ {
+    location ~ ^/api/(overview|live|history|quality|trace|stay|tables|model|predict)$ {
         auth_basic "HospitalLake";
         auth_basic_user_file /etc/nginx/auth/htpasswd;
         limit_except GET { deny all; }
@@ -59,8 +59,9 @@ server {
         include /etc/nginx/conf.d/snippets/hospital-proxy.conf;
     }
 
-    # Sends a set of deliberately broken events; only from this site's own pages.
-    location = /api/faults {
+    # Deliberately broken events, and one read-only query; only from this site's own pages.
+    location ~ ^/api/(faults|sql)$ {
+        client_max_body_size 8k;
         auth_basic "HospitalLake";
         auth_basic_user_file /etc/nginx/auth/htpasswd;
         limit_except POST { deny all; }

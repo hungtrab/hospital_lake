@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from dashboard.claims import views
+from dashboard.hospital import demo_api as stores
 from generators.stay_replay.sender import FAULTS, Sender
 from spark.claims import predict
 from spark.common import mongo as mongo_store
@@ -63,7 +64,7 @@ class Application:
     def __init__(self):
         env = os.environ
         self.service_token, self.admin_token = env["HOSPITAL_SERVICE_TOKEN"], env["HOSPITAL_ADMIN_TOKEN"]
-        self.clickhouse, self.trino_url = ClickHouse(retries=1), env["TRINO_URL"]
+        self.clickhouse, self.trino = ClickHouse(retries=1), env["TRINO_URL"]
         self.mongo = mongo_store.settings("reader")
         self.warm_until = dt.date.fromisoformat(env.get("REPLAY_WARM_UNTIL", "2026-04-15"))
         self.sender = Sender(Path(env.get("HOSPITAL_STATE_DIR", "/state")) / "stay-replay.sqlite",
@@ -110,7 +111,7 @@ class Application:
             return value
 
     def lake(self, sql: str, *names: str) -> list[dict]:
-        return [dict(zip(names, row)) for row in query(self.trino_url, sql, timeout=60)]
+        return [dict(zip(names, row)) for row in query(self.trino, sql, timeout=60)]
 
     def names(self) -> dict[tuple[str, str], str]:
         return self.cached("names", lambda: {(r["kind"], r["code"]): r["name"] for r in self.lake(
@@ -122,38 +123,32 @@ class Application:
 
     # pages --------------------------------------------------------------------------------------------
 
-    def baseline(self):
-        return self.cached("baseline", lambda: self.lake(
-            "SELECT specialty, in_hospital FROM iceberg.gold.stays_daily "
-            "WHERE day = (SELECT max(day) FROM iceberg.gold.stays_daily)", "specialty", "in_hospital"), 3600)
-
-    def past_days(self):
-        return self.cached("past-days", lambda: self.lake(
-            "SELECT CAST(day AS varchar), sum(admissions), sum(discharges), sum(deaths), sum(in_hospital) "
-            "FROM iceberg.gold.stays_daily WHERE day >= (SELECT max(day) FROM iceberg.gold.stays_daily) - "
-            "INTERVAL '44' DAY GROUP BY day ORDER BY day", "day", "admissions", "discharges", "deaths", "in_hospital"), 3600)
+    def batch(self):
+        """What batch has counted so far. One query, so that all of it comes from the same version of the table."""
+        names = ("day", "specialty", "admissions", "discharges", "deaths", "in_hospital", "offsets")
+        return self.cached("batch", lambda: views.batch_state(self.lake(
+            "SELECT CAST(day AS varchar), specialty, admissions, discharges, deaths, in_hospital, "
+            "json_format(CAST(stream_offsets AS json)) FROM iceberg.gold.stays_daily "
+            "WHERE day >= (SELECT max(day) FROM iceberg.gold.stays_daily) - INTERVAL '44' DAY", *names)), 300)
 
     def overview(self):
         def load():
+            batch = self.batch()
+            new = f"{COUNTED} AND {views.not_folded(batch['day'], batch['offsets'])}"
             moves = self.clickhouse.rows(f"SELECT specialty, event_type, count() AS events FROM {EVENTS} "
-                                         f"WHERE {COUNTED} GROUP BY specialty, event_type")
+                                         f"WHERE {new} GROUP BY specialty, event_type")
             live = self.clickhouse.rows(
                 "SELECT toString(event_day) AS day, countIf(event_type = 'ADMISSION') AS admissions, "
-                "countIf(event_type = 'DISCHARGE') AS discharges, countIf(event_type = 'DISCHARGE' AND died) AS deaths, "
-                f"countIf(event_type = 'ADMISSION' AND urgent) AS urgent FROM {EVENTS} WHERE {COUNTED} "
-                "GROUP BY event_day ORDER BY event_day")
+                "countIf(event_type = 'DISCHARGE') AS discharges, countIf(event_type = 'DISCHARGE' AND died) AS deaths "
+                f"FROM {EVENTS} WHERE {new} GROUP BY event_day ORDER BY event_day")
             live = [{k: v if k == "day" else int(v) for k, v in row.items()} for row in live]
             groups = self.clickhouse.rows(
                 f"SELECT diagnosis_group AS name, count() AS events FROM {EVENTS} WHERE {COUNTED} AND "
-                "event_type = 'ADMISSION' GROUP BY diagnosis_group ORDER BY events DESC LIMIT 8")
-            people = views.in_hospital(self.baseline(), moves)
-            history = self.past_days()
-            inside = sum(row["in_hospital"] for row in self.baseline())
-            for row in live:
-                inside += row["admissions"] - row["discharges"]
-                row["in_hospital"] = inside
-            return dict(status=self.status(), in_hospital=people, total=sum(people.values()),
-                        days=[dict(r, live=False) for r in history] + [dict(r, live=True) for r in live],
+                f"event_type = 'ADMISSION' AND event_day > '{batch['day']}' "
+                "GROUP BY diagnosis_group ORDER BY events DESC LIMIT 8")
+            people = views.in_hospital(batch["in_hospital"], moves)
+            return dict(status=self.status(), in_hospital=people, total=sum(people.values()), batch_until=batch["day"],
+                        days=views.joined_days(batch["days"], live),
                         groups=[dict(r, events=int(r["events"])) for r in groups])
         return self.cached("overview", load, 4)
 
@@ -203,6 +198,7 @@ class Application:
         def load():
             top = "ORDER BY 2 DESC LIMIT 12"
             return dict(
+                until=self.batch()["day"],
                 months=group("stays_monthly", ["CAST(month AS varchar) AS month"], "ORDER BY 1"),
                 specialties=group("stays_monthly", ["specialty"], "ORDER BY 2 DESC"),
                 diagnoses=group("stays_by_diagnosis", ["diagnosis_group"], "ORDER BY 2 DESC"),
@@ -218,9 +214,9 @@ class Application:
                     stream=self.cached("trace-stream", self.trace_stream, 60))
 
     def trace_batch(self):
-        day = self.past_days()[-2]["day"]
+        day = self.batch()["days"][-2]["day"]
         silver = self.lake(f"SELECT {views.TRACE_SILVER} FROM iceberg.silver.stays WHERE discharged_on = DATE '{day}' "
-                           "AND specialty = 'CLINICAL' AND stay_days BETWEEN 4 AND 9 ORDER BY stay_id LIMIT 1",
+                           "AND specialty = 'CLINICAL' AND stay_days BETWEEN 4 AND 9 AND stay_id NOT LIKE '%fault%' ORDER BY stay_id LIMIT 1",
                            *views.TRACE_NAMES)[0]
         file, row = views.source_row(silver["stay_id"])
         bronze = self.lake(f"SELECT {', '.join(views.TRACE_SOURCE)} FROM iceberg.bronze.claims_raw "
@@ -304,6 +300,38 @@ class Application:
             LOG.exception("MongoDB lookup failed")
             return None
 
+    def mongo_events(self):
+        """The collection for the query page, through one connection that stays open."""
+        if not self.mongo:
+            return None
+        client = self.cached("mongo", lambda: mongo_store.connect(self.mongo), float("inf"))
+        return client[self.mongo["database"]]["stay_events"]
+
+    def tables(self):
+        """Rows and size of every table this system fills, read from the metadata of each store."""
+        def load():
+            lake = []
+            for name in views.TABLES:
+                layer, table = name.split(".")
+                files, size, rows = self.lake(
+                    "SELECT count(*), coalesce(sum(file_size_in_bytes), 0), coalesce(sum(record_count), 0) "
+                    f"FROM iceberg.{layer}.\"{table}$files\" WHERE content = 0", "files", "bytes", "rows")[0].values()
+                lake.append(dict(layer=layer, name=name, rows=rows, bytes=size, files=files))
+            fast = self.clickhouse.rows("SELECT total_rows, total_bytes FROM system.tables "
+                                        "WHERE database = 'hospital' AND name = 'stay_events'")[0]
+            result = [*lake, dict(layer="clickhouse", name="hospital.stay_events", rows=int(fast["total_rows"]),
+                                  bytes=int(fast["total_bytes"]))]
+            events = self.mongo_events()
+            if events is not None:
+                stats = events.database.command("collStats", events.name)
+                result.append(dict(layer="mongodb", name=events.name, rows=int(stats["count"]), bytes=int(stats["storageSize"])))
+            return dict(tables=result)
+        return self.cached("tables", load, 60)
+
+    def sql(self, body):
+        """One read-only query; the engines themselves refuse everything else (dashboard/hospital/demo_api.py)."""
+        return stores.run_sql(self, body)
+
     def model(self):
         return self.cached("model", lambda: predict.load(os.environ["MODEL_URI"]), 600)
 
@@ -354,7 +382,7 @@ class Handler(BaseHTTPRequestHandler):
         values = {k: v[0] for k, v in parse_qs(url.query, max_num_fields=20).items()}
         pages = {"/api/overview": app.overview, "/api/live": app.live, "/api/history": app.history,
                  "/api/quality": app.quality, "/api/trace": app.trace, "/api/stay": lambda: app.stay(values.get("id", "")),
-                 "/api/model": app.model_card, "/api/predict": lambda: app.predict(values)}
+                 "/api/tables": app.tables, "/api/model": app.model_card, "/api/predict": lambda: app.predict(values)}
         if url.path not in pages:
             return self.reply(404, dict(error="Not found"))
         self.answer(pages[url.path])
@@ -364,9 +392,18 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized("X-Backend-Token", app.service_token) or \
                 not self.authorized("X-Admin-Token", app.admin_token):
             return self.reply(401, dict(error="Unauthorized"))
-        if urlsplit(self.path).path != "/api/faults":
-            return self.reply(404, dict(error="Not found"))
-        self.answer(app.send_faults)
+        path = urlsplit(self.path).path
+        if path == "/api/faults":
+            return self.answer(app.send_faults)
+        if path == "/api/sql":
+            return self.answer(lambda: app.sql(self.body()))
+        self.reply(404, dict(error="Not found"))
+
+    def body(self, limit=8192):
+        length = int(self.headers.get("Content-Length") or 0)
+        if not 0 < length <= limit:
+            raise ValueError("The query is empty or too long.")
+        return json.loads(self.rfile.read(length))
 
 
 def main():

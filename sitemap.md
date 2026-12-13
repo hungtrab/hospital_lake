@@ -344,10 +344,10 @@ checks probe failure/order behavior, partition input validation and profile isol
 | `dashboard/hospital/` | Python read API, Cloudflare Worker, static website and Worker tests; real Trino/ClickHouse consumers | VPS demo |
 | `infra/deploy/` | API image and persistent Compose live overlay, private tunnel | VPS demo |
 | `docs/stays.md` | The website on published stays: flow, commands, measurements | P0/P1 |
-| `spark/claims/` | Published stays: shared rules, Bronze/Silver/Gold batch, stream, long-stay network | P0/P1 |
+| `spark/claims/` | Published stays: shared rules, Bronze/Silver/Gold batch, stream, daily fold of finished stream days into batch, long-stay network | P0/P1 |
 | `generators/stay_replay/` | Sends real admissions and discharges to Kafka at a fixed rate, adds broken copies and keeps their ledger | P1 |
-| `dashboard/claims/` | Read API and the six pages of the website; `flow.html` plays the way of the data step by step; every page is in English and Vietnamese (`static/lang.js`) | P1 |
-| `infra/k8s/claims/` | Jobs `land`, `batch`, `model`, `stream` and the topic `hospital.stays` (`make gke-claims STEP=...`) | P0/P1 |
+| `dashboard/claims/` | Read API and the seven pages of the website (`data.html`: stores and read-only queries); `flow.html` plays the way of the data step by step; every page is in English and Vietnamese (`static/lang.js`) | P1 |
+| `infra/k8s/claims/` | Jobs `land`, `batch`, `model`, `stream`, `fold` and the topic `hospital.stays` (`make gke-claims STEP=...`) | P0/P1 |
 | `generators/stream_generator/provincial.py` | Poisson arrivals, clinic queues and ward beds calibrated to published figures of a large Hanoi general hospital | P1 |
 | `generators/hospital_model.py` | One hospital model for the history and the live simulator, built on real admissions | P0/P1 |
 | `generators/real_admissions/` | Downloads and prepares the Brazilian admissions (SIH/SUS) inside the cluster; no source data in Git | P0 |

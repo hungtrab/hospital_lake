@@ -38,6 +38,29 @@ def test_people_in_hospital_is_history_plus_stream():
     assert views.in_hospital(baseline, moves) == {"CLINICAL": 106, "SURGICAL": 50, "PEDIATRIC": 2}
 
 
+def day(number, admissions, discharges, in_hospital=None):
+    row = dict(day=f"2026-04-{number:02d}", admissions=admissions, discharges=discharges, deaths=0)
+    return row if in_hospital is None else dict(row, in_hospital=in_hospital)
+
+
+def test_days_of_batch_and_stream_make_one_line():
+    history = [day(6, 10, 8, 100), day(7, 12, 10, 102)]
+    result = views.joined_days(history, [day(8, 5, 1), day(9, 2, 3)])
+    assert [(r["day"][-2:], r["in_hospital"], r["live"]) for r in result] == [("06", 100, False), ("07", 102, False), ("08", 106, True), ("09", 105, True)]
+
+
+def test_a_late_event_is_added_to_its_day_also_when_batch_has_that_day():
+    result = views.joined_days([day(6, 10, 8, 100), day(7, 12, 10, 102)], [day(6, 1, 0), day(8, 5, 1)])
+    assert [(r["admissions"], r["in_hospital"]) for r in result] == [(11, 101), (12, 103), (5, 107)]
+    assert views.joined_days([day(7, 12, 10, 102)], [day(1, 0, 2)])[0]["in_hospital"] == 100     # before the shown days
+
+
+def test_the_stream_counts_only_what_batch_has_not_read():
+    assert views.not_folded("2026-03-31", None) == "1"
+    assert views.not_folded("2026-04-07", {"0": 500, "1": 480}) == (
+        "(event_day > '2026-04-07' OR NOT ((kafka_partition = 0 AND kafka_offset <= 500) OR (kafka_partition = 1 AND kafka_offset <= 480)))")
+
+
 def test_every_minute_is_shown_also_an_empty_one():
     now = dt.datetime(2026, 12, 14, 0, 10, 30)
     rows = [dict(minute="2026-12-14 00:09:00", events=8, faults=1), dict(minute="2026-12-14 00:07:00", events=9, faults=0)]
@@ -70,7 +93,7 @@ def test_the_gateway_lets_exactly_the_api_paths_through():
     nginx = (root / "infra/deploy/nginx/hospital.conf.template").read_text(encoding="utf-8")
     served = set(re.findall(r'"/api/([a-z]+)": ', server))
     assert served == set(re.search(r"\^/api/\(([a-z|]+)\)\$", nginx)[1].split("|"))
-    assert "location = /api/faults" in nginx
+    assert "location ~ ^/api/(faults|sql)$" in nginx
 
 
 def test_the_site_uses_only_paths_that_exist():
@@ -80,3 +103,20 @@ def test_the_site_uses_only_paths_that_exist():
     used = {path for file in (root / "static").glob("*.js") for path in re.findall(r"/api/([a-z]+)", file.read_text(encoding="utf-8"))}
     server = (root / "server.py").read_text(encoding="utf-8")
     assert used and all(f'"/api/{path}"' in server for path in used)
+
+
+def test_what_batch_counted_comes_from_one_version_of_the_table():
+    def row(day, specialty, in_hospital, offsets=None):
+        return dict(day=day, specialty=specialty, admissions=3, discharges=1, deaths=0, in_hospital=in_hospital, offsets=offsets)
+    state = views.batch_state([row("2026-04-07", "CLINICAL", 12, '{"0":5}'), row("2026-04-06", "CLINICAL", 10, '{"0":5}'),
+                               row("2026-04-07", "SURGICAL", 8, '{"0":5}')])
+    assert (state["day"], state["offsets"]) == ("2026-04-07", {"0": 5})
+    assert state["in_hospital"] == [dict(specialty="CLINICAL", in_hospital=12), dict(specialty="SURGICAL", in_hospital=8)]
+    assert [(d["day"], d["admissions"], d["in_hospital"]) for d in state["days"]] == [("2026-04-06", 3, 10), ("2026-04-07", 6, 20)]
+    assert views.batch_state([row("2026-03-31", "CLINICAL", 1)])["offsets"] is None
+
+
+def test_the_page_of_tables_knows_every_table_the_jobs_write():
+    from spark.claims import batch, stream
+    written = {*batch.TABLES.values(), stream.BRONZE, stream.SILVER, stream.QUARANTINE}
+    assert {f"iceberg.{name}" for name in views.TABLES} == written
