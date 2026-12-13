@@ -46,7 +46,7 @@ the live counts. Both layers keep their tables in one lakehouse of Apache Iceber
 tables, and a daily fold moves finished days from the speed layer into the
 history while recording which events it moved, so that no event is counted
 twice. We evaluate the system on 5.2 million real hospital stays from São Paulo
-state, Brazil, on a small Kubernetes cluster. The speed layer kept up with 400
+state, Brazil, on a small Kubernetes (K8s) cluster on GKE. The speed layer kept up with 400
 events per second, 2{,}000 times the real rate, and counted half of the events
 within about 10\,s; the batch layer handled 52 million records in 34 minutes;
 every one of 1{,}460 deliberately broken events received its expected outcome;
@@ -96,7 +96,8 @@ and updates the live counts within about ten seconds; events that are repeated,
 late or broken are kept with their reason instead of being dropped. Every
 evening a \emph{daily fold} moves the finished days from the speed layer into the
 history and records exactly which events it moved, so that the website counts
-each event once. Everything runs on a small Kubernetes cluster in the cloud.
+each event once. Everything runs on a small Kubernetes (K8s) cluster on Google Kubernetes
+Engine (GKE).
 
 \paragraph{What we found}
 On 5.2 million real stays, the speed layer kept up with 400 events per second,
@@ -278,7 +279,7 @@ Live counts & ClickHouse~\cite{schulze2024clickhouse} & Adds up all events in mi
 One-stay lookup & MongoDB & Finds one stay through an index \\ \midrule
 Long-stay prediction & Spark MLlib (multilayer perceptron) & Trained on Silver; the model is one small file \\ \midrule
 Presentation & Website, dashboard service, Grafana & Pages and dashboards defined as code \\ \midrule
-Platform & Google Kubernetes Engine, Strimzi, Spark Operator, Prometheus & Scheduling, restarts, volumes, metrics \\
+Platform & Kubernetes (K8s) on Google Kubernetes Engine (GKE), Strimzi, Spark Operator, Prometheus & Scheduling, restarts, volumes, metrics \\
 \bottomrule
 \end{tabularx}
 \caption{Components of HospitalLake and their roles.}\label{tab:components}
@@ -611,7 +612,8 @@ the cluster.
 
 
 \subsection{Deployment}
-Table~\ref{tab:deploy} summarises the deployment on Google Kubernetes Engine.
+Table~\ref{tab:deploy} summarises the deployment on Google Kubernetes Engine (GKE),
+Google's managed Kubernetes (K8s) service.
 Container images are built
 inside the cluster and stored in the project's registry, and one command deploys
 each step of the pipeline. Stateless services run as Deployments, which
@@ -631,7 +633,7 @@ Serving & Trino, ClickHouse, MongoDB on persistent volumes \\ \midrule
 Presentation & Website, Grafana, Prometheus behind an HTTPS login \\
 \bottomrule
 \end{tabularx}
-\caption{Deployment on Google Kubernetes Engine.}\label{tab:deploy}
+\caption{Deployment on Kubernetes (K8s) in Google Kubernetes Engine (GKE).}\label{tab:deploy}
 \end{table}
 
 \subsection{Monitoring}\label{sec:monitoring}
