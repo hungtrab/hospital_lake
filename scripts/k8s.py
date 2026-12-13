@@ -75,7 +75,8 @@ def nightly_schedule(*, gke_target, executors, image_ref):
 
 
 # Jobs of the dashboard on published stays, in the order they run (docs/stays.md).
-CLAIMS_STEPS = ('land', 'batch', 'model', 'stream')
+CLAIMS_STEPS = ('land', 'batch', 'model', 'stream', 'fold')
+CLAIMS_FOLD_AT = '0 13 * * *'  # UTC; 20:00 in Vietnam
 
 
 def claims_objects(step, image_ref):
@@ -83,6 +84,15 @@ def claims_objects(step, image_ref):
     objects = list(yaml.safe_load_all((ROOT/f'infra/k8s/claims/{step}.yaml').read_text()))
     objects[-1]['spec']['image'] = image_ref
     return objects
+
+
+def claims_schedule(image_ref):
+    """The daily run of the fold step."""
+    *_, job = claims_objects('fold', image_ref)
+    return dict(apiVersion=job['apiVersion'], kind='ScheduledSparkApplication',
+                metadata=dict(name='claims-fold-daily', namespace='hospital-lake'),
+                spec=dict(schedule=CLAIMS_FOLD_AT, timeZone='Etc/UTC', concurrencyPolicy='Forbid',
+                          successfulRunHistoryLimit=2, failedRunHistoryLimit=2, template=job['spec']))
 
 
 def trino_views():
@@ -384,7 +394,7 @@ def smoke():
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action',choices=['create','deploy','status','batch','stream',*SPARK_JOBS,'schedule-nightly',
-                                          'claims','views','ops-bot','smoke','produce',
+                                          'claims','claims-schedule','views','ops-bot','smoke','produce',
                                           'stop-producer','close-run','handover','stop','resume','delete','forward'])
     parser.add_argument('--yes',action='store_true',help='confirm delete (GKE: removes the cluster; see docs/gke.md for leftovers)')
     parser.add_argument('--env-file',type=Path,default=ROOT/'.env')
@@ -438,6 +448,8 @@ def main():
     elif args.action=='schedule-nightly':
         apply([nightly_schedule(gke_target=TARGET=='gke',executors=args.executors,
                                 image_ref=args.image or image('hospital-lake/spark:completion'))])
+    elif args.action=='claims-schedule':
+        apply([claims_schedule(args.image or image('hospital-lake/spark:completion'))])
     elif args.action=='claims':
         objects=claims_objects(args.step,args.image or image('hospital-lake/spark:completion'))
         name=objects[-1]['metadata']['name']

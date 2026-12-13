@@ -1,0 +1,73 @@
+# Takes the finished days of the stream into the history (spark/claims/fold.py). make gke-claims-schedule runs the same
+# job every day at 13:00 UTC, 20:00 in Vietnam.
+apiVersion: sparkoperator.k8s.io/v1beta2
+kind: SparkApplication
+metadata:
+  name: claims-fold
+  namespace: hospital-lake
+spec:
+  type: Python
+  pythonVersion: '3'
+  mode: cluster
+  image: hospital-lake/spark:claims
+  imagePullPolicy: Always
+  mainApplicationFile: local:///opt/hospital-lake/spark/claims/fold.py
+  sparkVersion: 3.5.5
+  restartPolicy:
+    type: Never
+  sparkConf:
+    spark.driver.extraJavaOptions: -XX:ActiveProcessorCount=2
+    spark.executor.extraJavaOptions: -XX:ActiveProcessorCount=2
+    spark.driver.extraClassPath: /opt/ivy/jars/*
+    spark.executor.extraClassPath: /opt/ivy/jars/*
+    spark.sql.shuffle.partitions: '16'
+    spark.kubernetes.allocation.batch.size: '2'
+  driver:
+    cores: 1
+    coreRequest: 250m
+    memory: 1g
+    memoryOverhead: 512m
+    serviceAccount: hospital-spark
+    labels:
+      app: claims-fold
+    env:
+    - name: MALLOC_ARENA_MAX
+      value: '2'
+    envFrom:
+    - configMapRef:
+        name: hospital-config
+    - secretRef:
+        name: hospital-secrets
+    securityContext:
+      runAsUser: 185
+      runAsGroup: 185
+    podSecurityContext:
+      fsGroup: 185
+  executor:
+    cores: 1
+    coreRequest: 600m
+    memory: 1536m
+    memoryOverhead: 768m
+    instances: 2
+    labels:
+      app: claims-fold
+    envFrom:
+    - configMapRef:
+        name: hospital-config
+    - secretRef:
+        name: hospital-secrets
+    securityContext:
+      runAsUser: 185
+      runAsGroup: 185
+    podSecurityContext:
+      fsGroup: 185
+    affinity:
+      podAntiAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            labelSelector:
+              matchLabels:
+                app: claims-fold
+                spark-role: executor
+            topologyKey: kubernetes.io/hostname

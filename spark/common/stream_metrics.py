@@ -53,7 +53,8 @@ def render(progress, ends, *, kafka_ok, active):
 
 
 class StreamMetrics:
-    def __init__(self, spark, bootstrap, topics, port=8090):
+    def __init__(self, spark, bootstrap, topics, port=8090, queries=2):
+        self.queries = queries          # how many streaming queries the application runs
         self.progress = {}
         self.ends = {}
         self.text = render({}, {}, kafka_ok=False, active=False)
@@ -106,7 +107,7 @@ class StreamMetrics:
         except Exception:
             # Metrics failure must be visible without killing a healthy pipeline.
             LOG.exception('Kafka metrics probe failed')
-        self.text = render(self.progress, self.ends, kafka_ok=kafka_ok, active=len(active) == 2)
+        self.text = render(self.progress, self.ends, kafka_ok=kafka_ok, active=len(active) == self.queries)
 
     def close(self):
         self.server.shutdown()

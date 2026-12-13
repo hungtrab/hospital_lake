@@ -143,35 +143,47 @@ def age_band(column="age"):
     return result
 
 
+def save(spark, frame, name, order=None, *, suffix=""):
+    """Replace the table in one commit; returns its rows. A suffix names a copy to look at first."""
+    started, table = time.monotonic(), TABLES[name] + suffix
+    frame = frame.orderBy(*order) if order else frame
+    frame.writeTo(table).using("iceberg").tableProperty("format-version", "2").createOrReplace()
+    rows = spark.table(table).count()
+    LOG.info("job=claims_batch table=%s output_rows=%d duration=%.1f", table, rows, time.monotonic() - started)
+    return rows
+
+
+def gold(spark, stays, split, *, suffix="", offsets=None):
+    """The Gold tables of everything before the split. offsets: last Kafka record of the stream among the stays."""
+    from pyspark.sql import functions as F
+
+    month = stays.withColumn("month", F.trunc("discharged_on", "month"))
+    banded = stays.withColumn("age_band", age_band())
+    for name, frame, keys in (("monthly", month, ["month", "specialty"]),
+                              ("diagnosis", banded, ["diagnosis_group", "age_band", "sex"]),
+                              ("procedure", stays, ["procedure_code"]), ("hospital", stays, ["hospital"])):
+        save(spark, by_group(frame, keys, FIRST_DAY, split), name, keys, suffix=suffix)
+    read = F.create_map(*(F.lit(v).cast(kind) for pair in offsets.items() for v, kind in zip(pair, ("int", "bigint")))
+                        ) if offsets else F.lit(None)
+    save(spark, daily(stays, FIRST_DAY, split).withColumn("stream_offsets", read.cast("map<int,bigint>")), "daily",
+         ["day", "specialty"], suffix=suffix)            # last: the website adds the stream to this one
+
+
 def run(spark, landing: str, target: str, split, last) -> dict:
     from pyspark.sql import functions as F
 
-    def save(frame, name, order=None):
-        started = time.monotonic()
-        frame = frame.orderBy(*order) if order else frame
-        frame.writeTo(TABLES[name]).using("iceberg").tableProperty("format-version", "2").createOrReplace()
-        rows = spark.table(TABLES[name]).count()
-        LOG.info("job=claims_batch table=%s output_rows=%d duration=%.1f", TABLES[name], rows, time.monotonic() - started)
-        return rows
-
     for layer in ("bronze", "silver", "gold"):
         spark.sql(f"CREATE NAMESPACE IF NOT EXISTS iceberg.{layer}")
-    result = {"bronze": save(spark.read.parquet(landing).withColumn("_ingested_at", F.current_timestamp())
+    result = {"bronze": save(spark, spark.read.parquet(landing).withColumn("_ingested_at", F.current_timestamp())
                              .withColumn("_schema_version", F.lit(1)), "bronze")}
     raw = spark.table(TABLES["bronze"])
     stays, rejected = silver(raw, split)
-    result["stays"], result["rejected"] = save(stays, "stays"), save(rejected, "rejected")
+    result["stays"], result["rejected"] = save(spark, stays, "stays"), save(spark, rejected, "rejected")
     stays = spark.table(TABLES["stays"])
     result["open_at_split"] = stays.where("discharged_on IS NULL").count()
-    save(daily(stays, FIRST_DAY, split), "daily", ["day", "specialty"])
-    month = stays.withColumn("month", F.trunc("discharged_on", "month"))
-    save(by_group(month, ["month", "specialty"], FIRST_DAY, split), "monthly", ["month", "specialty"])
-    save(by_group(stays.withColumn("age_band", age_band()), ["diagnosis_group", "age_band", "sex"], FIRST_DAY, split),
-         "diagnosis", ["diagnosis_group", "age_band", "sex"])
-    save(by_group(stays, ["procedure_code"], FIRST_DAY, split), "procedure", ["procedure_code"])
-    save(by_group(stays, ["hospital"], FIRST_DAY, split), "hospital", ["hospital"])
-    save(source_quality(raw), "quality", ["source_file", "reason"])
-    save(spark.read.parquet(landing.rstrip("/").rsplit("/", 1)[0] + "/names.parquet"), "names", ["kind", "code"])
+    gold(spark, stays, split)
+    save(spark, source_quality(raw), "quality", ["source_file", "reason"])
+    save(spark, spark.read.parquet(landing.rstrip("/").rsplit("/", 1)[0] + "/names.parquet"), "names", ["kind", "code"])
     (replay(raw, split, last).repartition(8, "day").sortWithinPartitions("day", "event_type", F.xxhash64("stay_id"))
      .write.mode("overwrite").partitionBy("day").option("compression", "zstd").parquet(target))
     result["replayed_events"] = spark.read.parquet(target).count()

@@ -4,7 +4,7 @@ global:
 scrape_configs:
   - job_name: hospital-stream
     static_configs:
-      - targets: ['stream:8090']
+      - targets: ['claims-stream-metrics:8090']
   - job_name: clickhouse
     static_configs:
       - targets: ['clickhouse:9363']
