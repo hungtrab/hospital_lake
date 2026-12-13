@@ -246,7 +246,7 @@ availability of the serving services.
 
 \begin{figure*}[t]
 \centering
-\resizebox{\textwidth}{!}{\input{figures/arch-overall}}
+\includegraphics[width=\textwidth]{slide-pipeline.pdf}
 \caption{Architecture of HospitalLake. Cylinders are stored data, boxes are
 processing. The batch layer (bottom left) and the speed layer (top left) write
 to one lakehouse; the daily fold (dashed) moves finished days of the speed layer
@@ -304,9 +304,10 @@ Platform & Google Kubernetes Engine with the Strimzi and Spark operators; Promet
 \subsection{Batch layer}\label{sec:batch}
 \begin{figure*}[t]
 \centering
-\resizebox{0.92\textwidth}{!}{\input{figures/arch-batch}}
+\includegraphics[width=0.85\textwidth]{slide-batch.pdf}
 \caption{Batch layer. One set of rules, shared with the speed layer, splits
-Bronze into valid stays and rejected rows; Gold is aggregated from Silver.}
+Bronze into valid stays and rejected rows; Gold is aggregated from Silver, and
+the Spark model reads Silver.}
 \label{fig:batch}
 \end{figure*}
 
@@ -337,9 +338,10 @@ never sees half of a run.
 \subsection{Speed layer}\label{sec:speed}
 \begin{figure*}[t]
 \centering
-\resizebox{0.86\textwidth}{!}{\input{figures/arch-speed}}
-\caption{One micro-batch of the speed layer. Every record receives one outcome
-and is written to the stores that need it; ClickHouse is written last.}
+\includegraphics[width=0.85\textwidth]{slide-speed.pdf}
+\caption{Speed layer. Every 5\,s Spark reads the new events from Kafka, gives
+each one outcome and writes it to the stores that need it; ClickHouse is written
+last.}
 \label{fig:speed}
 \end{figure*}
 
@@ -766,8 +768,11 @@ visible error. Figure~\ref{fig:lcount} shows the first case with ten admissions.
 
 \begin{figure}[t]
 \centering
-\resizebox{\columnwidth}{!}{\input{figures/lesson-count}}
-\caption{Why folded events were counted twice. The fold copies ten events into Gold while ClickHouse still holds them, so Gold plus ClickHouse counts them twice. With the offset of the last folded event stored in Gold, the serving layer skips them.}\label{fig:lcount}
+{\footnotesize\textbf{Problem}}\\[2pt]
+\includegraphics[width=0.92\columnwidth]{slide-count-problem.pdf}\\[6pt]
+{\footnotesize\textbf{Fix}}\\[2pt]
+\includegraphics[width=0.92\columnwidth]{slide-count-fix.pdf}
+\caption{Why folded events were counted twice. The fold copies ten events into Gold while ClickHouse still holds them, so Gold plus ClickHouse counts them twice. With the offset of the last folded event stored in Gold, the serving layer skips them and adds only newer events.}\label{fig:lcount}
 \end{figure}
 
 \lpart{Approaches Tried}
@@ -811,7 +816,10 @@ its own. Figure~\ref{fig:lfiles} shows the effect.
 
 \begin{figure}[t]
 \centering
-\resizebox{\columnwidth}{!}{\input{figures/lesson-files}}
+{\footnotesize\textbf{Problem}}\\[2pt]
+\includegraphics[width=0.92\columnwidth]{slide-files-problem.pdf}\\[6pt]
+{\footnotesize\textbf{Fix}}\\[2pt]
+\includegraphics[width=0.92\columnwidth]{slide-files-fix.pdf}
 \caption{Each commit of the stream adds small files, and a query opens every one of them. In an earlier test, merging 1{,}821 files into one cut the same scan from 10.98\,s to 0.48\,s.}\label{fig:lfiles}
 \end{figure}
 
@@ -852,7 +860,10 @@ see. Figure~\ref{fig:lcache} shows where the time goes.
 
 \begin{figure}[t]
 \centering
-\resizebox{\columnwidth}{!}{\input{figures/lesson-cache}}
+{\footnotesize\textbf{Problem}}\\[2pt]
+\includegraphics[width=0.92\columnwidth]{slide-cache-problem.pdf}\\[6pt]
+{\footnotesize\textbf{Fix}}\\[2pt]
+\includegraphics[width=0.92\columnwidth]{slide-cache-fix.pdf}
 \caption{Valid and rejected rows come from the same checked rows. Spark does not keep them, so each output reads and checks all rows again. Keeping the checked rows in memory (caching) is the proposed fix; its gain is not yet measured.}\label{fig:lcache}
 \end{figure}
 
