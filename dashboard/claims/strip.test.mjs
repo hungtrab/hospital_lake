@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {arrived, numbered, step} from './static/common.js';
+import {arrived, numbered, nowSays, step} from './static/common.js';
 
 test('the newest event carries the total as its number', () => {
   const rows = numbered({totals: {ACCEPTED: 100, REJECTED: 3}}, [{id: 'c'}, {id: 'b'}, {id: 'a'}]);
@@ -21,4 +21,10 @@ test('the last group stays marked until the next one comes', () => {
   assert.deepEqual(state, {total: 109, after: 100});
   assert.equal(arrived(state, 109), state);
   assert.deepEqual(arrived(state, 112), {total: 112, after: 109});
+});
+
+test('"now" names the day of the data the stream is sending', () => {
+  assert.equal(nowSays({day: '2026-04-15'}), 'now (15 April)');
+  assert.equal(nowSays({day: '2026-05-01'}), 'now (1 May)');
+  assert.equal(nowSays(undefined), 'now');
 });

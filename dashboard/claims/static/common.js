@@ -67,6 +67,12 @@ export const numbered = (data, rows) => {
 /** Every how many events a number is written, so that the numbers have 60 px each. */
 export const step = (width, count) => [10, 20, 50, 100].find(n => width * n / (count || 1) >= 60) || 100;
 /** The group of events that came last: the numbers after `after`. It stays the last one until the next group comes. */
+/** The right end of the strip: now, and the day of the data the stream is sending (the source has dates, no hours). */
+export const nowSays = status => {
+  if (!status?.day) return L('now', 'bây giờ');
+  const date = new Date(status.day.slice(0, 10) + 'T00:00:00Z').toLocaleDateString(LOCALE, {day: 'numeric', month: 'long', timeZone: 'UTC'});
+  return L(`now (${date})`, `bây giờ (${date})`);
+};
 export const arrived = (state, total) => !state ? {total, after: total} : total > state.total ? {total, after: state.total} : state;
 
 function drawStrip(landed) {
@@ -109,6 +115,7 @@ function tell(landed) {
   const [running, text] = say(live.data), pill = $('strip-say');
   pill.className = `pill ${running ? 'on' : 'off'}`;
   pill.textContent = text;
+  $('strip-now').textContent = nowSays(live.data.status);
   drawStrip(landed);
 }
 
@@ -143,7 +150,7 @@ export function page(current) {
     el('nav', {'aria-label': L('Pages', 'Trang')}, PAGES.map(([href, sign, name]) => el('a', {href, 'aria-current': href === current && 'page'}, icon(sign), name))),
     el('button', {class: 'lang', type: 'button', lang: LANG === 'vi' ? 'en' : 'vi', onclick: switchLanguage}, LANG === 'vi' ? 'English' : 'Tiếng Việt'));
   const strip = el('div', {class: 'strip'}, el('span', {class: 'pill off', id: 'strip-say'}, L('Connecting', 'Đang kết nối')),
-    el('small', {}, L('10 min', '10 phút')), el('div', {id: 'strip-marks'}), el('small', {}, L('now', 'bây giờ')));
+    el('small', {}, L('10 min', '10 phút')), el('div', {id: 'strip-marks'}), el('small', {id: 'strip-now'}, nowSays()));
   const main = document.querySelector('main');
   main.prepend(el('p', {class: 'alert', id: 'alert', role: 'status', hidden: true}));
   document.body.prepend(header, strip);
