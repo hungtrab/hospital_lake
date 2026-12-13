@@ -1,0 +1,34 @@
+% Shared styles for the architecture diagrams. Storage is drawn as cylinders,
+% the Kafka log as a horizontal cylinder, processing as rounded boxes.
+\usetikzlibrary{shapes.geometric,shapes.symbols,arrows.meta,positioning,fit,backgrounds,calc}
+\definecolor{cStore}{HTML}{DCEBF7}
+\definecolor{cStoreLine}{HTML}{2F6E9E}
+\definecolor{cProc}{HTML}{FCEBD3}
+\definecolor{cProcLine}{HTML}{B2671E}
+\definecolor{cServe}{HTML}{E2F1E1}
+\definecolor{cServeLine}{HTML}{3D7A3A}
+\definecolor{cBad}{HTML}{F7DCDC}
+\definecolor{cBadLine}{HTML}{A33A3A}
+\definecolor{cLayer}{HTML}{F6F6F6}
+\tikzset{
+  >={Stealth[length=2.2mm]},
+  db/.style={cylinder, shape border rotate=90, aspect=0.22, draw=cStoreLine,
+    fill=cStore, thick, minimum width=2.0cm, minimum height=1.15cm, align=center,
+    font=\scriptsize, inner sep=1pt},
+  bad/.style={db, draw=cBadLine, fill=cBad},
+  serve/.style={db, draw=cServeLine, fill=cServe},
+  log/.style={cylinder, shape border rotate=0, aspect=0.35, draw=cStoreLine,
+    fill=cStore, thick, minimum height=2.3cm, minimum width=1.0cm, align=center,
+    font=\scriptsize},
+  proc/.style={rectangle, rounded corners=3pt, draw=cProcLine, fill=cProc, thick,
+    minimum width=2.1cm, minimum height=0.95cm, align=center, font=\scriptsize},
+  app/.style={proc, draw=cServeLine, fill=cServe},
+  src/.style={tape, tape bend top=none, draw=black!60, fill=white, thick,
+    minimum width=2.0cm, minimum height=1.0cm, align=center, font=\scriptsize},
+  flow/.style={->, thick, black!75},
+  fold/.style={->, thick, dashed, cProcLine},
+  lab/.style={font=\scriptsize\itshape, black!70},
+  layer/.style={rectangle, rounded corners=5pt, draw=black!25, fill=cLayer,
+    inner sep=7pt},
+  layername/.style={font=\footnotesize\bfseries, black!65},
+}
