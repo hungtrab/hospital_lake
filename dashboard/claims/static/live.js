@@ -1,4 +1,4 @@
-import {$, clock, el, figures, get, live, nice, num, outcome, page, person, reasons, utc} from './common.js';
+import {$, clock, el, figures, get, live, nice, num, numbered, outcome, page, person, reasons, utc} from './common.js';
 import {columns} from './charts.js';
 import {icon} from './icons.js';
 import {L} from './lang.js';
@@ -16,9 +16,9 @@ live.listeners.push(data => {
   const at = data.minutes.map(m => clock(utc(m.minute)).slice(0, 5));
   columns($('rate'), {labels: at, full: at, values: data.minutes.map(m => m.events), name: L('events', 'sự kiện'), height: 170, title: L('Events per minute', 'Số sự kiện mỗi phút')});
   const key = r => `${r.partition}-${r.offset}`;
-  $('rows').replaceChildren(...data.latest.slice(0, 12).map(r => {
+  $('rows').replaceChildren(...numbered(data, data.latest).slice(0, 12).map(r => {
     const [sign, tone] = r.outcome === 'REJECTED' ? ['alert', 'r'] : LOOK[r.event_type] || ['alert', 'r'];
-    return el('li', {class: seen && !seen.has(key(r)) && 'new'}, el('span', {class: `chip ${tone}`}, icon(sign)), el('time', {}, clock(utc(r.sent_at))),
+    return el('li', {class: seen && !seen.has(key(r)) && 'new'}, el('span', {class: `chip ${tone}`}, icon(sign)), el('span', {class: 'number'}, num(r.number)), el('time', {}, clock(utc(r.sent_at))),
       el('span', {class: 'what'}, el('b', {}, EVENT[r.event_type] || L('Unreadable', 'Không đọc được')), r.stay_id && ` ${person(r)}`, r.diagnosis && GROUP[r.diagnosis_group] && el('span', {class: 'tag'}, GROUP[r.diagnosis_group])),
       el('span', {class: 'where'}, nice(r.hospital_name)),
       r.outcome === 'ACCEPTED' ? outcome(r) : el('span', {class: `tag ${r.outcome === 'REJECTED' ? 'bad' : 'warn'}`}, reasons(r.reasons) || outcome(r).textContent),

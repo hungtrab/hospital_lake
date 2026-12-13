@@ -59,48 +59,70 @@ export function poll(work, seconds) {
 const SPAN = 10 * 60 * 1000;
 export const live = {data: null, listeners: []};
 
-function drawStrip() {
+/** Rows from the newest to the oldest with their number: the newest event is as high as the total. */
+export const numbered = (data, rows) => {
+  const total = Object.values(data.totals).reduce((a, b) => a + b, 0);
+  return rows.map((row, i) => ({...row, number: total - i}));
+};
+/** Every how many events a number is written, so that the numbers have 60 px each. */
+export const step = (width, count) => [10, 20, 50, 100].find(n => width * n / (count || 1) >= 60) || 100;
+/** The group of events that came last: the numbers after `after`. It stays the last one until the next group comes. */
+export const arrived = (state, total) => !state ? {total, after: total} : total > state.total ? {total, after: state.total} : state;
+
+function drawStrip(landed) {
   const box = $('strip-marks'), width = box.clientWidth || 700, now = Date.now() + (live.skew || 0);
-  const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', `0 0 ${width} 24`);
+  const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), rows = numbered(live.data, live.data.recent), every = step(width, rows.length);
+  let free = Infinity;                                 // the numbers are written from right to left, none over another
+  const add = (tag, attributes, text) => {
+    const node = document.createElementNS(ns, tag);
+    for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+    if (text) node.textContent = text;
+    svg.append(node);
+  };
+  svg.setAttribute('viewBox', `0 0 ${width} 40`);
   svg.setAttribute('role', 'img');
   svg.setAttribute('aria-label', L('Events of the last 10 minutes', 'Các sự kiện trong 10 phút gần nhất'));
-  for (const row of live.data?.recent || []) {
-    const x = width * (1 - (now - utc(row.sent_at)) / SPAN), bad = row.outcome !== 'ACCEPTED', line = document.createElementNS(ns, 'line');
+  for (const [i, row] of rows.entries()) {
+    const x = width * (1 - (now - utc(row.sent_at)) / SPAN), bad = row.outcome !== 'ACCEPTED', fresh = row.number > live.group.after, tenth = row.number % every === 0;
     if (x < 0) continue;
-    for (const [name, value] of Object.entries({x1: x, x2: x, y1: bad ? 2 : 7, y2: 21, class: bad ? 'mark bad' : 'mark'})) line.setAttribute(name, value);
-    svg.append(line);
+    add('line', {x1: x, x2: x, y1: fresh || bad ? 3 : 8, y2: tenth ? 26 : 22, class: ['mark', tenth && 'tenth', fresh && 'fresh', bad && 'bad', fresh && landed && 'landed'].filter(Boolean).join(' ')});
+    const at = Math.min(x, width - 26);
+    if ((i && !tenth) || at < 26 || at > free) continue;
+    add('text', {x: at, y: 38, 'text-anchor': 'middle', class: i ? '' : 'newest'}, num(row.number));
+    free = at - 58;
   }
   box.replaceChildren(svg);
 }
 
-/** [running, text] */
-function say(status) {
-  const last = status.last_sent_at ? Date.now() + (live.skew || 0) - status.last_sent_at * 1000 : null;
+/** [running, text]. The age is that of the newest event on the page, so it also grows when the processing stands still. */
+function say({status, recent}) {
+  const last = recent.length ? Date.now() + (live.skew || 0) - utc(recent[0].sent_at) : null;
   if (status.error) return [false, L('Reconnecting', 'Đang kết nối lại')];
   if (status.day < status.warm_until) return [false, L(`Loading ${day(status.day)}`, `Đang nạp ${day(status.day)}`)];
-  if (last == null || last > 60000) return [false, L('No new events', 'Chưa có sự kiện mới')];
+  if (last == null || last > 90000) return [false, L('No new events', 'Chưa có sự kiện mới')];
   const seconds = Math.max(0, Math.round(last / 1000));
   return [true, L(`Live, ${seconds} s ago`, `Trực tiếp, ${seconds} giây trước`)];
 }
 
-function tell() {
+function tell(landed) {
   if (!live.data) return;
-  const [running, text] = say(live.data.status), pill = $('strip-say');
+  const [running, text] = say(live.data), pill = $('strip-say');
   pill.className = `pill ${running ? 'on' : 'off'}`;
   pill.textContent = text;
-  drawStrip();
+  drawStrip(landed);
 }
 
 async function refresh() {
+  const before = live.group;
   if (!document.hidden) {
     try {
       const data = await get('/api/live');
       live.skew = utc(data.now) - Date.now();
       live.data = data;
+      live.group = arrived(before, Object.values(data.totals).reduce((a, b) => a + b, 0));
       live.listeners.forEach(listener => listener(data));
     } catch { /* the next request tries again; the age of the last event keeps growing on the page */ }
-    tell();
+    tell(before && live.group !== before);
   }
   setTimeout(refresh, 3000);
 }
@@ -127,5 +149,5 @@ export function page(current) {
   document.body.prepend(header, strip);
   document.body.append(el('footer', {}, L('Data: anonymous hospital records of São Paulo state, DATASUS Brazil', 'Dữ liệu: hồ sơ nội trú ẩn danh của bang São Paulo, DATASUS Brazil')));
   refresh();
-  setInterval(tell, 1000);
+  setInterval(() => tell(false), 1000);
 }
