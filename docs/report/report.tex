@@ -30,28 +30,25 @@ of Science and Technology\\ \normalsize Lecturer: Dr.\ Tran Viet Trung}
 \begin{@twocolumnfalse}
 \maketitle
 \begin{abstract}
-A health office that coordinates the hospitals of a region needs two kinds of
+A state health office that coordinates hundreds of hospitals needs two kinds of
 answers from the same data: what is happening now, such as how many patients are
-in its hospitals, and what has happened over months, such as how long patients
-stay. The first requires low latency; the
-second requires complete and correct history that can be recomputed when a rule
-changes. We present HospitalLake, a system that serves both from one storage
-layer. HospitalLake follows the Lambda architecture: a batch layer built on
-Apache Spark loads published billing records into Apache Iceberg tables on
-object storage, organised in three refinement levels, and a speed layer built on
-Apache Kafka and Spark Structured Streaming checks each admission and discharge
-event and makes it countable within seconds. A daily fold moves finished days
-from the speed layer into the batch history, using Kafka offsets stored in the
-same transaction as the data, so that no event is counted twice. We evaluate the
-system on 5.2 million real hospital stays from São Paulo state, Brazil, on a
-Kubernetes cluster of two-core machines. The speed layer kept up at every tested
-rate up to 400 events per second, 2{,}000 times the real rate, with a median
-latency of about 10\,s that is set by the fixed cost of a micro-batch and not by
-the load. The batch layer scaled linearly to 52 million rows, and every one of
-1{,}460 deliberately broken events received its expected outcome. A crash of the
-stream and the loss of a machine under load lost and duplicated no event. We report five
-lessons on counting across layers, small files, Spark performance, data quality
-and fault tolerance.
+in its hospitals today, and what happened over months, such as how long patients
+stay. The first must update within seconds; the second must be complete and be
+recounted whenever a rule for valid records changes. HospitalLake answers both
+with the Lambda architecture: a batch layer built on Apache Spark computes the
+history from the published records, and a speed layer built on Apache Kafka and
+Spark Structured Streaming checks each new admission and discharge and updates
+the live counts. Both layers keep their tables in one lakehouse of Apache Iceberg
+tables, and a daily fold moves finished days from the speed layer into the
+history while recording which events it moved, so that no event is counted
+twice. We evaluate the system on 5.2 million real hospital stays from São Paulo
+state, Brazil, on a small Kubernetes cluster. The speed layer kept up with 400
+events per second, 2{,}000 times the real rate, and counted half of the events
+within about 10\,s; the batch layer handled 52 million records in 34 minutes;
+every one of 1{,}460 deliberately broken events received its expected outcome;
+and neither a crash of the stream nor the loss of a machine lost or doubled an
+event. We report five lessons on counting across layers, small files, Spark
+performance, data quality and fault tolerance.
 \end{abstract}
 \noindent\textbf{Keywords:} Lambda architecture, data lakehouse, Apache Iceberg,
 stream processing, Apache Kafka, Apache Spark, healthcare data, Kubernetes.
@@ -61,52 +58,68 @@ stream processing, Apache Kafka, Apache Spark, healthcare data, Kubernetes.
 
 %======================================================================
 \section{Introduction}
-Health systems struggle to keep up with demand, and the hospitals of a region
-share their specialists, beds and ambulances. In São Paulo state, Brazil, 636
-public hospitals report every stay to one national system, about 255{,}000 stays
-a month~\cite{datasus}. To move patients, beds and staff between these
-hospitals, a state health office asks four questions every day: (Q1) how many
-patients are in the state's hospitals today, (Q2) which specialties have the
-most patients, (Q3) whether admissions are increasing, and (Q4) how long
-patients stay.
-
-These questions place two different demands on a data system. Q1 and Q2 concern
-the present and need data that is minutes old. Q3 and Q4 concern history: they
-need complete and correct records over months, and they must be recomputed
-whenever a validation rule changes. A data warehouse serves history well but
-loads in batches; a stream processor serves the present but is not built to
-recompute years of data. The Lambda architecture~\cite{marz2015bigdata} resolves
-this tension with two layers, one that recomputes everything from raw data and
-one that covers what happened since. Its known weakness is the boundary between
-the layers: every event must be counted by exactly one of them, also across
-restarts and late arrivals~\cite{kreps2014lambda}.
-
-A \emph{data lakehouse}~\cite{armbrust2021lakehouse} stores tables as open files
-in object storage and adds transactions and snapshots, so that batch jobs,
-streaming jobs and SQL engines share one copy of the data. This paper describes
-HospitalLake, a system that combines the two ideas and runs on a Kubernetes
-cluster. Our contributions are:
+\paragraph{Who needs the data}
+In São Paulo state, Brazil, 636 public hospitals report every hospital stay to
+one national system, about 255{,}000 stays a month~\cite{datasus}. A state health
+office that moves patients, beds and staff between these hospitals asks four
+questions every day:
 \begin{itemize}
-\item a Lambda design in which both layers write to one lakehouse, and the
-boundary between them is a set of Kafka offsets committed atomically with the
-batch results (Section~\ref{sec:arch});
-\item a speed layer that assigns every input record exactly one stored outcome,
-so that repeated, late and broken events are counted correctly and remain
-visible (Section~\ref{sec:speed});
-\item an evaluation on 5.2 million real hospital stays, with three seeds per
-configuration and a check of correctness after every run
-(Section~\ref{sec:eval});
-\item five lessons learned while building and measuring the system
-(Section~\ref{sec:lessons}).
+\item[(Q1)] How many patients are in the state's hospitals today?
+\item[(Q2)] Which specialties have the most patients?
+\item[(Q3)] Are admissions increasing over the months?
+\item[(Q4)] How long do patients stay?
 \end{itemize}
 
-Section~\ref{sec:terms} defines the terms we use. Section~\ref{sec:problem}
-defines the problem and the data, Section~\ref{sec:arch} presents the
-architecture and Section~\ref{sec:impl} its implementation.
-Section~\ref{sec:eval} reports the measurements, Section~\ref{sec:lessons} the
-lessons, Section~\ref{sec:related} related work and Section~\ref{sec:concl} the
+\paragraph{Why this is hard}
+Q1 and Q2 are about \emph{now}: the answer must change within seconds of an
+admission or a discharge. Q3 and Q4 are about the \emph{past}: they need every
+stay of many months, and the whole history must be counted again whenever a rule
+for valid records changes. A program that recounts millions of records is too
+slow for the first kind of question, and a program that only adds each new event
+to a running total cannot redo the past. The usual answer, the Lambda
+architecture~\cite{marz2015bigdata}, uses both: a \emph{batch layer} that
+recounts the history from the stored records, and a \emph{speed layer} that adds
+the events that arrived since. Its weak point is where the two meet: if one event
+is counted by both layers, or by neither, the number on the screen is
+wrong~\cite{kreps2014lambda}.
+
+\paragraph{What we built}
+HospitalLake answers the four questions on a website (Figure~\ref{fig:arch}).
+All data is kept in one store of tables, a \emph{lakehouse}~\cite{armbrust2021lakehouse},
+that both layers read and write. The batch layer cleans the published records
+and computes the history. The speed layer checks each new admission or discharge
+and updates the live counts within about ten seconds; events that are repeated,
+late or broken are kept with their reason instead of being dropped. Every
+evening a \emph{daily fold} moves the finished days from the speed layer into the
+history and records exactly which events it moved, so that the website counts
+each event once. Everything runs on a small Kubernetes cluster in the cloud.
+
+\paragraph{What we found}
+On 5.2 million real stays, the speed layer kept up with 400 events per second,
+2{,}000 times the real rate, and half of the events were counted within about
+10\,s. The batch layer handled ten times the real data, 52 million records, in
+34 minutes. All 1{,}460 deliberately broken events got the expected outcome, and
+neither a crash of the stream nor the loss of a whole machine lost or doubled an
+event.
+
+\paragraph{Contributions}
+\begin{itemize}
+\item A design in which the batch and the speed layer share one lakehouse and
+the boundary between them is stored with the history, so that each event is
+counted once (Sections~\ref{sec:arch} and~\ref{sec:fold}).
+\item A speed layer that gives every incoming record exactly one recorded
+outcome, so that repeated, late and broken events are handled and stay visible
+(Section~\ref{sec:speed}).
+\item Measurements of speed, size, failures and the choice of databases, each
+checked for lost or doubled records (Section~\ref{sec:eval}).
+\item Five lessons from building and measuring the system
+(Section~\ref{sec:lessons}).
+\end{itemize}
+Section~\ref{sec:terms} defines the terms we use and Section~\ref{sec:problem}
+the data and the scenario. Section~\ref{sec:impl} describes the deployment,
+Section~\ref{sec:related} related work, and Section~\ref{sec:concl} the
 limitations and conclusions. HospitalLake is not a clinical system: it makes no
-diagnosis, and it shows counts per specialty for a whole state.
+diagnosis and shows counts for a whole state, not for single patients.
 
 %======================================================================
 \section{Terminology}\label{sec:terms}
