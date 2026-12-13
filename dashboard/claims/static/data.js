@@ -1,5 +1,5 @@
 import {$, el, get, num, page, poll} from './common.js';
-import {EXAMPLES, cell, look, size} from './data-queries.js';
+import {ENGINE, EXAMPLES, about, cell, engineOf, look, size} from './data-queries.js';
 import {icon} from './icons.js';
 import {L} from './lang.js';
 
@@ -9,9 +9,13 @@ const LAYERS = [[['bronze'], 'Bronze', L('raw copy', 'bản gốc')], [['silver'
 
 const STORE = {clickhouse: 'ClickHouse stay_events', mongodb: 'MongoDB stay_events'};
 
-function fill(engine, text) {
-  $('engine').value = engine;
+// The store is read from the query, never picked by hand: a Trino query cannot be sent to ClickHouse or the other way round.
+const engine = () => engineOf($('text').value);
+const said = () => { $('engine').textContent = L(`Runs on ${ENGINE[engine()]}`, `Chạy trên ${ENGINE[engine()]}`); };
+
+function fill(_, text) {
   $('text').value = text;
+  said();
 }
 
 async function run(event) {
@@ -20,7 +24,7 @@ async function run(event) {
   $('said').className = '';
   $('said').textContent = L('Running', 'Đang chạy');
   try {
-    const response = await fetch('/api/sql', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({engine: $('engine').value, sql: $('text').value})});
+    const response = await fetch('/api/sql', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({engine: engine(), sql: $('text').value})});
     const answer = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(answer.error || L('No answer. Try again.', 'Chưa có kết quả. Hãy thử lại.'));
     $('said').textContent = L(`${num(answer.rows.length)}${answer.truncated ? '+' : ''} rows, ${answer.seconds} s`, `${num(answer.rows.length)}${answer.truncated ? '+' : ''} dòng, ${answer.seconds} giây`);
@@ -35,8 +39,9 @@ async function run(event) {
 }
 
 const open = table => { fill(...look(table)); $('ask').scrollIntoView({behavior: 'smooth'}); run(); };
-$('examples').replaceChildren(...EXAMPLES.map(([name, engine, text]) => el('button', {type: 'button', onclick: () => { fill(engine, text); run(); }}, name)));
+$('examples').replaceChildren(...EXAMPLES.map(([name, , text]) => el('button', {type: 'button', onclick: () => { fill(null, text); run(); }}, name)));
 $('form').addEventListener('submit', run);
+$('text').addEventListener('input', said);
 $('text').addEventListener('keydown', event => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) run(event); });
 fill(...EXAMPLES[0].slice(1));
 
@@ -44,5 +49,5 @@ poll(async () => {
   const {tables} = await get('/api/tables');
   $('layers').replaceChildren(...LAYERS.map(([layers, name, note]) => el('section', {class: 'card store'}, el('h2', {}, icon('layers'), name, el('small', {}, note)),
     tables.filter(t => layers.includes(t.layer)).map(t => el('button', {type: 'button', title: L('Show rows', 'Xem dữ liệu'), onclick: () => open(t)},
-      el('b', {}, STORE[t.layer] || t.name.split('.').at(-1)), el('span', {}, L(`${num(t.rows)} rows`, `${num(t.rows)} dòng`)), el('small', {}, size(t.bytes)))))));
+      el('b', {}, STORE[t.layer] || t.name.split('.').at(-1)), el('span', {class: 'about'}, about(t)), el('span', {}, L(`${num(t.rows)} rows`, `${num(t.rows)} dòng`)), el('small', {}, size(t.bytes)))))));
 }, 60);
