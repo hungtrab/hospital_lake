@@ -81,22 +81,31 @@ HospitalLake is not a clinical system. It makes no diagnosis, and its counts are
 shown per specialty for a whole state, not for one ward.
 
 \subsection{Suitability for big data}
-\begin{itemize}
-\item \textbf{Volume.} São Paulo's public hospitals produce about 255{,}000
+The problem has the four properties that usually call for big data tools. The
+first is \emph{volume}. The public hospitals of São Paulo produce about 255{,}000
 billing records a month, about 3 million a year. Our history holds 5{,}200{,}350
 rows over 21 months, and the benchmark scales it to 52 million rows
-(Section~\ref{sec:batchbench}), about 17 years of the state.
-\item \textbf{Velocity.} Every stay produces an admission and a discharge
-event. The counts of the present must follow them within seconds, while the
-history is recomputed in the background. At the real rate of São Paulo this is
-about 0.2 events per second; the stream was tested up to 400 events per second.
-\item \textbf{Variety.} History arrives as monthly files (compressed DBC files
-converted to Parquet) and the present as JSON messages. Codes for specialty,
-discharge reason and diagnosis (ICD-10) are decoded with the DATASUS tables.
-\item \textbf{Veracity.} Real records are imperfect. 92{,}887 source rows are set
-aside with a reason (Section~\ref{sec:batch}), and an event feed contains
-repeated messages, late messages and messages that do not parse.
-\end{itemize}
+(Section~\ref{sec:batchbench}), the equivalent of about 17 years of the state.
+The size alone would fit on one machine, but the batch layer must recompute the
+whole history after every change of rules, and the time of that recomputation
+grows with the data.
+
+The second is \emph{velocity}. Every stay produces an admission and a discharge
+event, and the counts of the present must follow them within seconds while the
+history is recomputed in the background. The real rate of São Paulo is only about
+0.2 events per second, so the stream was tested far above it, up to 400 events
+per second, to leave room for larger regions and for a feed that catches up after
+an outage.
+
+The third is \emph{variety}. History arrives as monthly files (compressed DBC
+files that we convert to Parquet) and the present as JSON messages. Specialty,
+discharge reason and diagnosis (ICD-10) are codes that must be decoded with the
+DATASUS reference tables before they mean anything to a reader.
+
+The last is \emph{veracity}. Real records are imperfect: 92{,}887 source rows
+have to be set aside with a reason (Section~\ref{sec:batch}), and an event feed
+brings repeated messages, late messages and messages that do not parse. The
+system must count none of these wrongly and must show what it set aside.
 
 \subsection{Scope and limitations}
 In scope are the hospital stays of one Brazilian state, batch loading of the
@@ -250,17 +259,14 @@ broken JSON and unsupported version. It records the Kafka partition, offset and
 expected outcome of each one in a ledger.
 
 \paragraph{Outcomes.} Spark Structured Streaming reads \code{hospital.stays} in
-micro-batches every 5 seconds and gives every record exactly one outcome
-(\code{spark/claims/stream.py}):
-\begin{itemize}
-\item \code{ACCEPTED}: valid and new; counted.
-\item \code{LATE}: valid, but at least 2 days older than the newest day already
-counted; counted on its own day.
-\item \code{DUPLICATE}: an event with the same identifier was counted before; not
-counted again.
-\item \code{REJECTED}: broken envelope, broken JSON or a rule of Silver failed;
-stored in quarantine with every reason and the original bytes, never counted.
-\end{itemize}
+micro-batches every 5 seconds and gives every record exactly one of four outcomes
+(\code{spark/claims/stream.py}). A valid event that has not been seen before is
+\code{ACCEPTED} and counted. A valid event at least 2 days older than the newest
+day already counted is marked \code{LATE}; it is still counted, on its own day, so
+that the history stays complete. An event whose identifier was counted before is a
+\code{DUPLICATE} and is not counted again. A record with a broken envelope or
+broken JSON, or one that fails a rule of Silver, is \code{REJECTED}: it is stored in
+quarantine with every reason and its original bytes, and never counted.
 Each micro-batch writes, in parallel, every record to
 \code{bronze.stay\_events\_raw}, counted events to \code{silver.stay\_events},
 rejected ones to \code{silver.stay\_events\_rejected} and counted documents to
@@ -318,17 +324,15 @@ nothing that the website adds up.
 
 \section{Implementation Details}\label{sec:impl}
 \subsection{Source code and documentation}
-The repository is organised by layer. The new pipeline lives in:
-\begin{itemize}
-\item \code{generators/real\_admissions/}: download and landing of the DATASUS files;
-\item \code{spark/claims/}: shared rules, batch, stream, fold and model jobs;
-\item \code{generators/stay\_replay/}: replay sender and fault ledger;
-\item \code{dashboard/claims/}: API and website; \code{dashboard/grafana/}: dashboards generated from code;
-\item \code{infra/k8s/claims/} and \code{infra/k8s/gke/}: Kubernetes manifests;
-\item \code{ops/telegram\_bot/}: alerting bot;
-\item \code{scripts/claims\_benchmark.py}: benchmark tool;
-\item \code{tests/unit/}: tests.
-\end{itemize}
+{\sloppy The repository is organised by layer. The landing of the DATASUS files is in
+\code{generators/real\_admissions/} and the replay sender with its fault ledger in
+\code{generators/stay\_replay/}. All Spark code of the pipeline (shared rules,
+batch, stream, fold and model) is in \code{spark/claims/}. The API and the website
+are in \code{dashboard/claims/}, and the Grafana dashboards, generated from code,
+in \code{dashboard/grafana/}. The Kubernetes manifests are in
+\code{infra/k8s/claims/} and \code{infra/k8s/gke/}, the alerting bot in
+\code{ops/telegram\_bot/}, the benchmark tool in \code{scripts/claims\_benchmark.py}
+and the tests in \code{tests/unit/}.\par}
 Every module starts with a docstring stating its input, output and how to run it.
 \code{docs/stays.md} describes the pipeline, \code{docs/gke.md} the cluster, and
 \code{sitemap.md} the purpose of every directory.
@@ -370,24 +374,28 @@ crashed stateless services, StatefulSets keep data on volumes across restarts,
 and the stream resumes from its checkpoint in MinIO.
 
 \subsection{Monitoring}\label{sec:monitoring}
-\begin{itemize}
-\item \textbf{Metrics.} Prometheus scrapes the stream (micro-batch duration, rows
-read per second, whether the query is active), Kafka (end offsets and consumer
-lag per partition) and cAdvisor (CPU and memory of every container).
-\item \textbf{Dashboards.} Grafana provisions five dashboards from code: Hospital
-Overview, Realtime Operations, Historical Analytics, Advanced Analytics and
-Pipeline Monitoring.
-\item \textbf{Alerts.} A Telegram bot checks 13 parts of the system every few
-seconds: website, API, Trino, Grafana, Prometheus, Kafka, MinIO, MongoDB,
-ClickHouse, Iceberg catalog, stream, daily fold and maintenance. A problem is
-reported when it lasts 3 minutes, so a pod restart is not an alert. The stream
-counts as stuck when events are waiting and no batch finished for 10 minutes.
-Each message says what is broken, what users notice, whether data is lost, and
-offers a button to restart the part (Figure~\ref{fig:shottg}).
-\item \textbf{Data quality.} The website's Bad data page matches every entry of
-the fault ledger with the outcome in ClickHouse by Kafka partition and offset.
-If Spark gives a wrong reason, the check fails.
-\end{itemize}
+The system is observed at three levels: metrics, alerts and the quality of the
+data. Prometheus collects the metrics. It scrapes the stream job (micro-batch
+duration, rows read per second and whether the query is active), Kafka (end
+offsets and consumer lag per partition) and cAdvisor (CPU and memory of every
+container). Grafana shows them next to the data in five dashboards provisioned
+from code: Hospital Overview, Realtime Operations, Historical Analytics, Advanced
+Analytics and Pipeline Monitoring.
+
+Dashboards help only when someone looks at them, so a Telegram bot sends alerts.
+It checks 13 parts of the system every few seconds: the website, the API, Trino,
+Grafana, Prometheus, Kafka, MinIO, MongoDB, ClickHouse, the Iceberg catalog, the
+stream, the daily fold and the maintenance job. A problem is reported only when it
+lasts 3 minutes, so a pod that restarts on its own does not raise an alert. The
+stream counts as stuck when events are waiting in Kafka and no micro-batch has
+finished for 10 minutes. Each message says what is broken, what users will notice
+and whether data is lost, and offers a button that restarts the part
+(Figure~\ref{fig:shottg}).
+
+The quality of the data is checked on the website. Its Bad data page matches every
+entry of the fault ledger with the outcome stored in ClickHouse, by Kafka
+partition and offset, so a broken event that Spark handled with the wrong reason
+would show up there.
 
 \begin{figure}[H]
   \centering\includegraphics[width=0.36\linewidth]{shot-telegram.jpg}
@@ -476,16 +484,14 @@ The tool runs inside the cluster, writes to separate tables and a separate topic
 for each run, checks the results and removes them afterwards. Each configuration
 ran with three seeds; we report mean $\pm$ standard deviation.
 
-\paragraph{Metrics.}
-\begin{itemize}
-\item \emph{Latency}: time from an event's arrival in Kafka to its row in
-ClickHouse; p50 and p95 over all events of a step.
-\item \emph{Kept up}: the Kafka lag returns to zero within 30\,s after a step ends.
-\item \emph{Correctness}: per Kafka partition, records in Kafka = Bronze =
-ClickHouse; every ledger entry has its expected outcome.
-\item \emph{Batch time and throughput}: time from Bronze to the last Gold table,
-and input rows per second.
-\end{itemize}
+\paragraph{Metrics.} For the stream we measure the latency of each event, from
+its arrival in Kafka to its row in ClickHouse, and report the median (p50) and the
+95th percentile (p95) over all events of a step. A step is \emph{kept up} when the
+Kafka lag returns to zero within 30\,s after the step ends. A run is
+\emph{correct} when, for every Kafka partition, Kafka, Bronze and ClickHouse hold
+the same records, and every entry of the fault ledger has its expected outcome.
+For the batch we measure the time from Bronze to the last Gold table and the input
+rows per second.
 
 \subsection{Stream}\label{sec:streambench}
 Each run used its own copy of the stream job (driver and two executors with two
@@ -600,229 +606,235 @@ still hold every record once. The topic \code{hospital.stays} has three replicas
 since 13 December (Lesson~5), which this test needs.}
 
 \section{Lessons Learned}\label{sec:lessons}
-Each lesson follows the structure of the course guidelines. The categories are
-given in brackets.
+Each lesson follows the structure of the course guidelines: the problem, the
+approaches we tried, the solution we kept and what we take from it. The
+categories of the guidelines that a lesson covers are given in brackets.
 
 \lesson{1}{Count once when batch and stream build one number (Stream Processing, System Integration)}
 \lpart{Problem Description}
-\begin{itemize}
-\item \emph{Context.} Patients in hospital = the batch count + events since.
-\item \emph{Challenges.} After the fold, an event exists both in Gold and in
-ClickHouse. A stream restart can repeat a micro-batch that was partly written.
-\item \emph{System impact.} Without a clear boundary, an event is counted twice or
-not at all, and the overview shows a wrong number.
-\end{itemize}
+The Overview page computes the number of patients in hospital as the last count
+of the batch, plus the admissions and minus the discharges that the stream has
+seen since. This number is right only if every event is counted exactly once,
+either in the batch count or in the stream part. Two situations break this. After
+the fold has moved a day into Gold, the events of that day are still in
+ClickHouse, so a naive sum counts them twice. And when the stream restarts, Spark
+may repeat a micro-batch that was partly written before the crash. Without a clear
+boundary between the layers, an event is counted twice or not at all, and the
+page shows a wrong number with no visible error.
+
 \lpart{Approaches Tried}
-\begin{itemize}
-\item \emph{Stream also writes Gold.} Fresh Gold, but two writers on one table
-conflict in Iceberg commits, and Gold rows of past days would be rewritten every
-5 seconds.
-\item \emph{Boundary by date.} Simple, but a late event of an old day would fall
-on the wrong side.
-\item \emph{Boundary by Kafka offset (chosen).}
-\end{itemize}
+Our first idea was to let the stream also write Gold, so that Gold would always be
+fresh and no sum would be needed. It failed on two points: two writers on one
+Iceberg table conflict at commit time, and the Gold rows of past days would be
+rewritten every 5 seconds. We then considered a boundary by date, where the batch
+owns every day before a cut-off and the stream every day after. This is simple,
+but a late event of an old day arrives through the stream and would fall on the
+wrong side of the date. We finally chose a boundary by Kafka offset.
+
 \lpart{Final Solution}
-Each table has one writer: the stream writes its Bronze and Silver tables,
-ClickHouse and MongoDB; only the batch and fold jobs write Gold. The fold writes
-the Kafka offsets it read in the same commit as \code{gold.stays\_daily}, and the
-API adds only ClickHouse events after them. The fold recomputes from the raw
-Bronze records instead of copying the stream's results. After a restart, the stream
-skips rows already written for the repeated batch. In the benchmark, Kafka, Bronze
-and ClickHouse held exactly the same records per partition in every run.
+Each table now has one writer. The stream writes its own Bronze and Silver tables,
+ClickHouse and MongoDB; only the batch and fold jobs write Gold. When the fold
+reads the stream's Bronze table, it notes the last Kafka offset of each partition
+and writes those offsets in the same Iceberg commit as \code{gold.stays\_daily}.
+The API then adds only the ClickHouse events after those offsets, so the boundary
+can never disagree with the data. The fold recomputes the history from the raw
+Bronze records instead of copying the stream's results, so a mistake of the
+stream does not reach the history. After a restart, the stream skips the rows
+already written for the repeated batch. In every benchmark run, Kafka, Bronze and
+ClickHouse held exactly the same records per partition.
+
 \lpart{Key Takeaways}
-\begin{itemize}
-\item Give every table one writer.
-\item Store the boundary between layers in the same transaction as the data.
-\item Let the batch recompute from raw data, so it can correct the speed layer.
-\item This is verified for our runs, not proven exactly-once in general.
-\end{itemize}
+Giving every table a single writer removed a whole class of conflicts. Storing the
+boundary between the layers in the same transaction as the data makes the two
+change together. Letting the batch recompute from raw data keeps the speed layer
+correctable, which is the main promise of the Lambda architecture. We have
+verified this behaviour in our runs; we do not claim exactly-once delivery in
+general.
 
 \lesson{2}{Merging small files is needed, but it has a cost (Data Storage)}
 \lpart{Problem Description}
-\begin{itemize}
-\item \emph{Context.} The stream commits every 5 seconds; each commit adds small
-Parquet files and an Iceberg snapshot.
-\item \emph{Challenges.} Reading many small files is slow, and planning slows
-down as snapshots grow. Merging files costs CPU and time.
-\item \emph{System impact.} In the previous version, a scan of a Bronze table with
-1{,}821 files took 10.98\,s.
-\end{itemize}
+The stream commits to Iceberg every 5 seconds, and each commit adds small Parquet
+files and a new snapshot. Reading many small files is slow, because each file has
+a fixed cost to open, and query planning slows down as the list of snapshots
+grows. In the previous version of the system, a scan of a Bronze table with
+1{,}821 files took 10.98\,s. Merging the files solves this, but the merge costs CPU
+and time of its own.
+
 \lpart{Approaches Tried}
-\begin{itemize}
-\item \emph{Longer micro-batches.} Fewer files, but numbers arrive later.
-\item \emph{Trino \code{OPTIMIZE}.} Fast, but it wrote files that Spark could not
-read, and the nightly job failed (12 December).
-\item \emph{Stop the stream and merge with Spark.} Safe; merging 1{,}821 files into
-one took 8.31\,s, and the scan fell to 0.48\,s with the same row count and checksum.
-But the stream stops.
-\item \emph{Merge inside the stream (chosen).} A background thread merges the
-files of the last days every 40 batches while the batches go on, which works
-because the stream only appends.
-\end{itemize}
+Longer micro-batches would produce fewer files, but numbers would reach the
+dashboards later, which defeats the purpose of the speed layer. Trino's
+\code{OPTIMIZE} command merged the files quickly, but it wrote files that our
+Spark version could not read, and the nightly job failed on 12 December. Stopping
+the stream and merging with Spark was safe: merging the 1{,}821 files into one
+took 8.31\,s, and the scan fell to 0.48\,s with the same row count and checksum.
+The stream, however, had to stop. The approach we kept merges the files inside
+the stream job itself. Because the stream only appends, a background thread can
+rewrite the files of the last days while new micro-batches continue.
+
 \lpart{Final Solution}
-The stream merges files and expires snapshots every 40 batches (about 5 minutes),
-with two cores per executor so the merge does not take the slots of the
-micro-batches. The benchmark shows the cost: the first merge always fell into the
-100 events/s step, where p95 was 25.2\,$\pm$\,4.0\,s, against 13.8\,$\pm$\,2.0\,s in the
-200 events/s step just after; the median did not change.
+The stream merges files and expires old snapshots every 40 batches, about every
+5 minutes. Each executor has two cores so that the merge does not take the slots
+of the micro-batches. The benchmark makes the remaining cost visible: the first
+merge of each run fell into the 100 events/s step, where the p95 latency was
+25.2\,$\pm$\,4.0\,s, against 13.8\,$\pm$\,2.0\,s in the 200 events/s step just
+after. The median did not change, so the merge delays some batches but not the
+stream as a whole.
+
 \lpart{Key Takeaways}
-\begin{itemize}
-\item Measure both sides: the speed of reads and the delay of writes during the merge.
-\item Use one engine for table maintenance.
-\item Know when maintenance runs before comparing measurements, or two effects mix.
-\end{itemize}
+Maintenance has to be measured on both sides: the faster reads it brings and the
+slower writes while it runs. It should be done by one engine, the one that writes
+the table. And before comparing measurements, one must know when maintenance ran;
+otherwise its effect is taken for an effect of the load, as the high p95 at
+100 events/s first seemed to be.
 
 \lesson{3}{Repeated validation slows down the batch (Data Processing with Spark, Performance Optimization, Scaling)}
 \lpart{Problem Description}
-\begin{itemize}
-\item \emph{Context.} The batch job must handle more data than one state produces.
-\item \emph{Challenges.} The usual answer to a slow job is more executors, but the
-cluster has a quota of 12 vCPU shared with the live system.
-\item \emph{System impact.} Executors that do not shorten the job take CPU from the
-stream and the website.
-\end{itemize}
+The batch job must handle more data than one state produces in 21 months. The
+usual answer to a slow Spark job is more executors, but our cluster has a quota of
+12 vCPU, shared with the live stream, the serving services and the website.
+Executors that do not shorten the job only take CPU from the parts that users see.
+
 \lpart{Approaches Tried}
-\begin{itemize}
-\item \emph{More executors on small data.} 2 and 4 executors on 0.76 and 2.25
-million rows: no gain (265 and 265\,s; 276 and 352\,s). The work was too small to
-cover the cost of coordinating more executors.
-\item \emph{Measure at several sizes and per table (chosen).}
-\end{itemize}
+We first ran the batch with two and with four executors on small data. On
+0.76 million rows both took 265\,s; on 2.25 million rows four executors were even
+slower (352\,s against 276\,s). At this size the work is too small to cover the
+cost of coordinating more executors. Rather than guess further, we decided to
+measure the job at several data sizes and to time every table separately.
+
 \lpart{Final Solution}
-The benchmark ran 1$\times$, 5$\times$ and 10$\times$ the real data and recorded the
-time of every table. Time grows linearly (160\,s fixed + 187\,s per 5.2 million
-rows), so the system handles 52 million rows in 34 minutes. The per-table times
-showed waste: \code{silver.stays\_rejected} holds few rows but took 419\,s at
-10$\times$, as long as Bronze. In \code{spark/claims/batch.py}, the valid and the
-rejected stays come from the same typed rows, which are not cached, so Spark reads
-and checks the 52 million rows twice. Caching the typed rows should remove most
-of that time; this is not yet measured.
+The benchmark ran the batch on 1$\times$, 5$\times$ and 10$\times$ the real data
+and recorded the time of every table. The total time grows linearly, about 160\,s
+of fixed cost plus 187\,s per 5.2 million rows, so the system handles 52 million
+rows in 34 minutes. The per-table times revealed waste that the total hid:
+\code{silver.stays\_rejected} holds few rows but took 419\,s at 10$\times$, as long
+as Bronze. The cause is in \code{spark/claims/batch.py}: the valid and the rejected
+stays are both derived from the same typed rows, which are not cached, so Spark
+reads and checks the 52 million rows twice. Caching the typed rows should remove
+most of that time; we have not yet measured the change.
+
 \lpart{Key Takeaways}
-\begin{itemize}
-\item Measure at several data sizes to separate fixed cost from cost per row.
-\item Time every step; look for work done twice before adding executors.
-\item More executors help only when the parallel part is large enough.
-\end{itemize}
+Measuring at several data sizes separates the fixed cost of a job from its cost
+per row, which a single run cannot do. Timing every step shows work done twice,
+and removing it is cheaper than hiding it behind more executors. More executors
+help only when the parallel part of a job is large enough to pay for their
+coordination.
 
 \lesson{4}{Give every record one outcome (Data Ingestion, Data Quality and Testing)}
 \lpart{Problem Description}
-\begin{itemize}
-\item \emph{Context.} Events arrive from a feed we do not control. Some are
-repeated, some arrive days late, some are broken.
-\item \emph{Challenges.} A filter that drops bad events makes them invisible: we
-cannot tell a caught error from a lost event. A late event must still count on
-its own day.
-\item \emph{System impact.} A repeated discharge counted twice lowers the number
-of patients in hospital; a lost admission does the same in the other direction.
-\end{itemize}
+Events arrive from a feed that we do not control. Some are repeated, some arrive
+days late and some are broken. A repeated discharge that is counted twice lowers
+the number of patients in hospital, and a lost admission has the same effect in
+the other direction. At the same time, a late event must still be counted on the
+day it happened, or the history becomes incomplete.
+
 \lpart{Approaches Tried}
-\begin{itemize}
-\item \emph{Filter and drop.} Simple, but nothing shows what was dropped or why.
-\item \emph{Event-time watermark} (used in the previous version, 10 minutes):
-keeps the deduplication state small, but drops every event older than the
-watermark. With day-level dates, a late discharge would be lost.
-\item \emph{One outcome per record (chosen).} Every Kafka record is classified as
-accepted, late, duplicate or rejected, and the outcome is stored.
-\end{itemize}
+The simplest approach is to filter out bad events and drop them. It keeps the
+counts clean, but nothing shows what was dropped or why, so a caught error cannot
+be told apart from a lost event. The previous version of the system deduplicated
+with an event-time watermark of 10 minutes. This keeps the state of the stream
+small, but Spark drops every event older than the watermark, and since our dates
+have no hours, a discharge a few days late would simply be lost. We replaced both
+with a rule that every Kafka record gets exactly one stored outcome.
+
 \lpart{Final Solution}
-The stream compares each event with the identifiers already counted in Silver
-(not with a time-limited state), flags events 2 days older than the newest day as
-late and still counts them, and stores rejected records with every reason. The
-same rules are used by the batch layer. To test this, the sender inserts nine
-kinds of broken events and records where they went. In three benchmark runs, all
-1{,}460 broken events got the expected outcome (Section~\ref{sec:streambench}).
+The stream compares each event with the identifiers already counted in Silver,
+not with a state limited in time, so a duplicate is found however late it
+arrives. It flags events 2 days older than the newest day as late but still counts
+them on their own day, and it stores rejected records with every reason. The
+batch layer uses the same rules. To test this, the sender inserts nine kinds of
+broken events and records in a ledger where each one went. In three benchmark
+runs, all 1{,}460 broken events got their expected outcome
+(Section~\ref{sec:streambench}).
+
 \lpart{Key Takeaways}
-\begin{itemize}
-\item Make bad data visible: store it with its reason instead of filtering it out.
-\item Test with errors you inserted yourself and know the answer for.
-\item Share one set of rules between batch and stream, so the two layers cannot
-disagree about what is valid.
-\end{itemize}
+Bad data should be made visible, stored with its reason rather than filtered out.
+Errors inserted on purpose, with a known answer, are the most direct test of a
+validation path. And sharing one set of rules between batch and stream keeps the
+two layers from disagreeing about what is valid.
 
 \lesson{5}{Replication protects only what is replicated (Fault Tolerance, Monitoring and Debugging)}
 \lpart{Problem Description}
-\begin{itemize}
-\item \emph{Context.} Kafka runs three brokers, and the topics of the previous
-version had three replicas.
-\item \emph{Challenges.} The new topic \code{hospital.stays} was created with one
-replica. Nothing failed, so nothing showed it.
-\item \emph{System impact.} Losing the VM that held a partition would have
-stopped that part of the stream until the VM came back.
-\end{itemize}
+Kafka runs three brokers, and the topics of the previous version had three
+replicas. The topic of the new pipeline, \code{hospital.stays}, was created with a
+single replica. Nothing failed, so nothing showed it. Had the VM holding a
+partition been lost, that part of the stream would have stopped until the VM came
+back, and the events stored in it would have been at risk.
+
 \lpart{Approaches Tried}
-\begin{itemize}
-\item \emph{Recreate the topic with three replicas.} Simple, but it drops the
-events and breaks the offsets stored in Gold.
-\item \emph{Reassign the partitions while running (chosen).}
-\end{itemize}
+Recreating the topic with three replicas is simple, but it deletes the events in
+the topic and breaks the Kafka offsets that the fold stores in Gold (Lesson~1).
+We therefore reassigned the partitions of the running topic instead.
+
 \lpart{Final Solution}
 We found the gap while preparing the machine failure test. On 13 December,
 \code{kafka-reassign-partitions} copied the three partitions to all three brokers
-while the stream ran; all replicas were in sync within seconds, the
-\code{KafkaTopic} resource was set to three replicas to match, and a unit test now
-checks the manifest. To see failures that do happen, the Telegram bot reports a
-part that stays down for 3 minutes, with its impact and a restart button.
+while the stream was running, and all replicas were in sync within seconds. The
+\code{KafkaTopic} resource was then set to three replicas to match, and a unit test
+now checks the manifest. To see the failures that do happen, the Telegram bot
+reports any part that stays down for 3 minutes, with its impact and a restart
+button (Section~\ref{sec:monitoring}).
+
 \lpart{Key Takeaways}
-\begin{itemize}
-\item Check the replication of every new topic and table, not only the cluster.
-\item Write the expected configuration down as a test.
-\item An alert should say what users notice and whether data is lost.
-\end{itemize}
+Replication has to be checked for every new topic and table, not only for the
+cluster as a whole. Writing the expected configuration down as a test keeps it
+from drifting back. An alert is most useful when it says what users notice and
+whether data is lost.
 
 \lesson{6}{Keep personal data out of the platform (Security and Governance)}
 \lpart{Problem Description}
-\begin{itemize}
-\item \emph{Context.} The source is de-identified, but it still contains birth
-dates, postcodes, home towns and claim and tax numbers.
-\item \emph{Challenges.} Every column that enters Bronze is copied to Silver,
-backups and team members' computers.
-\item \emph{System impact.} Combined, these columns could single out a patient.
-\end{itemize}
+The source files are de-identified, but they still contain birth dates,
+postcodes, home towns, skin colour and claim and tax numbers. Every column that
+enters Bronze is copied onward, into Silver, into backups and possibly onto team
+members' computers. Combined, these columns could single out a patient.
+
 \lpart{Approaches Tried}
-\begin{itemize}
-\item \emph{Load everything and hide it in the website.} The columns would still be
-in the lakehouse.
-\item \emph{Never read them (chosen).}
-\end{itemize}
+One option was to load every column and hide the sensitive ones in the website.
+The columns would then still be in the lakehouse, open to anyone with SQL access.
+We chose instead never to read them.
+
 \lpart{Final Solution}
 The landing job reads only the 29 columns we need; age is kept in years and the
-diagnosis as its code. Executors download the files inside the cluster, so no
-source file is stored on a laptop. Passwords live in Kubernetes Secrets and in
+diagnosis as its code. Spark executors download the files inside the cluster, so
+no source file is stored on a laptop. Passwords live in Kubernetes Secrets and in
 files that Git ignores, the website requires a login over HTTPS, and the SQL page
-uses read-only accounts.
+connects with read-only database accounts.
+
 \lpart{Key Takeaways}
-\begin{itemize}
-\item Decide at ingestion which columns enter the platform.
-\item Keep credentials out of the repository.
-\item Enforce read-only access in the database account, not only in the website.
-\end{itemize}
+The decision about which columns enter the platform belongs at ingestion, where it
+is made once for every later step. Credentials stay out of the repository, and
+read-only access is enforced by the database account, not only by the website.
 
 \section{System Limitations}\label{sec:limits}
-\begin{itemize}
-\item ClickHouse, MongoDB, Trino and the Iceberg catalog run as single replicas.
-\item The failure of a machine has not yet been tested on the current pipeline.
-\item Each benchmark configuration ran with three seeds on a cluster shared with
-the live system; the limit of the stream lies above 400 events/s and was not
-reached.
-\item Gold lags the stream by up to eight days; current numbers come from Gold
-plus ClickHouse.
-\item The batch layer reads the data twice in Silver (Lesson~3).
-\item The scheduled maintenance job for the batch tables is paused; the stream
-maintains its own tables.
-\item The data source has no hours, beds or staff, so the system shows patients
-per specialty, not free beds.
-\item The event feed is a replay of published records, not a live hospital feed.
-\end{itemize}
+The serving services are the weakest part of the system. ClickHouse, MongoDB,
+Trino and the Iceberg catalog each run as a single replica, so the loss of one of
+their pods interrupts the website until Kubernetes restarts it. The failure of a
+whole machine has not yet been tested on the current pipeline.
+
+The measurements have limits as well. Each benchmark configuration ran with three
+seeds on a cluster shared with the live system, so other load may have affected
+single runs. The stream kept up at every tested rate, which means that its limit
+lies above 400 events/s and was not found. The batch layer still reads its data
+twice in Silver (Lesson~3), and the scheduled maintenance job for the batch tables
+is paused; only the stream maintains its own tables.
+
+Other limits follow from the data. Gold lags the stream by up to eight days, so
+current numbers are computed as Gold plus ClickHouse. The source has no hours,
+beds or staff, so the system shows patients per specialty rather than free beds.
+The event feed is a replay of published records, not a connection to a live
+hospital system.
 
 \section{Conclusion}
 HospitalLake answers its four questions on 5.2 million real hospital stays with a
-Lambda architecture on GKE: a batch layer from Bronze to Gold for history, a
-speed layer from Kafka to ClickHouse for the present, and a daily fold that joins
-the two without counting an event twice. The stream kept up at 400 events/s in
-three of three runs with a median latency of about 10\,s, the batch grew linearly
+Lambda architecture on GKE. The batch layer builds the history from Bronze to
+Gold, the speed layer brings the present from Kafka to ClickHouse, and a daily
+fold joins the two so that no event is counted twice. The measurements support
+this design. The stream kept up at 400 events per second in three of three runs,
+2{,}000 times the real rate, with a median latency of about 10\,s that is set by
+the fixed cost of a micro-batch rather than by the load. The batch grew linearly
 to 52 million rows, and every deliberately broken event was caught with the right
-reason. The main open work is to remove the double read in Silver, to repeat the
-machine failure test on the current pipeline and to replicate the serving services.
+reason. The work also showed where the system is still weak: the main open tasks
+are to remove the double read in Silver, to repeat the machine failure test on
+the current pipeline and to replicate the serving services.
 
 \begin{thebibliography}{99}
 \bibitem{bachmai2025} Bach Mai Hospital. 2025 annual activity review, February
