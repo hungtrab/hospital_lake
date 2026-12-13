@@ -133,12 +133,11 @@ class Application:
     # pages --------------------------------------------------------------------------------------------
 
     def batch(self):
-        """What batch has counted so far. One query, so that all of it comes from the same version of the table."""
+        """Every day batch has counted. One query, so that all of it comes from the same version of the table."""
         names = ("day", "specialty", "admissions", "discharges", "deaths", "in_hospital", "offsets")
         return self.cached("batch", lambda: views.batch_state(self.lake(
             "SELECT CAST(day AS varchar), specialty, admissions, discharges, deaths, in_hospital, "
-            "json_format(CAST(stream_offsets AS json)) FROM iceberg.gold.stays_daily "
-            "WHERE day >= (SELECT max(day) FROM iceberg.gold.stays_daily) - INTERVAL '44' DAY", *names)), 300)
+            "json_format(CAST(stream_offsets AS json)) FROM iceberg.gold.stays_daily", *names)), 300)
 
     def overview(self):
         def load():
