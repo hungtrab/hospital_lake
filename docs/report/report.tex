@@ -330,36 +330,37 @@ the Spark model reads Silver.}
 
 Figure~\ref{fig:batch} shows the batch layer. Spark executors download the 21
 monthly files inside the cluster and store them in object storage as Parquet.
-\paragraph{Bronze: the records as published.} Bronze keeps the 26 published
-columns the system uses (hospital, ward type, admission type, sex, age, dates,
-diagnoses, procedures, ICU days, cost, how the stay ended and whether the patient
-died) exactly as published, as text, and adds the file name, the row number, the
-time of loading and the schema version: 5{,}200{,}350 rows. Nothing is removed or
-corrected here, so Silver and Gold can always be rebuilt from Bronze. The
-identifier of a stay is made from the file name and the row number, so it is the
-same in every run.
+Each layer below is described by what it does, why, what it achieves and how
+it is set up.
 
-\paragraph{Silver: one row per usable stay.} Silver applies one set of rules,
-which the speed layer shares (Table~\ref{tab:rules}). Every rule is checked on
-every row and every problem is recorded, so a row may have several reasons. A row
-with at least one reason is not deleted: it goes to the quarantine table
-\texttt{silver.stays\_rejected} with its reasons and its original text. The
-other rows become \texttt{silver.stays}, typed and decoded into 19 columns:
-\begin{itemize}[nosep,leftmargin=*]
-\item \emph{who and where}: stay identifier, hospital, ward type (one of nine,
-decoded from the code), urgent or planned, sex, age in years (the source gives
-age in days, months or years);
-\item \emph{why}: main diagnosis (ICD-10), its disease group (the ICD-10
-chapter), up to nine other diagnoses, requested and performed procedure;
-\item \emph{how it went}: admission and discharge date, days in hospital
-(discharge minus admission), ICU days, total and ICU cost, how the stay ended
-(home, transfer, death, \dots) and whether the patient died.
-\end{itemize}
-Silver also leaves out the stays admitted from 1 April 2026: they reach the
-system as live events through the speed layer instead. A stay admitted before
-that day but still open on it keeps no discharge data, because its discharge
-also comes through the speed layer. After the fold of 13 December Silver held
-3{,}765{,}078 stays.
+\paragraph{Bronze.}
+\emph{What:} keep the source records exactly as published.
+\emph{Why:} if a rule changes or a bug is found, Silver and Gold can be rebuilt
+from Bronze without downloading the files again.
+\emph{Result:} 5{,}200{,}350 rows, nothing removed or corrected.
+\emph{Setup:} one Iceberg table, \texttt{bronze.claims\_raw}, with the 26
+published columns the system uses, all as text, plus the file name, the row
+number, the load time and the schema version. The stay identifier is made from
+the file name and the row number, so it is the same in every run.
+
+\paragraph{Silver.}
+\emph{What:} turn every record into one clean, typed stay, or set it aside with
+the reason.
+\emph{Why:} every count in Gold must rest on records that make sense, and a
+record that does not must stay visible, not disappear.
+\emph{Result:} 3{,}765{,}078 stays after the fold of 13 December; 92{,}887 rows
+set aside (Table~\ref{tab:rules}). Almost all of them are stays billed again in a
+later month: a stay longer than a billing month is billed once per month, so
+counting those rows would count the patient twice. Only 68 rows are real errors.
+\emph{Setup:} one set of rules (\texttt{spark/claims/rules.py}), shared with the
+speed layer, checks every row and lists every problem it finds. Rows without
+problems go to \texttt{silver.stays}, with 19 columns: who and where (hospital,
+ward type, urgent or planned, sex, age in years), why (main diagnosis, its
+disease group, other diagnoses, procedures) and how it went (admission and
+discharge date, days in hospital, ICU days, cost, how the stay ended, death).
+Rows with problems go to \texttt{silver.stays\_rejected} with their reasons and
+original text. Stays admitted from 1 April 2026 are left to the speed layer, and
+a stay still open on that day keeps no discharge data.
 
 \begin{table}[t]
 \centering
@@ -387,31 +388,22 @@ Total set aside & 92{,}887 \\
 \end{tabularx}
 \end{table}
 
-The long-stay continuations are not errors of the source: a stay longer than a
-billing month is billed again each month, and counting those rows would count the
-patient twice. They are the batch counterpart of removing duplicates. The rules
-that find nothing in the published files do find the broken events the sender
-inserts into the stream (Section~\ref{sec:speed}).
-
-\paragraph{Gold: the answers, counted in advance.} Gold holds seven small tables
-that the website and Grafana read (Table~\ref{tab:gold}). They are counted from
-Silver with one rule about time:
-\begin{itemize}[nosep,leftmargin=*]
-\item \emph{flows} are counted on the day they happen: admissions on the
-admission day, discharges and deaths on the discharge day. The patients in
+\paragraph{Gold.}
+\emph{What:} count, in advance, the numbers the website and Grafana show.
+\emph{Why:} a page must open in milliseconds, not scan 3.8 million stays each
+time.
+\emph{Result:} seven small tables, from 58 to 21{,}385 rows
+(Table~\ref{tab:gold}).
+\emph{Setup:} the tables are counted from Silver with two rules about time.
+Admissions, discharges and deaths count on the day they happen, and patients in
 hospital at the end of day $d$ are
 $\text{in}(d) = \sum_{d' \le d} \big(\text{adm}(d') - \text{dis}(d')\big)$ per
-ward type, a running sum that starts before the first day, so stays admitted in
-2024 and still open in 2025 are counted;
-\item \emph{stay figures} (length, deaths, ICU, cost) are counted when the stay
-has ended, in the month of discharge, because only then are they known.
-\end{itemize}
-The stay tables store sums, not averages: stays, days in hospital, stays over
-three days, deaths, urgent stays, stays with ICU, ICU days and cost. The website
-divides at the end, for example mean length $=\sum \text{days} / \sum
-\text{stays}$, so figures can be added up over any selection of rows and still
-give the right average. Each table is replaced in one Iceberg commit, so a rerun
-gives the same result and a reader never sees half of a run.
+ward type. Length of stay, ICU and cost count only when the stay has ended, in
+the month of discharge, because only then are they known. The tables store sums
+(stays, days, deaths, cost, \dots), not averages; the website divides at the end,
+for example mean length $=\sum\text{days}/\sum\text{stays}$, so any selection of
+rows gives the right average. Each table is replaced in one Iceberg commit, so a
+rerun gives the same result and a reader never sees half a run.
 
 \begin{table*}[t]
 \centering
