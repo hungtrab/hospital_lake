@@ -354,7 +354,7 @@ def parts(lost=None):
                   drives=count(lambda l: l.get("app") == "minio"),
                   executors=count(lambda l: l.get("app") == STREAM and l.get("spark-role") == "executor"),
                   live_executors=count(lambda l: l.get("app") == "claims-stream" and l.get("spark-role") == "executor"))
-    return result | (dict(lost_node_ready=nodes.get(lost, False)) if lost else {})
+    return {**result, **(dict(lost_node_ready=nodes.get(lost, False)) if lost else {})}
 
 
 def lag():
