@@ -120,3 +120,27 @@ def test_the_page_of_tables_knows_every_table_the_jobs_write():
     from spark.claims import batch, stream
     written = {*batch.TABLES.values(), stream.BRONZE, stream.SILVER, stream.QUARANTINE}
     assert {f"iceberg.{name}" for name in views.TABLES} == written
+
+
+def test_the_replay_source_is_ready_only_after_spark_commits_it(tmp_path, monkeypatch):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from pyarrow import fs
+
+    import generators.hospital_model as model
+    from dashboard.claims import server as claims_server
+    from generators.stay_replay.sender import ReplayNotReady
+
+    monkeypatch.setattr(model, "object_store", lambda: fs.LocalFileSystem())
+    load = claims_server.replay_days(f"file://{tmp_path}/events")
+    (tmp_path / "events" / "_temporary").mkdir(parents=True)          # batch job running: no day committed yet
+    with pytest.raises(ReplayNotReady):
+        load(dt.date(2026, 4, 1))
+    day = tmp_path / "events" / "day=2026-04-01"
+    day.mkdir()
+    pq.write_table(pa.table({"event_type": ["ADMISSION"], "stay_id": ["S1"], "payload": ["{}"]}), day / "part.parquet")
+    with pytest.raises(ReplayNotReady):                                # still no commit marker
+        load(dt.date(2026, 4, 1))
+    (tmp_path / "events" / "_SUCCESS").write_text("")
+    assert load(dt.date(2026, 4, 1)) == [("ADMISSION", "S1", "{}")]
+    assert load(dt.date(2026, 4, 2)) == []                             # a committed source without that day

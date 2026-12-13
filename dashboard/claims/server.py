@@ -53,8 +53,9 @@ def replay_days(uri: str):
     def load(day: dt.date):
         root = uri.split('://', 1)[1].rstrip('/')
         store, path = object_store(), f"{root}/day={day}"
-        # No source at all: batch has not written it yet. Treating its days as empty would skip them for good.
-        if store.get_file_info(root).type == fs.FileType.NotFound:
+        # Ready only once Spark's commit marker exists: the root alone appears as soon as the batch job starts
+        # (_temporary), and an overwrite deletes the marker first. Treating missing days as empty would skip them.
+        if store.get_file_info(f"{root}/_SUCCESS").type == fs.FileType.NotFound:
             raise ReplayNotReady(uri)
         if store.get_file_info(path).type == fs.FileType.NotFound:
             return []
