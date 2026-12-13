@@ -1073,7 +1073,7 @@ see. Figure~\ref{fig:lcache} shows where the time goes.
 \includegraphics[width=0.92\columnwidth]{slide-cache-problem.pdf}\\[6pt]
 {\footnotesize\textbf{Fix}}\\[2pt]
 \includegraphics[width=0.92\columnwidth]{slide-cache-fix.pdf}
-\caption{Valid and rejected rows come from the same checked rows. Spark does not keep them, so each output reads and checks all rows again. Keeping the checked rows in memory (caching) is the proposed fix; its gain is not yet measured.}\label{fig:lcache}
+\caption{Valid and rejected rows come from the same checked rows. Spark does not keep them, so each output reads and checks all rows again. Keeping the checked rows (caching) lets both outputs read them once: at 10$\times$ the quarantine step fell from 420\,s to 33\,s with the same rows.}\label{fig:lcache}
 \end{figure}
 
 \lpart{Approaches Tried}
@@ -1089,13 +1089,24 @@ The total time grows linearly, so the system handles 52 million rows in
 34 minutes. The per-table times revealed waste that the total hid: the quarantine
 table holds few rows but took 420\,s at 10$\times$, as long as Bronze. The valid
 and the rejected stays are both derived from the same typed rows, which are not
-cached, so Spark reads and validates the 52 million rows twice. Caching the typed
-rows should remove most of that time; we have not yet measured the change.
+cached, so Spark reads and validates the 52 million rows twice.
+
+We therefore check the rows once and keep the checked rows, with only the columns
+the two outputs need, on the local disks of the executors; both outputs read them
+from there. Keeping them in memory failed at 10$\times$: the 1.5\,GB executors ran
+out of memory. On disk, the run at 10$\times$ wrote exactly the same 38{,}218{,}255
+stays and 928{,}870 rejected rows. The quarantine step fell from 420\,s to 33\,s,
+the Silver step stayed at 844\,s, and the whole run took 1{,}535\,s instead of
+2{,}006 to 2{,}019\,s. Steps the change does not touch were also 12 to 20\,\% faster
+in that run, so part of the total gain came from a less busy cluster; the 386\,s
+saved in the quarantine step, about a fifth of the run, came from the cache.
 
 \lpart{Key Takeaways}
 Measuring at several data sizes separates the fixed cost of a job from its cost
 per row, which a single run cannot. Timing every step reveals work done twice,
-and removing it is cheaper than hiding it behind more executors. More executors
+and removing it is cheaper than hiding it behind more executors: one cache saved
+a fifth of the run without a single extra CPU. A cache must fit the executors,
+however; on small executors the local disk is the safer place. More executors
 help only when the parallel part of a job is large enough to pay for their
 coordination.
 
@@ -1216,8 +1227,8 @@ three minutes to resume, and the machine loss was run once, on one machine.
 The measurements
 ran on a cluster shared with the live system, so other load may have affected
 single runs, and the limit of the speed layer lies above 400 events per second and
-was not found. The batch layer still validates its data twice in Silver
-(Lesson~3), and the scheduled maintenance of the batch tables is paused. Other
+was not found. The faster Silver step (Lesson~3) is measured but not yet
+deployed on the cluster, and the scheduled maintenance of the batch tables is paused. Other
 limits follow from the data: Gold lags the speed layer by up to eight days; the
 source has no hours, beds or staff, so the system shows patients per specialty
 rather than free beds; and the event feed is a replay of published records, not a
@@ -1234,8 +1245,9 @@ than by the load; the batch layer grew linearly to 52 million rows; and every
 deliberately broken event was caught with the right reason; a stream crash and
 a machine loss under load lost and duplicated no event. Of the two serving
 stores, ClickHouse answered the overview 86 times faster than MongoDB and MongoDB
-found one stay 880 times faster than ClickHouse, so each is needed for its job. The main open tasks are
-to remove the repeated validation in Silver, to shorten the restart of the stream
+found one stay 880 times faster than ClickHouse, so each is needed for its job. Checking the rows once
+in Silver saved a fifth of the batch at 10$\times$. The main open tasks are to
+shorten the restart of the stream
 and to replicate the serving services.
 
 \begin{thebibliography}{99}\small
