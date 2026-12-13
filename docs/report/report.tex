@@ -1012,7 +1012,7 @@ see. Figure~\ref{fig:lcache} shows where the time goes.
 \includegraphics[width=0.92\columnwidth]{slide-cache-problem.pdf}\\[6pt]
 {\footnotesize\textbf{Our solution}}\\[2pt]
 \includegraphics[width=0.92\columnwidth]{slide-cache-fix.pdf}
-\caption{Valid and rejected rows come from the same checked rows. Spark does not keep them, so each output reads and checks all rows again. Keeping the checked rows (caching) lets both outputs read them once: at 10$\times$ the quarantine step fell from 420\,s to 33\,s with the same rows.}\label{fig:lcache}
+\caption{Valid and rejected rows come from the same checked rows. Spark does not keep them, so each output reads and checks all rows again. Keeping the checked rows (caching) lets both outputs read them once: at 10$\times$ the quarantine step fell from 420\,s to 33\,s ($-92\,\%$) and the whole run from 2{,}014\,s to 1{,}535\,s ($-24\,\%$), with the same rows.}\label{fig:lcache}
 \end{figure}
 
 \lpart{Approaches Tried}
@@ -1034,9 +1034,9 @@ We therefore check the rows once and keep the checked rows, with only the column
 the two outputs need, on the local disks of the executors; both outputs read them
 from there. Keeping them in memory failed at 10$\times$: the 1.5\,GB executors ran
 out of memory. On disk, the run at 10$\times$ wrote exactly the same 38{,}218{,}255
-stays and 928{,}870 rejected rows. The quarantine step fell from 420\,s to 33\,s,
+stays and 928{,}870 rejected rows. The quarantine step fell from 420\,s to 33\,s, 92\,\% less time,
 the Silver step stayed at 844\,s, and the whole run took 1{,}535\,s instead of
-2{,}006 to 2{,}019\,s. Steps the change does not touch were also 12 to 20\,\% faster
+2{,}006 to 2{,}019\,s, about 24\,\% less. Steps the change does not touch were also 12 to 20\,\% faster
 in that run, so part of the total gain came from a less busy cluster; the 386\,s
 saved in the quarantine step, about a fifth of the run, came from the cache.
 
