@@ -1,20 +1,24 @@
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Dữ liệu lỗi – HospitalLake</title>
+<title data-vi="Dữ liệu lỗi">Bad data</title>
 <link rel="stylesheet" href="style.css">
 <script type="module" src="quality.js"></script>
 </head>
 <body>
 <main>
-<div class="hero"><div><h1 id="headline">Đang tải</h1><p class="note">Lỗi được cố ý trộn vào dòng dữ liệu thật. Hệ thống phải tự tìm ra.</p></div>
-<div class="send"><button id="send">Gửi thử dữ liệu lỗi</button><span id="sent" role="status"></span></div></div>
-<section class="two"><div><h2>Theo loại lỗi</h2><div class="scroll"><table><thead><tr><th>Loại lỗi</th><th>Cách xử lý</th><th class="n">Đã bắt</th></tr></thead><tbody id="kinds"></tbody></table></div></div>
-<div><h2>Mới nhất</h2><div class="scroll"><table><thead><tr><th>Lúc</th><th>Lỗi đã gửi</th><th>Kết luận</th><th></th></tr></thead><tbody id="faults"></tbody></table></div></div></section>
-<section class="two"><div><h2 id="source-title">Lỗi có sẵn trong hồ sơ gốc</h2><div id="source"></div></div>
-<div><h2>Lỗi có sẵn gặp khi chạy trực tiếp</h2><div id="natural"></div></div></section>
+<div class="page-head"><h1 data-vi="Dữ liệu lỗi">Bad data</h1><p id="sent" role="status"></p><button type="button" id="send" data-icon="send"><span data-vi="Gửi dữ liệu lỗi">Send bad data</span></button></div>
+<div class="row k3" id="figures"></div>
+<div class="row c2">
+<section class="card"><h2 data-icon="alert"><span data-vi="Đã bắt theo loại lỗi">Caught by type</span></h2><table><tbody id="kinds"></tbody></table></section>
+<section class="card"><h2 data-icon="clock"><span data-vi="Mới nhất">Latest</span></h2><ul class="feed faults" id="faults"></ul></section>
+</div>
+<div class="row c2">
+<section class="card"><h2 data-icon="layers"><span data-vi="Lỗi có sẵn trong file nguồn">Errors in the source files</span><span class="tag" id="source-rows"></span></h2><div id="source"></div></section>
+<section class="card"><h2 data-icon="zap"><span data-vi="Lỗi nguồn gặp khi chạy trực tiếp">Source errors met live</span></h2><div id="natural"></div></section>
+</div>
 </main>
 </body>
 </html>

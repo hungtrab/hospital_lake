@@ -1,26 +1,30 @@
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Dự đoán – HospitalLake</title>
+<title data-vi="Dự đoán">Prediction</title>
 <link rel="stylesheet" href="style.css">
 <script type="module" src="model.js"></script>
 </head>
 <body>
 <main>
-<h1>Ca này có nằm viện quá 3 ngày không?</h1>
-<div class="wide"><form id="form"><div class="form">
-<label>Tuổi<input name="age" type="number" min="0" max="120" value="68" required></label>
-<label>Giới tính<select name="sex"><option value="F">Nữ</option><option value="M">Nam</option></select></label>
-<label>Bệnh (chọn hoặc gõ mã ICD-10)<input name="diagnosis" list="diseases" value="J18" autocomplete="off" required><datalist id="diseases"></datalist></label>
-<label>Chuyên khoa<select name="specialty" id="specialty"></select></label>
-<label>Kiểu nhập viện<select name="urgent"><option value="true">Cấp cứu</option><option value="false">Theo lịch</option></select></label>
-<label>Thủ thuật dự kiến<select name="procedure" id="procedure"><option value="">Chưa biết</option></select></label>
-</div></form>
-<div id="answer" aria-live="polite"></div></div>
-<section class="two"><div><h2>Độ chính xác</h2><div id="metrics"></div></div>
-<div><h2>Dự đoán so với thực tế</h2><div id="calibration"></div></div></section>
+<div class="page-head"><h1 data-vi="Ca này có nằm viện quá 3 ngày không?">Will this patient stay more than 3 days?</h1></div>
+<div class="row c2">
+<section class="card"><h2 data-icon="user"><span data-vi="Người bệnh">Patient</span></h2><form class="form" id="form">
+<label><span data-vi="Tuổi">Age</span><input name="age" type="number" min="0" max="120" value="68" required></label>
+<label><span data-vi="Giới tính">Sex</span><select name="sex"><option value="F" data-vi="Nữ">Female</option><option value="M" data-vi="Nam">Male</option></select></label>
+<label><span data-vi="Bệnh (mã ICD-10)">Disease (ICD-10)</span><input name="diagnosis" list="diseases" value="J18" autocomplete="off" required><datalist id="diseases"></datalist></label>
+<label><span data-vi="Chuyên khoa">Ward type</span><select name="specialty" id="specialty"></select></label>
+<label><span data-vi="Kiểu nhập viện">Admission</span><select name="urgent"><option value="true" data-vi="Cấp cứu">Urgent</option><option value="false" data-vi="Theo lịch">Planned</option></select></label>
+<label><span data-vi="Thủ thuật dự kiến">Planned procedure</span><select name="procedure" id="procedure"><option value="" data-vi="Chưa biết">Not known</option></select></label>
+</form></section>
+<section class="card" aria-live="polite"><h2 data-icon="spark"><span data-vi="Khả năng nằm quá 3 ngày">Chance of more than 3 days</span></h2><div id="answer"><div id="ring"></div><div id="compare"></div></div><small data-vi="Không thay tư vấn y khoa">Not medical advice</small></section>
+</div>
+<div class="row c2">
+<section class="card"><h2 data-icon="check"><span data-vi="Mô hình so với đoán theo khoa">Model against a guess by ward type</span></h2><table id="metrics"></table></section>
+<section class="card"><h2 data-icon="chart"><span data-vi="Dự đoán và thực tế">Predicted and actual</span></h2><div id="calibration"></div></section>
+</div>
 </main>
 </body>
 </html>

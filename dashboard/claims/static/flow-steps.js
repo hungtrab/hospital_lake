@@ -1,29 +1,30 @@
 // The data-flow page as data: geometry of the diagram, the three scripts and their texts. Drawn by flow.js,
 // checked by dashboard/claims/flow.test.mjs. A step is {on, e}; a branching step is {pre?, A, B, C?} of such parts.
 // Edge keys are <from>_<to>.
-import {day, nice} from './common.js';
-import {EVENT, REASON, SEX, SPECIALTY} from './words.js';
+import {day, nice, person} from './common.js';
+import {L, LOCALE} from './lang.js';
+import {EVENT, REASON, SPECIALTY} from './words.js';
 
 export const COLORS = {src: '#2f6fb5', queue: '#6d4fc4', proc: '#c9591a', bronze: '#a0622d', silver: '#5f7183', gold: '#a3770a', bad: '#c0392b', serve: '#0e7c86', user: '#be3a7d'};
 export const NODES = {
-  gen: {x: 20, y: 60, w: 150, h: 90, kind: 'src', text: ['Phát lại ca thật', 'bộ gửi sự kiện', '8 sự kiện mỗi phút']},
-  kafka: {x: 210, y: 60, w: 160, h: 90, kind: 'queue', text: ['Hàng đợi sự kiện', 'Kafka', 'giữ 7 ngày']},
-  spark: {x: 430, y: 52, w: 410, h: 100, kind: 'proc', text: ['Kiểm tra liên tục', 'Spark Structured Streaming', 'gom tin mới sau mỗi lượt']},
-  bronze: {x: 430, y: 238, w: 160, h: 90, kind: 'bronze', text: ['Kho bản gốc', 'Bronze', 'nguyên văn từ nguồn']},
-  silver: {x: 680, y: 238, w: 160, h: 90, kind: 'silver', text: ['Kho đã làm sạch', 'Silver', 'Spark kiểm tra rồi ghi']},
-  gold: {x: 900, y: 238, w: 190, h: 90, kind: 'gold', text: ['Kho số liệu tổng hợp', 'Gold', 'batch đếm từ Silver']},
-  ledger: {x: 30, y: 238, w: 150, h: 80, kind: 'bad', text: ['Sổ lỗi đã gửi', 'SQLite', 'ghi từng ca cố ý']},
-  squar: {x: 222, y: 238, w: 155, h: 80, kind: 'bad', text: ['Cách ly (stream)', 'Silver', 'kèm lý do']},
-  quar: {x: 222, y: 400, w: 155, h: 80, kind: 'bad', text: ['Cách ly (batch)', 'Silver', 'kèm lý do']},
-  files: {x: 20, y: 600, w: 160, h: 80, kind: 'src', text: ['Hồ sơ đã công bố', 'DATASUS, Brazil', '21 file tháng']},
-  ingest: {x: 415, y: 470, w: 125, h: 90, kind: 'proc', text: ['Tải và nạp', 'Spark', '29 cột cần dùng']},
-  b2s: {x: 560, y: 470, w: 160, h: 90, kind: 'proc', text: ['Làm sạch', 'Spark', 'cùng bộ quy tắc']},
-  s2g: {x: 790, y: 470, w: 150, h: 90, kind: 'proc', text: ['Tổng hợp', 'Spark', 'đếm sẵn']},
-  ml: {x: 970, y: 470, w: 140, h: 90, kind: 'proc', text: ['Học mô hình', 'Spark ML (MLP)', 'nằm quá 3 ngày?']},
-  mongo: {x: 1150, y: 165, w: 130, h: 80, kind: 'serve', text: ['Từng ca', 'MongoDB', 'tra theo mã ca']},
-  ch: {x: 1150, y: 50, w: 130, h: 80, kind: 'serve', text: ['Số tức thời', 'ClickHouse', 'kết luận từng tin']},
-  trino: {x: 1150, y: 285, w: 130, h: 80, kind: 'serve', text: ['Lịch sử', 'Trino (SQL)', 'đọc kho Gold']},
-  web: {x: 1330, y: 120, w: 130, h: 110, kind: 'user', text: ['Website', 'HospitalLake', 'trang này']}};
+  gen: {x: 20, y: 60, w: 150, h: 90, kind: 'src', text: [L('Event sender', 'Bộ gửi'), L('8 per minute', '8 mỗi phút')]},
+  kafka: {x: 210, y: 60, w: 160, h: 90, kind: 'queue', text: ['Kafka', L('event queue', 'hàng đợi')]},
+  spark: {x: 430, y: 52, w: 410, h: 100, kind: 'proc', text: ['Spark Streaming', L('checks every event', 'kiểm tra từng sự kiện')]},
+  bronze: {x: 430, y: 238, w: 160, h: 90, kind: 'bronze', text: ['Bronze', L('raw copy', 'bản gốc')]},
+  silver: {x: 680, y: 238, w: 160, h: 90, kind: 'silver', text: ['Silver', L('clean data', 'dữ liệu sạch')]},
+  gold: {x: 900, y: 238, w: 190, h: 90, kind: 'gold', text: ['Gold', L('ready counts', 'số đã đếm sẵn')]},
+  ledger: {x: 30, y: 238, w: 150, h: 80, kind: 'bad', text: [L('Fault list', 'Sổ lỗi'), 'SQLite']},
+  squar: {x: 222, y: 238, w: 155, h: 80, kind: 'bad', text: [L('Quarantine', 'Cách ly'), L('from stream', 'từ stream')]},
+  quar: {x: 222, y: 400, w: 155, h: 80, kind: 'bad', text: [L('Quarantine', 'Cách ly'), L('from batch', 'từ batch')]},
+  files: {x: 20, y: 600, w: 160, h: 80, kind: 'src', text: ['DATASUS', L('21 monthly files', '21 file tháng')]},
+  ingest: {x: 415, y: 470, w: 125, h: 90, kind: 'proc', text: [L('Load', 'Nạp'), 'Spark']},
+  b2s: {x: 560, y: 470, w: 160, h: 90, kind: 'proc', text: [L('Clean', 'Làm sạch'), 'Spark']},
+  s2g: {x: 790, y: 470, w: 150, h: 90, kind: 'proc', text: [L('Count', 'Đếm'), 'Spark']},
+  ml: {x: 970, y: 470, w: 140, h: 90, kind: 'proc', text: [L('Train model', 'Học mô hình'), 'Spark ML']},
+  mongo: {x: 1150, y: 165, w: 130, h: 80, kind: 'serve', text: ['MongoDB', L('one stay', 'từng ca')]},
+  ch: {x: 1150, y: 50, w: 130, h: 80, kind: 'serve', text: ['ClickHouse', L('live counts', 'số tức thời')]},
+  trino: {x: 1150, y: 285, w: 130, h: 80, kind: 'serve', text: ['Trino', L('history', 'lịch sử')]},
+  web: {x: 1330, y: 120, w: 130, h: 110, kind: 'user', text: ['Website', L('this page', 'trang này')]}};
 export const EDGES = {
   gen_kafka: 'M170,105 L208,105', gen_ledger: 'M95,150 L95,236', kafka_spark: 'M370,105 L428,105',
   spark_bronze: 'M510,152 L510,236', spark_silver: 'M760,152 L760,236', spark_squar: 'M430,140 L400,140 L400,278 L379,278',
@@ -36,11 +37,11 @@ export const EDGES = {
   silver_s2g: 'M815,328 L815,468', s2g_gold: 'M920,470 L920,330', silver_ml: 'M840,310 L868,310 L868,410 L1040,410 L1040,468'};
 // [x, y, width, height, label x, label anchor, label]
 export const LANES = {
-  speed: [190, 26, 930, 154, 204, 'start', 'Luồng nhanh (speed layer)'],
-  quar: [15, 205, 375, 370, 28, 'start', 'Dữ liệu lỗi'],
-  store: [410, 205, 710, 150, 424, 'start', 'Kho dữ liệu (MinIO + Iceberg)'],
-  batch: [410, 430, 710, 150, 1108, 'end', 'Luồng tính lại (batch layer)'],
-  serve: [1135, 20, 160, 360, 1147, 'start', 'Trả lời (serving)']};
+  speed: [190, 26, 930, 154, 204, 'start', L('Speed layer', 'Luồng nhanh (speed layer)')],
+  quar: [15, 205, 375, 370, 28, 'start', L('Bad data', 'Dữ liệu lỗi')],
+  store: [410, 205, 710, 150, 424, 'start', L('Lakehouse (MinIO + Iceberg)', 'Kho dữ liệu (MinIO + Iceberg)')],
+  batch: [410, 430, 710, 150, 1108, 'end', L('Batch layer', 'Luồng tính lại (batch layer)')],
+  serve: [1135, 20, 160, 360, 1147, 'start', L('Serving', 'Trả lời (serving)')]};
 export const SCRIPT = {
   speed: [
     {on: ['gen']},
@@ -65,10 +66,9 @@ export const SCRIPT = {
 
 const time = text => {
   const at = new Date(text.replace(' ', 'T').replace(/Z?$/, 'Z'));
-  return at.toLocaleTimeString('vi-VN', {hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZone: 'Asia/Ho_Chi_Minh'});
+  return at.toLocaleTimeString(LOCALE, {hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZone: 'Asia/Ho_Chi_Minh'});
 };
-const number = value => Math.round(value).toLocaleString('vi-VN');
-const person = r => [SEX[r.sex], r.age != null && `${r.age} tuổi`].filter(Boolean).join(', ');
+const number = value => Math.round(value).toLocaleString(LOCALE);
 
 /** The texts of a script. `live` is the answer of /api/live; the example is the newest real event in it. */
 export function texts(mode, live) {
@@ -79,81 +79,68 @@ export function texts(mode, live) {
 }
 
 function speed(r, live) {
-  const sent = r ? time(r.sent_at) : '', kind = r ? EVENT[r.event_type] : '', none = 'đang chờ sự kiện đầu tiên';
-  const total = live ? Object.values(live.totals).reduce((a, b) => a + b, 0) : 0;
+  const kind = r ? EVENT[r.event_type] : '', none = L('waiting for an event', 'đang chờ sự kiện');
+  const total = live ? Object.values(live.totals).reduce((a, b) => a + b, 0) : 0, place = r && `partition ${r.partition}, offset ${r.offset}`;
   return [
-    {t: 'Gửi một sự kiện', wait: '8 sự kiện mỗi phút',
-      what: 'Một ca nhập viện hoặc ra viện thật được phát lại thành tin JSON.',
-      inp: r ? `${kind} ngày ${day(r.event_day)}\n${person(r)}, ${SPECIALTY[r.specialty] || ''}\n${nice(r.hospital_name)}` : none,
+    {t: L('A real stay becomes an event', 'Ca thật thành một sự kiện'),
+      inp: r ? `${kind}, ${day(r.event_day)}\n${person(r)}, ${SPECIALTY[r.specialty] || ''}\n${nice(r.hospital_name)}` : none,
       out: r ? `{ "event_id": "${r.stay_id}-${r.event_type.toLowerCase()}",\n  "event_type": "${r.event_type}",\n  "event_time": "${r.event_day}T00:00:00Z",\n  "payload": { "stay_id": "${r.stay_id}",\n               "DIAG_PRINC": "${r.diagnosis}", … } }` : none, writes: ''},
-    {t: 'Kafka nhận và xếp hàng', wait: sent && `lúc ${sent}`,
-      what: 'Kafka giữ tin 7 ngày. Nếu Spark dừng, tin vẫn chờ ở đây.',
-      inp: 'tin JSON', out: r ? `ngăn ${r.partition}, số thứ tự ${r.offset}` : none, writes: 'hospital.stays'},
-    {t: 'Spark kiểm tra', wait: 'mỗi lượt 6 đến 10 giây',
-      what: 'Mỗi tin nhận một kết luận: hợp lệ, trùng, trễ hoặc bị loại.',
-      inp: r ? `ngăn ${r.partition}, số thứ tự ${r.offset}` : none, out: r ? `${r.stay_id}: HỢP LỆ` : none, writes: ''},
-    {t: 'Ghi Bronze, Silver', wait: '2 đến 3 giây', inp: 'các tin vừa kiểm tra',
-      A: {t: 'Bronze', what: 'chép nguyên văn mọi tin.', out: r ? `ngăn ${r.partition}, số thứ tự ${r.offset}\nnguyên văn tin JSON` : none, writes: 'bronze.stay_events_raw'},
-      B: {t: 'Silver', what: 'tin hợp lệ, đã đổi sang đúng kiểu, bỏ tin trùng.', out: r ? `${r.stay_id}, ${kind.toLowerCase()} ${day(r.event_day)}\n${person(r)}, bệnh ${r.diagnosis}` : none, writes: 'silver.stay_events'},
-      C: {t: 'Cách ly', what: 'tin bị loại, kèm lý do.', out: 'tin này hợp lệ, không vào đây', writes: 'silver.stay_events_rejected'}},
-    {t: 'Đưa sang kho trả lời nhanh', wait: 'cùng lượt', inp: 'các tin vừa kiểm tra',
-      A: {t: 'ClickHouse', what: 'đếm thật nhanh.', out: live ? `${number(total)} tin đã nhận` : none, writes: 'hospital.stay_events'},
-      B: {t: 'MongoDB', what: 'tra từng ca theo mã.', out: r ? r.stay_id : none, writes: 'stay_events'}},
-    {t: 'Hiện lên website', wait: live?.delay_seconds ? `khoảng ${number(live.delay_seconds)} giây từ lúc gửi` : '',
-      what: 'Trang Trực tiếp hỏi lại mỗi 3 giây.',
-      inp: 'ClickHouse, MongoDB', out: r ? `${sent} ${kind}\n${person(r)}\n${nice(r.hospital_name)}` : none, writes: ''},
-    {t: 'Cộng với Gold', wait: '',
-      what: 'Gold do luồng batch đếm từ Silver. Website lấy số người nằm viện trong Gold, rồi cộng ca nhập và trừ ca ra của stream.',
-      inp: 'Gold: đến hết 31/03\nClickHouse: từ 01/04', out: 'số người đang nằm viện\n(trang Tổng quan)', writes: ''}];
+    {t: L('Kafka keeps it in a queue for 7 days', 'Kafka giữ trong hàng đợi 7 ngày'), inp: L('JSON event', 'sự kiện JSON'), out: r ? place : none, writes: 'hospital.stays'},
+    {t: L('Spark checks it', 'Spark kiểm tra'), inp: r ? place : none,
+      out: r ? L(`${r.stay_id}: valid\n(or late, duplicate, rejected)`, `${r.stay_id}: hợp lệ\n(hoặc trễ, trùng, bị loại)`) : none, writes: ''},
+    {t: L('Spark writes Bronze and Silver', 'Spark ghi Bronze và Silver'), inp: L('checked events', 'các sự kiện đã kiểm tra'),
+      A: {t: L('Bronze: exact copy', 'Bronze: chép nguyên văn'), out: r ? `${place}\nJSON` : none, writes: 'bronze.stay_events_raw'},
+      B: {t: L('Silver: clean', 'Silver: đã làm sạch'), out: r ? `${r.stay_id}, ${kind.toLowerCase()} ${day(r.event_day)}\n${person(r)}, ${r.diagnosis}` : none, writes: 'silver.stay_events'},
+      C: {t: L('Quarantine: rejected only', 'Cách ly: chỉ tin bị loại'), out: L('not this one, it is valid', 'không có tin này, vì nó hợp lệ'), writes: 'silver.stay_events_rejected'}},
+    {t: L('Spark fills the fast stores', 'Spark ghi vào kho trả lời nhanh'), inp: L('checked events', 'các sự kiện đã kiểm tra'),
+      A: {t: L('ClickHouse: counts', 'ClickHouse: để đếm'), out: live ? L(`${number(total)} events`, `${number(total)} sự kiện`) : none, writes: 'hospital.stay_events'},
+      B: {t: L('MongoDB: one stay', 'MongoDB: từng ca'), out: r ? r.stay_id : none, writes: 'stay_events'}},
+    {t: live?.delay_seconds ? L(`On the website after about ${number(live.delay_seconds)} s`, `Lên website sau khoảng ${number(live.delay_seconds)} giây`) : L('On the website', 'Lên website'),
+      inp: 'ClickHouse, MongoDB', out: r ? `${time(r.sent_at)} ${kind}\n${person(r)}\n${nice(r.hospital_name)}` : none, writes: ''},
+    {t: L('Gold (from batch) + live changes = in hospital now', 'Gold (từ batch) + thay đổi trực tiếp = đang nằm viện'),
+      inp: L('Gold: in hospital on 31 March\nClickHouse: admitted and discharged since', 'Gold: số người nằm viện ngày 31/03\nClickHouse: nhập và ra từ đó'), out: L('In hospital now (Overview)', 'Đang nằm viện (Tổng quan)'), writes: ''}];
 }
 
 const BATCH = [
-  {t: 'Hồ sơ nội trú đã công bố', wait: '21 tháng', what: 'Bộ Y tế Brazil (DATASUS) công bố mỗi tháng một file.',
-    inp: 'bệnh viện gửi hồ sơ', out: '21 file, 5.200.350 hồ sơ', writes: ''},
-  {t: 'Nguồn → Bronze', wait: 'vài phút', what: 'Spark chép nguyên văn 29 cột cần dùng, bỏ các cột riêng tư.',
-    inp: '21 file tháng', out: '5.200.350 dòng', writes: 'bronze.claims_raw'},
-  {t: 'Bronze → Silver', wait: '', inp: 'bronze.claims_raw\n5.200.350 dòng',
-    A: {t: 'Silver', what: 'đổi mã thành tên, chữ thành ngày và số. Ca từ 01/04 để dành cho stream.', out: '3.709.227 ca', writes: 'silver.stays'},
-    B: {t: 'Cách ly', what: 'dòng không dùng được, kèm lý do.', out: '92.819 hồ sơ nối tiếp của ca nằm dài\n53 giới tính sai, 15 tuổi vô lý', writes: 'silver.stays_rejected'}},
-  {t: 'Silver → Gold', wait: '', what: 'Spark gom các ca rồi đếm sẵn theo ngày, tháng, bệnh, thủ thuật và bệnh viện.',
-    inp: 'silver.stays\n3.709.227 ca', out: 'số ca, ngày nằm, tử vong, ICU\ncủa 636 bệnh viện', writes: 'gold.stays_daily, gold.stays_monthly, …'},
-  {t: 'Hỏi lịch sử', wait: 'vài giây', what: 'Trino đọc Gold bằng SQL và trả lời website.',
-    inp: 'mỗi tháng có bao nhiêu ca?', out: 'trang Lịch sử', writes: ''},
-  {t: 'Học mô hình dự đoán', wait: 'khoảng 8 phút', what: 'Mạng nơ-ron học từ Silver, chỉ dùng điều biết lúc nhập viện.',
-    inp: 'học 501.052 ca năm 2025\nkiểm tra 499.986 ca năm 2026', out: 'AUC 0,866\n(đoán theo khoa: 0,701)', writes: 'file mô hình trên MinIO'}];
+  {t: L('Public hospital records', 'Hồ sơ bệnh viện đã công bố'), inp: 'DATASUS, Brazil', out: L('21 monthly files\n5,200,350 records', '21 file tháng\n5.200.350 hồ sơ'), writes: ''},
+  {t: L('Source to Bronze: exact copy', 'Nguồn → Bronze: chép nguyên văn'), inp: L('21 files', '21 file'), out: L('5,200,350 rows, all text', '5.200.350 dòng, toàn bộ là chữ'), writes: 'bronze.claims_raw'},
+  {t: L('Bronze to Silver: clean', 'Bronze → Silver: làm sạch'), inp: 'bronze.claims_raw',
+    A: {t: L('Silver: usable stays', 'Silver: ca dùng được'), out: L('3,709,227 stays before 1 April\n(later ones go to the stream)', '3.709.227 ca trước 01/04\n(các ca sau để cho stream)'), writes: 'silver.stays'},
+    B: {t: L('Quarantine: with reason', 'Cách ly: kèm lý do'), out: L('92,819 continue a long stay\n53 wrong sex code\n15 impossible age', '92.819 nối tiếp ca nằm dài\n53 giới tính sai\n15 tuổi vô lý'), writes: 'silver.stays_rejected'}},
+  {t: L('Silver to Gold: count', 'Silver → Gold: đếm sẵn'), inp: 'silver.stays', out: L('per day, month, disease,\nprocedure and hospital (636)', 'theo ngày, tháng, bệnh,\nthủ thuật và bệnh viện (636)'), writes: 'gold.stays_daily, gold.stays_monthly, …'},
+  {t: L('Trino reads Gold for the website', 'Trino đọc Gold cho website'), inp: 'SQL', out: L('History page', 'trang Lịch sử'), writes: ''},
+  {t: L('Silver trains the model', 'Silver dạy mô hình'), inp: L('501,052 stays of 2025', '501.052 ca năm 2025'), out: L('AUC 0.866 on 499,986 stays of 2026', 'AUC 0,866 trên 499.986 ca năm 2026'), writes: 'MinIO'}];
 
 function bad(r) {
-  const reason = r ? r.reasons.map(code => REASON[code] || code).join(', ') : '', none = 'đang chờ ca lỗi đầu tiên';
-  const name = r ? r.stay_id || 'tin không đọc được mã ca' : none, sent = r ? time(r.sent_at) : '';
+  const reason = r ? r.reasons.map(code => REASON[code] || code).join(', ') : '', none = L('waiting for a fault', 'đang chờ ca lỗi');
+  const name = r ? r.stay_id || L('unreadable message', 'tin không đọc được') : none, place = r && `partition ${r.partition}, offset ${r.offset}`;
   return [
-    {t: 'Cố ý gửi một tin lỗi', wait: sent && `lúc ${sent}`, what: 'Chép một sự kiện thật, làm hỏng bản chép và ghi vào sổ. Có 9 loại lỗi.',
-      inp: 'một sự kiện thật', out: r ? `${name}\n${reason}` : none, writes: 'sổ lỗi đã gửi'},
-    {t: 'Spark tự tìm ra lỗi', wait: 'mỗi lượt 6 đến 10 giây', what: 'Spark không được báo trước. Tin lỗi không làm dừng luồng.',
-      inp: r ? `ngăn ${r.partition}, số thứ tự ${r.offset}` : none, out: r ? `BỊ LOẠI: ${reason}` : none, writes: ''},
-    {t: 'Giữ lại, không xoá', wait: '2 đến 3 giây', inp: 'tin bị loại',
-      A: {t: 'Cách ly', what: 'tin lỗi kèm lý do.', out: r ? `${name}\n${reason}` : none, writes: 'silver.stay_events_rejected'},
-      B: {t: 'Bronze', what: 'bản gốc để xử lý lại khi cần.', out: 'nguyên văn tin đã nhận', writes: 'bronze.stay_events_raw'},
-      C: {t: 'ClickHouse', what: 'kết luận để website đọc.', out: r ? `ngăn ${r.partition}, số thứ tự ${r.offset}\nbị loại` : none, writes: 'hospital.stay_events'}},
-    {t: 'So với sổ', wait: '', what: 'Khớp là "Đã bắt". Không khớp, hoặc quá 2 phút chưa thấy, là "Lọt".',
-      inp: 'sổ lỗi đã gửi\nkết luận của Spark', out: 'trang Dữ liệu lỗi', writes: ''}];
+    {t: L('A copy is broken on purpose and noted', 'Cố ý làm hỏng một bản sao và ghi sổ'), inp: L('a real event', 'một sự kiện thật'), out: r ? `${name}\n${reason}` : none, writes: 'SQLite'},
+    {t: L('Spark finds it without being told', 'Spark tự tìm ra, không được báo trước'), inp: r ? place : none, out: r ? L(`rejected: ${reason}`, `bị loại: ${reason}`) : none, writes: ''},
+    {t: L('It is kept, not deleted', 'Giữ lại, không xoá'), inp: L('rejected event', 'tin bị loại'),
+      A: {t: L('Quarantine: with reason', 'Cách ly: kèm lý do'), out: r ? `${name}\n${reason}` : none, writes: 'silver.stay_events_rejected'},
+      B: {t: L('Bronze: exact copy', 'Bronze: nguyên văn'), out: r ? place : none, writes: 'bronze.stay_events_raw'},
+      C: {t: L('ClickHouse: the verdict', 'ClickHouse: kết luận'), out: r ? 'REJECTED' : none, writes: 'hospital.stay_events'}},
+    {t: L('Fault list and verdict are compared', 'So sổ lỗi với kết luận'), inp: 'SQLite\nClickHouse', out: L('Caught or missed (Bad data)', 'Đã bắt hoặc lọt (Dữ liệu lỗi)'), writes: ''}];
 }
 
 const published = row => Object.entries(row).map(([name, value]) => `${name} = ${value}`).join('\n');
-const cleaned = r => [`chuyên khoa: ${SPECIALTY[r.specialty] || r.specialty}`, `người bệnh: ${person(r)}`, `nhập viện: ${day(r.admitted_on)}`,
-  r.discharged_on && `ra viện: ${day(r.discharged_on)}, nằm ${r.stay_days} ngày`, `bệnh: ${r.diagnosis}`, r.died != null && (r.died ? 'tử vong' : 'còn sống')].filter(Boolean).join('\n');
+const cleaned = r => [[L('ward type', 'chuyên khoa'), SPECIALTY[r.specialty] || r.specialty], [L('patient', 'người bệnh'), person(r)], [L('admitted', 'nhập viện'), day(r.admitted_on)],
+  r.discharged_on && [L('discharged', 'ra viện'), L(`${day(r.discharged_on)}, ${r.stay_days} days`, `${day(r.discharged_on)}, nằm ${r.stay_days} ngày`)], [L('disease', 'bệnh'), r.diagnosis],
+  r.died != null && [L('died', 'tử vong'), r.died ? L('yes', 'có') : L('no', 'không')]].filter(Boolean).map(([name, value]) => `${name}: ${value}`).join('\n');
 
-/** Where Bronze, Silver and Gold come from: [{layer, t, from, what, out, writes}]. trace is the answer of /api/trace. */
+/** Where Bronze, Silver and Gold come from: [{layer, t, from, out, writes}]. trace is the answer of /api/trace. */
 export function origins(mode, trace) {
-  const batch = trace?.batch, stream = trace?.stream, gold = batch?.gold, wait = 'đang tải…';
-  const ward = gold && `${SPECIALTY[gold.specialty]}, ngày ${day(gold.day)}`;
+  const batch = trace?.batch, stream = trace?.stream, gold = batch?.gold, wait = L('loading', 'đang tải');
+  const from = {bronze: L('copied from ', 'chép từ '), silver: L('cleaned from ', 'làm sạch từ '), gold: L('counted from ', 'đếm từ ')};
+  const counts = gold && [[`${SPECIALTY[gold.specialty]}, ${day(gold.day)}`], [L('discharged', 'ra viện'), gold.discharges], [L('admitted', 'nhập viện'), gold.admissions], [L('died', 'tử vong'), gold.deaths],
+    [L('in hospital', 'đang nằm'), gold.in_hospital]].map(([name, value]) => value == null ? name : `${name}: ${number(value)}`).join('\n');
   if (mode === 'batch') return [
-    {layer: 'bronze', t: 'Bronze', from: '21 file của DATASUS', what: 'Chép nguyên văn', out: batch ? published(batch.bronze) : wait, writes: 'bronze.claims_raw'},
-    {layer: 'silver', t: 'Silver', from: 'Bronze', what: 'Đổi mã thành tên, tách dòng lỗi', out: batch ? cleaned(batch.silver) : wait, writes: 'silver.stays'},
-    {layer: 'gold', t: 'Gold', from: 'Silver', what: 'Gom các ca cùng ngày, cùng khoa rồi đếm',
-      out: gold ? `${ward}\nra viện: ${number(gold.discharges)}\nnhập viện: ${number(gold.admissions)}\ntử vong: ${number(gold.deaths)}\nđang nằm: ${number(gold.in_hospital)}` : wait, writes: 'gold.stays_daily'}];
+    {layer: 'bronze', t: 'Bronze', from: from.bronze + 'DATASUS', out: batch ? published(batch.bronze) : wait, writes: 'bronze.claims_raw'},
+    {layer: 'silver', t: 'Silver', from: from.silver + 'Bronze', out: batch ? cleaned(batch.silver) : wait, writes: 'silver.stays'},
+    {layer: 'gold', t: 'Gold', from: from.gold + 'Silver', out: counts || wait, writes: 'gold.stays_daily'}];
   return [
-    {layer: 'bronze', t: 'Bronze', from: 'Kafka', what: 'Chép nguyên văn mọi tin', out: stream ? published(stream.bronze) : wait, writes: 'bronze.stay_events_raw'},
-    {layer: 'silver', t: 'Silver', from: 'các tin Spark vừa kiểm tra', what: 'Đổi mã thành tên, bỏ tin trùng và tin lỗi', out: stream ? cleaned(stream.silver) : wait, writes: 'silver.stay_events'},
-    {layer: 'gold', t: 'Gold', from: 'Silver của luồng batch', what: 'Batch đếm sẵn, stream không ghi Gold',
-      out: gold ? `${ward}\nđang nằm: ${number(gold.in_hospital)}` : wait, writes: 'gold.stays_daily'}];
+    {layer: 'bronze', t: 'Bronze', from: from.bronze + 'Kafka', out: stream ? published(stream.bronze) : wait, writes: 'bronze.stay_events_raw'},
+    {layer: 'silver', t: 'Silver', from: from.silver + L('the same events', 'chính các sự kiện đó'), out: stream ? cleaned(stream.silver) : wait, writes: 'silver.stay_events'},
+    {layer: 'gold', t: 'Gold', from: from.gold + L('the batch Silver, not by the stream', 'Silver của batch, không phải stream'), out: counts || wait, writes: 'gold.stays_daily'}];
 }

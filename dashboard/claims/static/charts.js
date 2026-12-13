@@ -1,6 +1,7 @@
 // Small SVG charts: lines, columns and horizontal bars, each with a tooltip and a table of its values for screen readers.
 import {el, num} from './common.js';
 
+export const TEAL = '#008c99', AMBER = '#c77d12';
 const NS = 'http://www.w3.org/2000/svg';
 const node = (tag, attributes, text) => {
   const result = document.createElementNS(NS, tag);
@@ -65,7 +66,7 @@ export function lines(box, {labels, full = labels, series, zero = true, split, f
   if (split > 0) {
     const at = x(split) - plot.slot / 2;
     svg.append(node('line', {x1: at, x2: at, y1: plot.top, y2: plot.height - plot.bottom, class: 'split'}),
-      node('text', {x: at - 7, y: plot.top + 4, 'text-anchor': 'end'}, plot.width < 560 ? 'batch' : 'lịch sử (batch)'), node('text', {x: at + 7, y: plot.top + 4}, plot.width < 560 ? 'stream' : 'trực tiếp (stream)'));
+      node('text', {x: at - 7, y: plot.top + 4, 'text-anchor': 'end'}, 'batch'), node('text', {x: at + 7, y: plot.top + 4}, 'stream'));
   }
   for (const s of series) {
     const points = s.values.map((v, i) => v == null ? null : `${x(i)},${y(v)}`).filter(Boolean);
@@ -79,10 +80,10 @@ export function lines(box, {labels, full = labels, series, zero = true, split, f
   box.append(table(['', ...series.map(s => s.name)], full.map((label, i) => [label, ...series.map(s => s.values[i] == null ? '–' : format(s.values[i]))])));
 }
 
-export function columns(box, {labels, full = labels, values, color = '#257de0', name, format = num, height = 200, title}) {
+export function columns(box, {labels, full = labels, values, color = TEAL, name, format = num, height = 200, wide = 24, title}) {
   box.classList.add('chart');
   const plot = frame(box, {labels, low: 0, high: Math.max(...values, 1), every: Math.ceil(labels.length / 10), format, height});
-  const {svg, x, y, slot} = plot, width = Math.min(24, slot - 2);
+  const {svg, x, y, slot} = plot, width = Math.min(wide, slot * 0.8);
   svg.setAttribute('aria-label', title);
   values.forEach((value, i) => {
     if (!value) return;
@@ -94,10 +95,16 @@ export function columns(box, {labels, full = labels, values, color = '#257de0', 
   box.append(table(['', name], full.map((label, i) => [label, format(values[i])])));
 }
 
-/** rows: [{name, value, note}]: a labelled bar with one number; the note is the hover text. */
-export function bars(box, rows, {format = num, color = 'var(--in)'} = {}) {
-  const most = Math.max(...rows.map(r => r.value), 1e-9);
+/** rows: [{name, value, note}]: a labelled bar with one number; the note is the hover text. `most` is the value of a full bar. */
+export function bars(box, rows, {format = num, most = Math.max(...rows.map(r => r.value), 1e-9)} = {}) {
   box.classList.add('bars');
-  box.replaceChildren(...rows.flatMap(r => [el('div', {class: 'name'}, r.name),
-    el('div', {class: 'bar', title: r.note}, el('i', {style: `width:calc((100% - 5.4em) * ${(r.value / most).toFixed(4)});background:${color}`}), el('span', {}, format(r.value)))]));
+  box.replaceChildren(...rows.flatMap(r => [el('span', {class: 'name'}, r.name), el('span', {class: 'track', title: r.note}, el('i', {style: `width:${(100 * r.value / most).toFixed(2)}%`})), el('b', {}, format(r.value))]));
+}
+
+/** One share as a ring with the number inside. */
+export function ring(box, share, text) {
+  const svg = node('svg', {viewBox: '0 0 160 160', class: 'ring', role: 'img', 'aria-label': text}), circle = {cx: 80, cy: 80, r: 66, fill: 'none', 'stroke-width': 18};
+  svg.append(node('circle', {...circle, stroke: '#e3f2f2'}), node('circle', {...circle, stroke: TEAL, 'stroke-dasharray': `${share * 414.7} 414.7`, transform: 'rotate(-90 80 80)'}),
+    node('text', {x: 80, y: 92, 'text-anchor': 'middle'}, text));
+  box.replaceChildren(svg);
 }

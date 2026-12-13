@@ -1,26 +1,25 @@
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Đường dữ liệu – HospitalLake</title>
+<title data-vi="Đường dữ liệu">Data flow</title>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="flow.css">
 <script type="module" src="flow.js"></script>
 </head>
 <body>
 <main class="flow-page">
-<h1>Đường dữ liệu</h1>
-<div class="flow-bar">
-<div class="pick" id="flow-mode" role="group" aria-label="Kịch bản"><button type="button" data-mode="speed">Trực tiếp (stream)</button><button type="button" data-mode="batch">Lịch sử (batch)</button><button type="button" data-mode="bad">Dữ liệu lỗi</button></div>
-<div class="flow-ctl"><button type="button" id="flow-prev">Lùi</button><button type="button" id="flow-play">Tạm dừng</button><button type="button" id="flow-next">Tiếp</button></div>
-<div class="flow-dots" id="flow-dots"></div>
-</div>
+<div class="page-head"><h1 data-vi="Đường dữ liệu">Data flow</h1>
+<div class="chips" id="flow-mode" role="group" aria-label="Scenario"><button type="button" data-mode="speed" data-vi="Trực tiếp (stream)">Live (stream)</button><button type="button" data-mode="batch" data-vi="Lịch sử (batch)">History (batch)</button><button type="button" data-mode="bad" data-vi="Dữ liệu lỗi">Bad data</button></div></div>
+<div class="row"><section class="card">
+<div class="flow-bar"><div class="flow-ctl"><button type="button" id="flow-prev" data-vi="Lùi">Back</button><button type="button" id="flow-play"></button><button type="button" id="flow-next" data-vi="Tiếp">Next</button></div><div class="flow-dots" id="flow-dots"></div></div>
 <div class="flow-progress" id="flow-progress"><i></i></div>
-<div id="flow-now"></div>
-<div class="flow-scroll"><svg id="flow-svg" viewBox="0 0 1480 700" role="img" aria-label="Sơ đồ đường đi của dữ liệu trong HospitalLake"></svg></div>
+<p id="flow-now"></p>
+<div class="flow-scroll"><svg id="flow-svg" viewBox="0 0 1480 700" role="img" aria-label="Data flow of HospitalLake"></svg></div>
 <div id="flow-panel" aria-live="off"></div>
-<section><h2>Một ca thật đi qua Bronze, Silver, Gold</h2><div class="origins" id="origins"></div></section>
+</section></div>
+<div class="row"><section class="card"><h2 data-icon="layers"><span data-vi="Một ca qua Bronze, Silver, Gold">One stay in Bronze, Silver and Gold</span></h2><div class="origins" id="origins"></div></section></div>
 </main>
 </body>
 </html>
