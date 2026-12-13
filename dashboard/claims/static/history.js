@@ -1,14 +1,14 @@
 import {$, day, el, figures, get, longDay, nice, num, page, percent, poll} from './common.js';
 import {bars, columns} from './charts.js';
 import {L, LOCALE} from './lang.js';
-import {GROUP, PROCEDURE, SPECIALTY} from './words.js';
+import {GROUP, SPECIALTY} from './words.js';
 
 page('history.html');
 const one = value => value.toLocaleString(LOCALE, {maximumFractionDigits: 1, minimumFractionDigits: 1});
 const share = key => [r => 100 * r[key] / r.stays, v => `${one(v)}%`];
 const CHOICES = {
   stays: [L('Stays', 'Số ca'), r => r.stays, num], days: [L('Mean days', 'Ngày nằm trung bình'), r => r.stay_days / r.stays, one], long: [L('Over 3 days', 'Nằm quá 3 ngày'), ...share('long_stays')],
-  deaths: [L('Deaths', 'Tử vong'), ...share('deaths')], icu: ['ICU', ...share('icu_stays')], urgent: [L('Urgent', 'Cấp cứu'), ...share('urgent')], cost: [L('Mean cost', 'Viện phí trung bình'), r => r.cost / r.stays, v => `R$ ${num(v)}`]};
+  deaths: [L('Deaths', 'Tử vong'), ...share('deaths')], icu: ['ICU', ...share('icu_stays')], urgent: [L('Urgent', 'Cấp cứu'), ...share('urgent')]};
 let data, months, choice = 'stays';
 
 const add = rows => rows.reduce((sum, r) => Object.fromEntries(Object.keys(r).map(k => [k, typeof r[k] === 'number' ? (sum[k] || 0) + r[k] : r[k]])), {});
@@ -34,7 +34,6 @@ poll(async () => {
     ['home', 'y', percent(all.long_stays, all.stays), CHOICES.long[0]], ['heart', 'r', percent(all.deaths, all.stays), CHOICES.deaths[0]]]);
   draw();
   const row = (name, title, ...cells) => el('tr', {}, el('td', {title, class: 'cut'}, name), cells.map(c => el('td', {class: 'n'}, c)));
-  for (const id of ['procedures-head', 'hospitals-head']) $(id).replaceChildren(el('tr', {}, el('th'), [CHOICES.stays[0], L('Days', 'Ngày nằm'), CHOICES.deaths[0]].map(name => el('th', {class: 'n'}, name))));
-  $('procedures').replaceChildren(...data.procedures.slice(0, 8).map(r => row(PROCEDURE[r.procedure_code] || nice(r.name), r.name, num(r.stays), one(r.stay_days / r.stays), percent(r.deaths, r.stays))));
+  $('hospitals-head').replaceChildren(el('tr', {}, el('th'), [CHOICES.stays[0], L('Days', 'Ngày nằm'), CHOICES.deaths[0]].map(name => el('th', {class: 'n'}, name))));
   $('hospitals').replaceChildren(...data.hospitals.slice(0, 8).map(r => row(nice(r.name), r.name, num(r.stays), one(r.stay_days / r.stays), percent(r.deaths, r.stays))));
 }, 600);
