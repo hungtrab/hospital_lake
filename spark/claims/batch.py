@@ -54,9 +54,15 @@ def silver(raw, split):
     """(usable stays admitted before the split, every rejected row with its reasons and raw text)."""
     from pyspark.sql import functions as F
 
+    from pyspark import StorageLevel
+
+    # Check every row once: both outputs read the checked rows from the cache instead of reading and checking Bronze
+    # again. Only the columns they need are kept, the raw text only for rejected rows. run() clears the cache.
     rows = rules.typed(_with_id(raw))
-    rejected = rows.where(F.size("reasons") > 0).select(
-        "stay_id", "reasons", _raw_json().alias("raw"), "_source_file")
+    needed = dict.fromkeys(["stay_id", "reasons", "_source_file", *STAY_COLUMNS])
+    rows = rows.select(*needed, F.when(F.size("reasons") > 0, _raw_json()).alias("_raw")
+                       ).persist(StorageLevel.DISK_ONLY)
+    rejected = rows.where(F.size("reasons") > 0).select("stay_id", "reasons", F.col("_raw").alias("raw"), "_source_file")
     stays = rows.where((F.size("reasons") == 0) & (F.col("admitted_on") < F.lit(split)))
     known = F.col("discharged_on") < F.lit(split)
     closed = F.when(known, F.struct(*AT_DISCHARGE))
@@ -179,6 +185,7 @@ def run(spark, landing: str, target: str, split, last) -> dict:
     raw = spark.table(TABLES["bronze"])
     stays, rejected = silver(raw, split)
     result["stays"], result["rejected"] = save(spark, stays, "stays"), save(spark, rejected, "rejected")
+    spark.catalog.clearCache()
     stays = spark.table(TABLES["stays"])
     result["open_at_split"] = stays.where("discharged_on IS NULL").count()
     gold(spark, stays, split)
