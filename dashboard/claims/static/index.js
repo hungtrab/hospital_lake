@@ -35,7 +35,7 @@ function draw() {
   const long = range !== 'weeks', even = values => long ? smooth(values).slice(-view.length) : values.slice(-view.length);
   const all = key => whole.map(r => r[key]), old = key => yearBefore(whole).map(r => r?.[key] ?? null);
   const average = long ? L(' (7-day average)', ' (trung bình 7 ngày)') : '';
-  const labels = view.map(r => long ? day(r.day).slice(3) : day(r.day).slice(0, 5)), full = view.map(r => day(r.day));
+  const labels = view.map(r => range === 'all' ? day(r.day).slice(3) : day(r.day).slice(0, 5)), full = view.map(r => day(r.day));
   lines($('inside'), {labels, full, split, zero: false, title: L('People in hospital per day', 'Số người đang nằm viện theo ngày'), series: [
     {name: L('in hospital', 'đang nằm viện') + average, color: TEAL, values: even(all('in_hospital'))},
     {name: L('a year before', 'năm trước') + average, color: GREY, values: even(old('in_hospital'))}]});

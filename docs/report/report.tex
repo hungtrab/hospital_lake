@@ -559,7 +559,7 @@ two versions of the same record are never written concurrently.
 
 \begin{figure*}[!t]
 \centering\includegraphics[width=0.9\textwidth]{shot-grafana-monitoring.jpg}
-\caption{Pipeline monitoring in Grafana on 13 December 2026, 05:00--06:30 UTC:
+\caption{Pipeline monitoring in Grafana:
 Kafka lag and arrivals of the live topic, micro-batch duration, rows per second,
 health of the stream and of Kafka, and memory and CPU of every stream process.}
 \label{fig:shotmon}
@@ -607,8 +607,8 @@ Kafka, the end offsets and the consumer lag per partition; and from the
 container runtime, the CPU and memory of every container. Grafana shows them in
 a dashboard for the pipeline (Figure~\ref{fig:shotmon}). The figure was taken
 while the stream benchmark of Section~\ref{sec:streambench} ran next to the live
-system: the three benchmark runs appear as new executors at about 05:20, 05:40
-and 06:00 UTC, while the live stream kept its lag below five events.
+system: the three benchmark runs appear as new executors, while the live stream
+kept its lag below five events.
 
 
 Dashboards help only when someone looks at them, so a Telegram bot sends alerts
@@ -623,7 +623,7 @@ button that restarts the part.
 
 \begin{figure}[!htb]
 \centering\includegraphics[width=0.62\columnwidth]{shot-telegram.jpg}
-\caption{Alerting bot, 13 December 2026 (in Vietnamese). Bottom: the status
+\caption{Alerting bot (in Vietnamese). Bottom: the status
 reply, ``all parts running'', listing the thirteen monitored parts. Top: results
 that the benchmark tool sent after each batch run.}
 \label{fig:shottg}
@@ -635,9 +635,10 @@ broken event that received the wrong reason would therefore appear there.
 
 \begin{figure*}[!t]
 \centering\includegraphics[width=0.78\textwidth]{shot-web-overview.jpg}
-\caption{Overview page of the website on 13 December 2026. The dashed line marks
-where the batch history ends and the speed layer begins (8 April 2026, after the
-fold); the strip at the top shows the latest events, rejected ones in red.}
+\caption{Overview page of the website, last six months. The figures and the
+grey line compare now with a year before; the dashed line marks where the batch
+history ends and the speed layer begins; the strip at the top shows the latest
+events, rejected ones in red.}
 \label{fig:shotweb}
 \end{figure*}
 
@@ -663,7 +664,8 @@ Kafka, Bronze, Silver, ClickHouse and the fault ledger are compared
 
 \subsection{Visualisation and analytics}
 The website has seven pages: an overview of patients in hospital and of
-admissions and discharges per day (Figure~\ref{fig:shotweb}); the latest events
+admissions and discharges per day over the last eight weeks, six months or the
+whole history, compared with a year before (Figure~\ref{fig:shotweb}); the latest events
 and the events of one stay; the pipeline with the latest run of each step; the
 broken events against their outcomes; the history by month, specialty, diagnosis
 and hospital; read-only SQL on Trino, ClickHouse and MongoDB; and a long-stay
