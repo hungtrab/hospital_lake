@@ -193,28 +193,36 @@ and tax numbers. These columns are never read (Lesson~6). Age is kept in years
 and the diagnosis as its ICD-10 code.
 
 \subsection{Suitability for big data}
-The problem has the four properties that usually call for big data
-tools~\cite{marz2015bigdata}. The first is \emph{volume}. The public hospitals of
-São Paulo produce about 255{,}000 billing records a month, or 3 million a year.
-Our history holds 5.2 million rows, and the evaluation scales it to 52 million
-(Section~\ref{sec:batchbench}), about 17 years of the state. The size alone would
-fit on one machine, but the batch layer must recompute the whole history after
-every change of rules, and the time of that recomputation grows with the data.
+Four everyday situations of a hospital network make this a big data problem.
+The literature names them the four Vs~\cite{marz2015bigdata}.
 
-The second is \emph{velocity}. Every stay produces an admission and a discharge
-event, and the counts of the present must follow them within seconds while the
-history is recomputed in the background. The real rate of São Paulo is about
-0.2 events per second; we tested the speed layer up to 400 events per second to
-leave room for larger regions and for a feed that catches up after an outage.
+\textit{Years of records (volume).} Every hospital stay ends in a billing record.
+The public hospitals of São Paulo produce about 255{,}000 of them a month, or
+3 million a year, and a question such as ``are admissions rising?'' needs several
+years. Our history holds 5.2 million rows, and the evaluation scales it to
+52 million (Section~\ref{sec:batchbench}), about 17 years of the state. The size
+alone would fit on one machine, but the batch layer must recompute the whole
+history after every change of rules, and the time of that recomputation grows
+with the data.
 
-The third is \emph{variety}. History arrives as compressed monthly files and the
-present as JSON events. Specialty, discharge reason and diagnosis are codes that
-must be decoded with reference tables before they mean anything to a reader.
+\textit{Patients come and go all day (velocity).} Staff need today's number of
+patients in hospital, not last month's report. Every stay produces an admission
+and a discharge event, and the counts of the present must follow them within
+seconds while the history is recomputed in the background. The real rate of São
+Paulo is about 0.2 events per second; we tested the speed layer up to 400 events
+per second to leave room for larger regions and for a feed that catches up after
+an outage.
 
-The last is \emph{veracity}. Real records are imperfect: 92{,}887 source rows
-must be set aside with a reason (Section~\ref{sec:batch}), and an event feed
-brings repeated, late and malformed messages. The system must count none of them
-wrongly and must show what it set aside.
+\textit{Records in different forms (variety).} Past stays arrive as one large
+compressed file per month, new admissions and discharges as one short message
+each. Specialty, discharge reason and diagnosis are codes that must be decoded
+with reference tables before they mean anything to a reader.
+
+\textit{Records with mistakes (veracity).} Some records lack the hospital code,
+some show an impossible age, and a feed may send the same discharge twice or days
+late. In our history 92{,}887 source rows must be set aside with a reason
+(Section~\ref{sec:batch}). The system must count none of them wrongly and must
+show what it set aside.
 
 \subsection{Scenario and scope}\label{sec:scenario}
 We simulate a hospital information system that starts on 1 April 2026, the
