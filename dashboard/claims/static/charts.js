@@ -1,4 +1,4 @@
-// Small SVG charts: lines, columns and horizontal bars, each with a tooltip and a table of its values.
+// Small SVG charts: lines, columns and horizontal bars, each with a tooltip and a table of its values for screen readers.
 import {el, num} from './common.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -10,9 +10,9 @@ const node = (tag, attributes, text) => {
 };
 
 /** Round axis steps covering low..high. */
-export function ticks(low, high, count = 4) {
+export function ticks(low, high, count = 4, whole = false) {
   const rough = (high - low || Math.abs(high) || 1) / count, power = 10 ** Math.floor(Math.log10(rough));
-  const step = [1, 2, 2.5, 5, 10].map(m => m * power).find(s => s >= rough * 0.999);
+  const step = [1, 2, 2.5, 5, 10].map(m => m * power).find(s => s >= rough * 0.999 && (!whole || Number.isInteger(s)));
   const result = [];
   for (let v = Math.floor(low / step + 1e-9) * step; v < high + step * 0.999; v += step) result.push(+v.toPrecision(12));
   return result;
@@ -20,7 +20,7 @@ export function ticks(low, high, count = 4) {
 
 function frame(box, {labels, low, high, every, format, height = 260}) {
   const width = Math.max(320, box.clientWidth || 640), left = 58, right = 12, top = 14, bottom = 28;
-  const marks = ticks(low, high), y0 = marks[0], y1 = marks.at(-1);
+  const marks = ticks(low, high, 4, format === num), y0 = marks[0], y1 = marks.at(-1);
   const svg = node('svg', {viewBox: `0 0 ${width} ${height}`, role: 'img'});
   const y = value => top + (height - top - bottom) * (1 - (value - y0) / (y1 - y0 || 1));
   for (const mark of marks) {
@@ -51,14 +51,12 @@ function tooltip(box, svg, plot, count, content) {
 }
 
 function table(head, rows) {
-  return el('details', {}, el('summary', {}, 'Xem bảng số'), el('div', {class: 'scroll'}, el('table', {},
-    el('thead', {}, el('tr', {}, head.map((h, i) => el('th', {class: i && 'n'}, h)))),
-    el('tbody', {}, rows.map(row => el('tr', {}, row.map((cell, i) => el('td', {class: i && 'n'}, cell))))))));
+  return el('div', {class: 'sr'}, el('table', {}, el('thead', {}, el('tr', {}, head.map(h => el('th', {}, h)))),
+    el('tbody', {}, rows.map(row => el('tr', {}, row.map(cell => el('td', {}, cell)))))));
 }
 
 /** series: [{name, color, values}]; split: index where the stream takes over from history. */
 export function lines(box, {labels, full = labels, series, zero = true, split, format = num, height, title}) {
-  const open = box.querySelector('details')?.open;
   box.classList.add('chart');
   const values = series.flatMap(s => s.values).filter(v => v != null);
   const plot = frame(box, {labels, low: zero ? 0 : Math.min(...values), high: Math.max(...values), every: Math.ceil(labels.length / 9), format, height});
@@ -78,13 +76,10 @@ export function lines(box, {labels, full = labels, series, zero = true, split, f
   box.replaceChildren(svg);
   tooltip(box, svg, plot, labels.length, i => [full[i], ...series.flatMap(s => [el('br'), el('b', {}, s.values[i] == null ? '–' : format(s.values[i])), ` ${s.name}`])]);
   if (series.length > 1) box.append(el('div', {class: 'legend'}, series.map(s => el('span', {}, el('i', {style: `background:${s.color}`}), s.name))));
-  const details = table(['', ...series.map(s => s.name)], full.map((label, i) => [label, ...series.map(s => s.values[i] == null ? '–' : format(s.values[i]))]));
-  details.open = !!open;
-  box.append(details);
+  box.append(table(['', ...series.map(s => s.name)], full.map((label, i) => [label, ...series.map(s => s.values[i] == null ? '–' : format(s.values[i]))])));
 }
 
 export function columns(box, {labels, full = labels, values, color = '#257de0', name, format = num, height = 200, title}) {
-  const open = box.querySelector('details')?.open;
   box.classList.add('chart');
   const plot = frame(box, {labels, low: 0, high: Math.max(...values, 1), every: Math.ceil(labels.length / 10), format, height});
   const {svg, x, y, slot} = plot, width = Math.min(24, slot - 2);
@@ -96,9 +91,7 @@ export function columns(box, {labels, full = labels, values, color = '#257de0', 
   });
   box.replaceChildren(svg);
   tooltip(box, svg, plot, labels.length, i => [full[i], el('br'), el('b', {}, format(values[i])), ` ${name}`]);
-  const details = table(['', name], full.map((label, i) => [label, format(values[i])]));
-  details.open = !!open;
-  box.append(details);
+  box.append(table(['', name], full.map((label, i) => [label, format(values[i])])));
 }
 
 /** rows: [{name, value, note}]: a labelled bar with one number; the note is the hover text. */
@@ -106,5 +99,5 @@ export function bars(box, rows, {format = num, color = 'var(--in)'} = {}) {
   const most = Math.max(...rows.map(r => r.value), 1e-9);
   box.classList.add('bars');
   box.replaceChildren(...rows.flatMap(r => [el('div', {class: 'name'}, r.name),
-    el('div', {class: 'bar', title: r.note}, el('i', {style: `width:${(78 * r.value / most).toFixed(1)}%;background:${color}`}), el('span', {}, format(r.value)))]));
+    el('div', {class: 'bar', title: r.note}, el('i', {style: `width:calc((100% - 5.4em) * ${(r.value / most).toFixed(4)});background:${color}`}), el('span', {}, format(r.value)))]));
 }

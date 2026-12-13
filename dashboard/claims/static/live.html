@@ -9,12 +9,10 @@
 </head>
 <body>
 <main>
-<h1>Từng sự kiện đi qua hệ thống</h1>
-<p class="note">Kafka nhận, Spark kiểm tra và ghi, trang này đọc lại từ ClickHouse. Bấm mã ca để xem chi tiết.</p>
-<dl class="figures" id="figures"></dl>
+<div class="hero"><h1>Sự kiện trực tiếp</h1><dl class="figures" id="figures"></dl></div>
 <section><h2>Sự kiện mỗi phút</h2><div id="rate"></div></section>
-<section><h2>Sự kiện mới nhất</h2><div class="scroll"><table><thead><tr><th>Nhận lúc</th><th>Sự kiện</th><th>Mã ca</th><th>Người bệnh</th><th>Bệnh</th><th>Bệnh viện</th><th>Kết quả kiểm tra</th></tr></thead><tbody id="rows"></tbody></table></div></section>
-<section><h2>Tra một ca</h2><form class="act" id="find"><label>Mã ca<input id="stay" placeholder="RDSP2604-123456" required></label><button>Tra ca này</button></form></section>
+<section><div class="bar-top"><h2>Mới nhất</h2><form id="find"><input id="stay" aria-label="Mã ca" placeholder="Mã ca, ví dụ RDSP2604-7770" required><button>Tìm</button></form></div>
+<div class="scroll"><table class="rows"><thead><tr><th>Lúc</th><th>Sự kiện</th><th>Người bệnh</th><th>Chuyên khoa</th><th>Nhóm bệnh</th><th>Bệnh viện</th><th>Kiểm tra</th><th>Mã ca</th></tr></thead><tbody id="rows"></tbody></table></div></section>
 <dialog id="detail"></dialog>
 </main>
 </body>

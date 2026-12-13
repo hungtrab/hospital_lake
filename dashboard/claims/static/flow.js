@@ -1,7 +1,7 @@
 // Plays the way of the data step by step (flow-steps.js). Blocks keep the colour of their kind; the intensity shows the
 // state: pale = not reached, strong border = done, filled = now. The example is the newest real event of the stream.
 import {$, el, get, live, page} from './common.js';
-import {COLORS, EDGES, KINDS, LANES, NODES, SCRIPT, origins, texts} from './flow-steps.js';
+import {COLORS, EDGES, LANES, NODES, SCRIPT, origins, texts} from './flow-steps.js';
 
 page('flow.html');
 const NS = 'http://www.w3.org/2000/svg', STAY = 7000, LETTERS = ['A', 'B', 'C'];
@@ -38,7 +38,6 @@ for (const [id, {x, y, w, h, text: [title, tech, note]}] of Object.entries(NODES
   draw('text', {x: x + 10, y: y + h / 2 + 6, class: 'k'}, g, tech);
   draw('text', {x: x + 10, y: y + h / 2 + 23, class: 's'}, g, note);
 }
-$('flow-legend').append(...Object.entries(KINDS).map(([kind, name]) => el('span', {}, el('i', {style: `background:${COLORS[kind]}`}), name)));
 
 let mode = 'speed', step = 0, playing = true, elapsed = 0, last = null, script = texts(mode, null), waiting = true;
 const parts = s => s.A ? [...LETTERS.filter(k => s[k]).map(k => s[k]), ...(s.pre ? [s.pre] : [])] : [s];
@@ -52,18 +51,16 @@ function setEdge(id, state) {
 }
 
 const box = (title, body, writes, tint) => el('div', {class: 'box', style: tint && `--c:${tint}`}, el('h3', {}, title), el('pre', {}, body),
-  writes && el('small', {}, 'Ghi vào: ', el('b', {}, writes)));
+  writes && el('small', {}, writes));
 
 function panel() {
   const s = SCRIPT[mode][step], text = script[step];
   const outs = s.A ? LETTERS.filter(k => s[k]).map(k => box(text[k].t, text[k].out, text[k].writes, color(s[k].on[0])))
     : [box('Ra', text.out, text.writes, color(s.on.at(-1)))];
-  $('flow-now').replaceChildren(el('h2', {}, `Bước ${step + 1}/${script.length}: ${text.t}`),
-    el('p', {class: 'note'}, `Thời gian: ${text.wait}`, text.clock && ` (lúc ${text.clock})`));
+  $('flow-now').replaceChildren(el('h2', {}, `${step + 1}. ${text.t}`), el('p', {class: 'note'}, text.wait || ''));
   $('flow-panel').replaceChildren(
-    ...(s.A ? LETTERS.filter(k => s[k]).map(k => el('p', {class: 'what'}, el('b', {}, text[k].t.split('→').pop().trim()), ': ' + text[k].what)) : [el('p', {class: 'what'}, text.what)]),
-    el('div', {class: 'io'}, box('Vào', text.inp), el('div', {class: 'outs'}, outs)),
-    el('p', {class: 'note'}, `Tiếp theo: ${text.next}`));
+    s.A ? el('div', {class: 'what'}, LETTERS.filter(k => s[k]).map(k => el('p', {}, el('b', {}, text[k].t), ': ' + text[k].what))) : el('p', {class: 'what'}, text.what),
+    el('div', {class: 'io'}, box('Vào', text.inp), el('div', {class: 'outs'}, outs)));
 }
 
 function render() {
@@ -95,9 +92,8 @@ function render() {
 
 let trace = null;
 function showOrigins() {
-  $('origin-note').textContent = mode === 'batch' ? 'Cùng một ca thật, đọc từ ba bảng của luồng batch.' : 'Cùng một sự kiện thật vừa tới, đọc từ các bảng của luồng stream.';
   $('origins').replaceChildren(...origins(mode, trace).map(o => el('div', {class: 'box', style: `--c:${COLORS[o.layer]}`}, el('h3', {}, o.t),
-    el('p', {}, el('b', {}, 'Lấy từ: '), o.from), el('p', {}, el('b', {}, 'Cách làm: '), o.what), el('pre', {}, o.out), el('small', {}, 'Bảng: ', el('b', {}, o.writes)))));
+    el('p', {}, 'Từ ', el('b', {}, o.from)), el('p', {class: 'note'}, o.what), el('pre', {}, o.out), el('small', {}, o.writes))));
 }
 async function loadTrace() {
   if (!document.hidden) try { trace = await get('/api/trace'); showOrigins(); } catch { /* the last example stays; the next request tries again */ }

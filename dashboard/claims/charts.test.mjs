@@ -9,3 +9,8 @@ test('axis steps are round and cover the values', () => {
     assert.ok(marks[0] <= low && marks.at(-1) >= high && marks.length <= 7, `${low}..${high}: ${marks}`);
   }
 });
+
+test('an axis of counts has whole steps', () => {
+  assert.deepEqual(ticks(0, 9, 4, true), [0, 5, 10]);
+  assert.deepEqual(ticks(0, 1, 4, true), [0, 1]);
+});

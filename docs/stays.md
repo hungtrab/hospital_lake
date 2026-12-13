@@ -81,3 +81,12 @@ sex, urgency, specialty, diagnosis and requested procedure. Rates per code come 
 
 Days in intensive care are an outcome and no input. The diagnosis is the one on the bill and can be more precise than at
 the bedside, so results in practice could be lower. This is a data exercise and no medical advice.
+
+## Limits to state in a report
+
+The website shows figures, not caveats; these belong in the report:
+
+- The main diagnosis comes from the billing record, so it can be more exact than the diagnosis on arrival. The model may do worse in real use.
+- The live part replays published stays from 2026-04-01 at a steady rate. The source has dates but no times of day.
+- 92,819 source records continue a long stay. They are kept apart so that a stay is not counted twice; they are not errors.
+- An "impossible age" fault copied from a newborn was a valid age until 2026-12-13 (250 days, not years): two such faults were accepted by the stream, correctly, and are listed as missed.
